@@ -16,14 +16,16 @@
         <label class="dt-coin-check" title="Spend 1 Coin (or 2 Stash) instead of Downtime Actions">
           <input type="checkbox" name="system.downtime.spendCoin" {{#if downtimeSpendCoin}}checked{{/if}} />
         </label>
-        <button type="button" class="dt-reset-btn" data-action="resetDowntime">Reset</button>
+        {{#if editable}}
+          <button type="button" class="dt-reset-btn" data-action="resetDowntime">Reset</button>
+        {{/if}}
       </div>
     </div>
 
     <div class="dt-two-col">
       <div class="dt-cell">
         <button type="button" class="section-bar-btn-full" data-action="acquire">Acquire</button>
-        {{> disjunctus-clock-list clocks=supplyClocks emptyText="No Supply clocks." compact=true}}
+        {{> disjunctus-clock-list clocks=supplyClocks emptyText="No Supply clocks." compact=true editable=@root.editable}}
       </div>
 
       <div class="dt-cell">
@@ -35,7 +37,7 @@
           <span class="dt-work-sep">|</span>
           <button type="button" class="dt-text-action" data-action="workOnProject">On Project</button>
         </div>
-        {{> disjunctus-clock-list clocks=projectClocks emptyText="No Project clocks." compact=true}}
+        {{> disjunctus-clock-list clocks=projectClocks emptyText="No Project clocks." compact=true editable=@root.editable}}
       </div>
     </div>
 
@@ -78,21 +80,27 @@
     <div class="dt-advancement-block">
       <header class="section-bar-header">
         <h3 class="section-bar-title">Advancement</h3>
-        <button type="button" class="section-bar-btn" data-action="applyXp" {{#unless hasPendingXpEvents}}disabled{{/unless}}>Apply XP</button>
+        {{#if editable}}
+          <button type="button" class="section-bar-btn" data-action="applyXp" {{#unless hasPendingXpEvents}}disabled{{/unless}}>Apply XP</button>
+        {{/if}}
       </header>
       <ul class="dt-triggers-list">
         {{#each triggers}}
           <li class="dt-trigger-item">
             <div class="dt-trigger-head">
               <span class="dt-trigger-label">{{this.label}}</span>
-              <button type="button" class="icon-btn-subtle dt-trigger-add" data-action="addXpEvent" data-index="{{this.index}}" title="Log Trigger Event">+</button>
+              {{#if @root.editable}}
+                <button type="button" class="icon-btn-subtle dt-trigger-add" data-action="addXpEvent" data-index="{{this.index}}" title="Log Trigger Event">+</button>
+              {{/if}}
             </div>
             {{#if this.events.length}}
               <ul class="dt-trigger-events">
                 {{#each this.events}}
                   <li>
                     <span>{{this}}</span>
-                    <button type="button" class="subtle-x" data-action="removeXpEvent" data-trigger-index="{{../index}}" data-event-index="{{@index}}" title="Remove Event">×</button>
+                    {{#if @root.editable}}
+                      <button type="button" class="subtle-x" data-action="removeXpEvent" data-trigger-index="{{../index}}" data-event-index="{{@index}}" title="Remove Event">×</button>
+                    {{/if}}
                   </li>
                 {{/each}}
               </ul>

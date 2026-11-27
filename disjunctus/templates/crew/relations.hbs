@@ -16,7 +16,7 @@
               {{/if}}
             </li>
           {{else}}
-            <li class="muted">Drop Character Actors here (or drop Crew onto a Character sheet).</li>
+            <li class="muted">{{#if editable}}Drop Character Actors here (or drop Crew onto a Character sheet).{{else}}None{{/if}}</li>
           {{/each}}
         </ul>
       </div>
@@ -35,31 +35,41 @@
                 <span class="cohort-pips-label">Harm</span>
                 <span class="pip-row">
                   {{#each this.harmBoxes}}
-                    <button
-                      type="button"
-                      class="pip-dot harm-pip {{#if this.filled}}filled{{/if}} {{#if ../cohortGmOffline}}gm-offline{{/if}}"
-                      data-action="setCohortHarm"
-                      data-npc-uuid="{{../uuid}}"
-                      data-value="{{this.value}}"
-                      {{#if ../cohortGmOffline}}aria-disabled="true" title="Requires an active GM online"{{/if}}
-                    ></button>
+                    {{#if @root.editable}}
+                      <button
+                        type="button"
+                        class="pip-dot harm-pip {{#if this.filled}}filled{{/if}} {{#if ../cohortGmOffline}}gm-offline{{/if}}"
+                        data-action="setCohortHarm"
+                        data-npc-uuid="{{../uuid}}"
+                        data-value="{{this.value}}"
+                        {{#if ../cohortGmOffline}}aria-disabled="true" title="Requires an active GM online"{{/if}}
+                      ></button>
+                    {{else}}
+                      <span class="pip-dot harm-pip {{#if this.filled}}filled{{/if}}"></span>
+                    {{/if}}
                   {{/each}}
                 </span>
                 <span class="cohort-pips-label">Armor</span>
                 <span class="pip-row">
-                  <button
-                    type="button"
-                    class="pip-dot {{#if this.cohortArmor}}filled{{/if}} {{#if this.cohortGmOffline}}gm-offline{{/if}}"
-                    data-action="toggleCohortArmor"
-                    data-npc-uuid="{{this.uuid}}"
-                    {{#if this.cohortGmOffline}}aria-disabled="true" title="Requires an active GM online"{{/if}}
-                  ></button>
+                  {{#if @root.editable}}
+                    <button
+                      type="button"
+                      class="pip-dot {{#if this.cohortArmor}}filled{{/if}} {{#if this.cohortGmOffline}}gm-offline{{/if}}"
+                      data-action="toggleCohortArmor"
+                      data-npc-uuid="{{this.uuid}}"
+                      {{#if this.cohortGmOffline}}aria-disabled="true" title="Requires an active GM online"{{/if}}
+                    ></button>
+                  {{else}}
+                    <span class="pip-dot {{#if this.cohortArmor}}filled{{/if}}"></span>
+                  {{/if}}
                 </span>
               </div>
-              <button type="button" class="icon-btn-subtle" data-action="unlinkContact" title="Unlink Cohort"><i class="fas fa-unlink"></i></button>
+              {{#if @root.editable}}
+                <button type="button" class="icon-btn-subtle" data-action="unlinkContact" title="Unlink Cohort"><i class="fas fa-unlink"></i></button>
+              {{/if}}
             </li>
           {{else}}
-            <li class="muted">Drop NPC Actors marked as Cohort here.</li>
+            <li class="muted">{{#if editable}}Drop NPC Actors marked as Cohort here.{{else}}None{{/if}}</li>
           {{/each}}
         </ul>
       </div>
@@ -75,11 +85,15 @@
               <a data-action="openActor"><strong>{{this.name}}</strong></a>
               <small class="muted contact-slug">{{this.slug}}</small>
             </div>
-            <button type="button" class="standing-btn icon-btn-subtle {{this.standingClass}}" data-action="cycleContactStanding" data-standing="{{this.standing}}" title="Cycle Standing">{{this.standingSymbol}}</button>
-            <button type="button" class="icon-btn-subtle" data-action="unlinkContact" title="Unlink Contact"><i class="fas fa-unlink"></i></button>
+            {{#if @root.editable}}
+              <button type="button" class="standing-btn icon-btn-subtle {{this.standingClass}}" data-action="cycleContactStanding" data-standing="{{this.standing}}" title="Cycle Standing">{{this.standingSymbol}}</button>
+              <button type="button" class="icon-btn-subtle" data-action="unlinkContact" title="Unlink Contact"><i class="fas fa-unlink"></i></button>
+            {{else}}
+              <span class="standing-btn {{this.standingClass}}">{{this.standingSymbol}}</span>
+            {{/if}}
           </li>
         {{else}}
-          <li class="muted">Drop Contact NPCs here.</li>
+          <li class="muted">{{#if editable}}Drop Contact NPCs here.{{else}}None{{/if}}</li>
         {{/each}}
       </ul>
     </div>
@@ -88,9 +102,9 @@
       <h3 class="section-bar-label">Factions</h3>
       <ul class="actor-link-list">
         {{#each factionRelations}}
-          {{> disjunctus-relation-row relation=this subtitle=this.meta}}
+          {{> disjunctus-relation-row relation=this subtitle=this.meta editable=@root.editable}}
         {{else}}
-          <li class="muted">Drop Faction Actors here to track Crew Standing (-3 to +3).</li>
+          <li class="muted">{{#if editable}}Drop Faction Actors here to track Crew Standing (-3 to +3).{{else}}None{{/if}}</li>
         {{/each}}
       </ul>
     </div>

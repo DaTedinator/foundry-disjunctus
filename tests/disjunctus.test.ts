@@ -108,7 +108,7 @@ import {
   transformItemSubmitData,
 } from "../src/logic/sheet-submit.js";
 import { computeStressChange, evaluateDarkSideAct } from "../src/logic/stress.js";
-import { capitalizeLabel, escapeHtml } from "../src/logic/text.js";
+import { capitalizeLabel, escapeHtml, isRichTextEmpty } from "../src/logic/text.js";
 import {
   clampUpgradeBoxes,
   getActiveUpgradeEffect,
@@ -133,7 +133,11 @@ import { GearSheet } from "../src/sheets/items/gear-sheet.js";
 import { HeritageSheet } from "../src/sheets/items/heritage-sheet.js";
 import { SkillSheet } from "../src/sheets/items/skill-sheet.js";
 import { UpgradeSheet } from "../src/sheets/items/upgrade-sheet.js";
-import { removeStringTag } from "../src/sheets/sheet-helpers.js";
+import {
+  enrichRichTextField,
+  removeStringTag,
+  type RichTextFieldView,
+} from "../src/sheets/sheet-helpers.js";
 import {
   consumePendingDirectoryContext,
   getPendingDirectoryContext,
@@ -2312,10 +2316,34 @@ test("Phase 6: template PARTS coverage, data-action <-> sheet action wiring, and
   };
 
   const upgradeCardSrc = fs.readFileSync("disjunctus/templates/partials/upgrade-card.hbs", "utf8");
-  const upgradeCardMatch = upgradeCardSrc.match(/\{\{#if zoneUuid\}\}([\s\S]*?)\{\{else\}\}([\s\S]*?)\{\{\/if\}\}/);
-  assert.ok(upgradeCardMatch?.[1] && upgradeCardMatch[2], "upgrade-card.hbs must preserve zoneUuid conditional branches");
-  const upgradeZoneBranch = upgradeCardMatch[1];
-  const upgradeEmbeddedBranch = upgradeCardMatch[2];
+  const zoneStartMarker = "{{#if zoneUuid}}";
+  const zoneStartIdx = upgradeCardSrc.indexOf(zoneStartMarker);
+  assert.ok(zoneStartIdx >= 0, "upgrade-card.hbs must define {{#if zoneUuid}}");
+  const branchTokenRe = /\{\{(#if\b|else(?=\s*\}\})|\/if\b)/g;
+  branchTokenRe.lastIndex = zoneStartIdx + zoneStartMarker.length;
+  let ifDepth = 1;
+  let topElseIdx = -1;
+  let topElseEnd = -1;
+  let topEndIdx = -1;
+  let tokMatch: RegExpExecArray | null;
+  while ((tokMatch = branchTokenRe.exec(upgradeCardSrc))) {
+    const tok = tokMatch[1] ?? "";
+    if (tok === "#if") {
+      ifDepth++;
+    } else if (tok === "else" && ifDepth === 1) {
+      topElseIdx = tokMatch.index;
+      topElseEnd = tokMatch.index + "{{else}}".length;
+    } else if (tok === "/if") {
+      ifDepth--;
+      if (ifDepth === 0) {
+        topEndIdx = tokMatch.index;
+        break;
+      }
+    }
+  }
+  assert.ok(topElseIdx > zoneStartIdx && topEndIdx > topElseEnd, "upgrade-card.hbs must preserve top-level zoneUuid branches");
+  const upgradeZoneBranch = upgradeCardSrc.slice(zoneStartIdx + zoneStartMarker.length, topElseIdx);
+  const upgradeEmbeddedBranch = upgradeCardSrc.slice(topElseEnd, topEndIdx);
 
   const collectActionsFromSrc = (src: string, visited: Set<string>): Set<string> => {
     const actions = new Set<string>();
@@ -2970,4 +2998,214 @@ test("Phase 6: UpgradeSheet and AbilitySheet _prepareContext variants", async ()
     (ctxCrewAb.abilityScopeOptions as Array<{ value: string; selected: boolean }>).find((o) => o.selected)?.value,
     "crew",
   );
+});
+
+test("Phase 7: isRichTextEmpty and enrichRichTextField normalize empty HTML and filter secrets", async () => {
+  for (const empty of ["", "   ", null, undefined, "<p></p>", "<p><br></p>", "<p>&nbsp;</p>", "<p>\u00a0</p>"]) {
+    assert.equal(isRichTextEmpty(empty), true, `Expected empty rich text for ${String(empty)}`);
+  }
+  for (const populated of ["<p>Visible</p>", '<p><img src="a.png"></p>', "<hr>", "<svg></svg>"]) {
+    assert.equal(isRichTextEmpty(populated), false, `Expected non-empty rich text for ${populated}`);
+  }
+
+  const dummyActor = { id: "a1", uuid: "Actor.a1", type: "npc" } as unknown as Actor;
+  const mixed = '<p>Public</p><section class="secret"><p>GM only</p></section>';
+  const ownerView = await enrichRichTextField(mixed, dummyActor, true);
+  assert.equal(ownerView.raw, mixed);
+  assert.equal(ownerView.hasContent, true);
+  assert.ok(ownerView.enriched.includes("GM only"));
+
+  const observerView = await enrichRichTextField(mixed, dummyActor, false);
+  assert.equal(observerView.hasContent, true);
+  assert.equal(observerView.enriched.includes("GM only"), false);
+  assert.ok(observerView.enriched.includes("Public"));
+
+  const secretOnly = '<section class="secret"><p>Hidden</p></section>';
+  const secretOwner = await enrichRichTextField(secretOnly, dummyActor, true);
+  assert.equal(secretOwner.hasContent, true);
+  const secretObserver = await enrichRichTextField(secretOnly, dummyActor, false);
+  assert.equal(secretObserver.hasContent, false);
+  assert.equal(secretObserver.enriched, "");
+
+  const emptyPara = await enrichRichTextField("<p></p>", dummyActor, true);
+  assert.equal(emptyPara.raw, "<p></p>");
+  assert.equal(emptyPara.hasContent, false);
+  assert.equal(emptyPara.enriched, "");
+});
+
+test("Phase 7: Observer sheets hide edit-only state, enrich rich text safely, and templates use rich-text partial", async () => {
+  // Static check: no raw <prose-mirror tags outside rich-text.hbs partial
+  for (const file of collectHbsTemplates("disjunctus/templates")) {
+    const normalized = path.normalize(file);
+    const hasProseMirror = fs.readFileSync(normalized, "utf8").includes("<prose-mirror");
+    if (normalized === path.normalize("disjunctus/templates/partials/rich-text.hbs")) {
+      assert.equal(hasProseMirror, true);
+    } else {
+      assert.equal(hasProseMirror, false, `${normalized} must use {{> disjunctus-rich-text}} instead of raw <prose-mirror>`);
+    }
+  }
+
+  const g = globalThis as unknown as {
+    fromUuid: (uuid: string) => Promise<unknown>;
+    game: { user: { id: string; isGM: boolean; isActiveGM?: boolean } };
+  };
+  const prevFromUuid = g.fromUuid;
+  g.game.user.isGM = false;
+  g.game.user.isActiveGM = false;
+
+  const npc = {
+    id: "npcObs",
+    uuid: "Actor.npcObs",
+    name: "Korr",
+    type: "npc",
+    img: "npc.png",
+    isOwner: false,
+    items: makeMockItems([]),
+    system: {
+      description: '<section class="secret"><p>Secret backstory</p></section>',
+      notes: '<p>Known contact</p><section class="secret"><p>Trap</p></section>',
+      clocks: [],
+    },
+  };
+  const clk = {
+    id: "clkObs",
+    uuid: "Actor.clkObs",
+    name: "Alert",
+    type: "clock",
+    isOwner: false,
+    items: makeMockItems([]),
+    system: {
+      category: "mission-bad",
+      max: 4,
+      count: 1,
+      value: 1,
+      description: '<p>Public clock</p><section class="secret"><p>Hidden</p></section>',
+    },
+  };
+  const fac = {
+    id: "facObs",
+    uuid: "Actor.facObs",
+    name: "Syndicate",
+    type: "faction",
+    img: "fac.png",
+    isOwner: false,
+    items: makeMockItems([]),
+    system: {
+      description: "<p>Faction desc</p>",
+      notes: '<section class="secret"><p>GM notes</p></section>',
+      relations: [],
+      clocks: [],
+    },
+  };
+  const ownedChildFac = {
+    id: "cfacOwned",
+    uuid: "Actor.cfacOwned",
+    name: "Subgang",
+    type: "faction",
+    img: "cfac.png",
+    isOwner: true,
+    items: makeMockItems([]),
+    system: { parentUuid: "Actor.facObs", tier: 1 },
+  };
+  const zone = {
+    id: "zoneObs",
+    uuid: "Actor.zoneObs",
+    name: "Spire",
+    type: "zone",
+    isOwner: false,
+    items: makeMockItems([]),
+    system: { description: "<p>High spire</p>", notes: "<p></p>", npcs: [], factions: [], clocks: [] },
+  };
+  const crew = {
+    id: "crewObs",
+    uuid: "Actor.crewObs",
+    name: "Rebels",
+    type: "crew",
+    isOwner: false,
+    items: makeMockItems([]),
+    system: { notes: '<p>Shared log</p><section class="secret"><p>GM</p></section>', zones: [], clocks: [], contacts: [], relations: [] },
+  };
+
+  mockState.actorStore.push(npc, clk, fac, ownedChildFac, zone, crew);
+  g.fromUuid = async (uuid: string) => mockState.actorStore.find((a) => a.uuid === uuid) ?? null;
+
+  try {
+    const contactSheet = new ContactSheet({ document: npc });
+    await contactSheet._onToggleSettings();
+    const npcCtx = await contactSheet._prepareContext({});
+    assert.equal(npcCtx.editable, false);
+    assert.equal(npcCtx.canCreateClock, false);
+    assert.equal(npcCtx.settingsOpen, false);
+    assert.equal((npcCtx.descriptionField as RichTextFieldView).hasContent, false);
+    assert.equal((npcCtx.descriptionField as RichTextFieldView).enriched, "");
+    assert.equal((npcCtx.notesField as RichTextFieldView).hasContent, true);
+    assert.equal((npcCtx.notesField as RichTextFieldView).enriched.includes("Trap"), false);
+
+    const clockSheet = new ClockSheet({ document: clk });
+    const clkCtx = await clockSheet._prepareContext({});
+    assert.equal(clkCtx.editable, false);
+    assert.equal(clkCtx.setupOpen, false);
+    assert.equal((clkCtx.descriptionField as RichTextFieldView).hasContent, true);
+    assert.equal((clkCtx.descriptionField as RichTextFieldView).enriched.includes("Hidden"), false);
+
+    const factionSheet = new FactionSheet({ document: fac });
+    const facCtx = await factionSheet._prepareContext({});
+    assert.equal(facCtx.editable, false);
+    assert.equal(facCtx.canCreateClock, false);
+    assert.equal((facCtx.notesField as RichTextFieldView).hasContent, false);
+    assert.equal((facCtx.childFactions as Array<{ canEditChild: boolean }>)[0]?.canEditChild, false);
+
+    const zoneSheet = new ZoneSheet({ document: zone });
+    const zoneCtx = await zoneSheet._prepareContext({});
+    assert.equal(zoneCtx.editable, false);
+    assert.equal(zoneCtx.canCreateClock, false);
+    assert.equal((zoneCtx.descriptionField as RichTextFieldView).hasContent, true);
+    assert.equal((zoneCtx.notesField as RichTextFieldView).hasContent, false);
+
+    const crewSheet = new CrewSheet({ document: crew });
+    const crewCtx = await crewSheet._prepareContext({});
+    assert.equal(crewCtx.editable, false);
+    assert.equal(crewCtx.canCreateClock, false);
+    assert.equal((crewCtx.notesField as RichTextFieldView).hasContent, true);
+    assert.equal((crewCtx.notesField as RichTextFieldView).enriched.includes("GM"), false);
+
+    const upgSheet = new UpgradeSheet({
+      document: {
+        id: "uObs",
+        name: "Hull",
+        type: "upgrade",
+        isOwner: false,
+        system: {
+          scope: "ship",
+          summary: "<p>Armor</p>",
+          effects: "<p></p>",
+          description: '<section class="secret"><p>Secret spec</p></section>',
+        },
+      },
+    });
+    const upgCtx = await upgSheet._prepareContext({});
+    assert.equal(upgCtx.editable, false);
+    assert.equal((upgCtx.summaryField as RichTextFieldView).hasContent, true);
+    assert.equal((upgCtx.effectsField as RichTextFieldView).hasContent, false);
+    assert.equal((upgCtx.descriptionField as RichTextFieldView).hasContent, false);
+
+    const abSheet = new AbilitySheet({
+      document: {
+        id: "abObs",
+        name: "Push",
+        type: "ability",
+        isOwner: false,
+        system: {
+          summary: "<p>Telekinesis</p>",
+          longDesc: '<p>Full text</p><section class="secret"><p>Secret tip</p></section>',
+        },
+      },
+    });
+    const abCtx = await abSheet._prepareContext({});
+    assert.equal(abCtx.editable, false);
+    assert.equal((abCtx.summaryField as RichTextFieldView).hasContent, true);
+    assert.equal((abCtx.longDescField as RichTextFieldView).enriched.includes("Secret tip"), false);
+  } finally {
+    g.fromUuid = prevFromUuid;
+  }
 });

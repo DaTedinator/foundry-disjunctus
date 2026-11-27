@@ -5,7 +5,7 @@ import {
   warnGmRequired,
 } from "../documents/gm-queries.js";
 import { toClockViewData, type ClockViewData } from "../logic/clocks.js";
-import { escapeHtml } from "../logic/text.js";
+import { escapeHtml, isRichTextEmpty } from "../logic/text.js";
 import {
   getActiveUpgradeEffect,
   isUpgradeUnlocked,
@@ -456,4 +456,48 @@ export async function toggleEmbeddedUpgradePip(
   const nextFilled = clickedVal === filledBoxes ? filledBoxes - 1 : clickedVal;
   const clampedFilled = Math.max(0, Math.min(boxes, nextFilled));
   await item.update({ "system.filledBoxes": clampedFilled });
+}
+
+/**
+ * Prepared template view model for an Actor/Item rich-text HTML field.
+ */
+export interface RichTextFieldView {
+  readonly raw: string;
+  readonly enriched: string;
+  readonly hasContent: boolean;
+}
+
+/**
+ * Enrich an HTML field via Foundry's `TextEditor.enrichHTML` (respecting `secrets`
+ * visibility) and normalize empty markup (`<p></p>`, `&nbsp;`) to `""` so
+ * ProseMirror displays empty placeholder text and read-only sheets hide empty fields.
+ *
+ * @param rawHtml - Stored HTML field value.
+ * @param relativeTo - Owning `Actor` or `Item` document for UUID link resolution.
+ * @param secrets - Whether GM/owner `<section class="secret">` blocks are visible.
+ * @returns Normalized `RichTextFieldView`.
+ */
+export async function enrichRichTextField(
+  rawHtml: string,
+  relativeTo: Actor | Item,
+  secrets: boolean,
+): Promise<RichTextFieldView> {
+  const editor = (
+    foundry.applications.ux.TextEditor.implementation ?? foundry.applications.ux.TextEditor
+  ) as {
+    enrichHTML?: (
+      content: string,
+      options?: { secrets?: boolean; relativeTo?: Actor | Item },
+    ) => Promise<string>;
+  };
+  const enrichedRaw =
+    typeof editor?.enrichHTML === "function"
+      ? await editor.enrichHTML(rawHtml, { secrets, relativeTo })
+      : rawHtml;
+  const hasContent = !isRichTextEmpty(enrichedRaw);
+  return {
+    raw: rawHtml,
+    enriched: hasContent ? enrichedRaw : "",
+    hasContent,
+  };
 }

@@ -24,6 +24,7 @@ export const DISJUNCTUS_PARTIAL_TEMPLATES = {
   "disjunctus-upgrade-card": "systems/disjunctus/templates/partials/upgrade-card.hbs",
   "disjunctus-relation-row": "systems/disjunctus/templates/partials/relation-row.hbs",
   "disjunctus-zone-tracks": "systems/disjunctus/templates/partials/zone-tracks.hbs",
+  "disjunctus-rich-text": "systems/disjunctus/templates/partials/rich-text.hbs",
 } as const;
 
 /**
@@ -79,7 +80,7 @@ export abstract class BaseDisjunctusActorSheet extends HandlebarsApplicationMixi
   } {
     const isGM = game.user?.isGM === true;
     return {
-      canCreateClock: isGM || !getWorldBooleanSetting("restrictPlayerClocks"),
+      canCreateClock: this.isEditable && (isGM || !getWorldBooleanSetting("restrictPlayerClocks")),
       viewBoxSize: CLOCK_STYLE_CONFIG.viewBoxSize,
       center: CLOCK_STYLE_CONFIG.center,
       radius: CLOCK_STYLE_CONFIG.radius,

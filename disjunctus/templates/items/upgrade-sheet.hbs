@@ -1,6 +1,13 @@
 <section class="disjunctus-item-sheet">
   <header class="sheet-header item-header">
-    <img class="item-icon clickable" src="{{item.img}}" alt="{{item.name}}" width="48" height="48" data-action="editImage" data-edit="img" title="Click to change icon" />
+    <img
+      class="item-icon {{#if editable}}clickable{{/if}}"
+      src="{{item.img}}"
+      alt="{{item.name}}"
+      width="48"
+      height="48"
+      {{#if editable}}data-action="editImage" data-edit="img" title="Click to change icon"{{/if}}
+    />
     <div class="header-fields">
       <input type="text" class="borderless-title" name="name" value="{{item.name}}" />
     </div>
@@ -35,13 +42,17 @@
       <div class="upgrade-progress-pips">
         <span class="pip-row">
           {{#each installBoxes}}
-            <button
-              type="button"
-              class="pip-dot {{#if this.filled}}filled{{/if}}"
-              data-action="setUpgradePip"
-              data-value="{{this.value}}"
-              title="Box {{this.value}} / {{../boxes}}"
-            ></button>
+            {{#if ../editable}}
+              <button
+                type="button"
+                class="pip-dot {{#if this.filled}}filled{{/if}}"
+                data-action="setUpgradePip"
+                data-value="{{this.value}}"
+                title="Box {{this.value}} / {{../boxes}}"
+              ></button>
+            {{else}}
+              <span class="pip-dot {{#if this.filled}}filled{{/if}}"></span>
+            {{/if}}
           {{/each}}
         </span>
         {{#if unlocked}}
@@ -54,66 +65,63 @@
       </label>
     </div>
 
-    <div class="form-group">
-      <label>Summary</label>
-      <prose-mirror class="content-sized" name="system.summary" value="{{system.summary}}" toggled>{{{system.summary}}}</prose-mirror>
-    </div>
+    {{> disjunctus-rich-text field=summaryField name="system.summary" label="Summary" editable=editable}}
+    {{> disjunctus-rich-text field=effectsField name="system.effects" label="Mechanical Effects" editable=editable}}
+    {{> disjunctus-rich-text field=descriptionField name="system.description" label="Description" editable=editable}}
 
-    <div class="form-group">
-      <label>Mechanical Effects</label>
-      <prose-mirror class="content-sized" name="system.effects" value="{{system.effects}}" toggled>{{{system.effects}}}</prose-mirror>
-    </div>
-
-    <div class="form-group">
-      <label>Description</label>
-      <prose-mirror class="content-sized" name="system.description" value="{{system.description}}" toggled>{{{system.description}}}</prose-mirror>
-    </div>
-
-    <div class="upgrade-options-block">
-      <header class="sub-header">
-        <strong>Options</strong>
-        <button type="button" class="icon-btn-subtle" data-action="addUpgradeOption" title="Add Option">+ Option</button>
-      </header>
-      <div class="upgrade-options-list">
-        <label class="upgrade-option-none">
-          <input type="radio" name="selectedOption" value="-1" {{#if noneSelected}}checked{{/if}} />
-          <span>None / Base Effects</span>
-        </label>
-        {{#each options}}
-          <div class="upgrade-option-row">
-            <input
-              type="radio"
-              name="selectedOption"
-              value="{{this.index}}"
-              {{#if this.selected}}checked{{/if}}
-              title="Select option"
-            />
-            <input
-              type="text"
-              class="upgrade-option-label"
-              name="option_label_{{this.index}}"
-              value="{{this.label}}"
-              placeholder="Option name"
-            />
-            <input
-              type="text"
-              class="upgrade-option-effect"
-              name="option_effect_{{this.index}}"
-              value="{{this.effect}}"
-              placeholder="Effect override (optional)"
-            />
-            <button
-              type="button"
-              class="subtle-x"
-              data-action="removeUpgradeOption"
-              data-index="{{this.index}}"
-              title="Remove Option"
-            >×</button>
-          </div>
-        {{else}}
-          <span class="muted">No selectable options configured.</span>
-        {{/each}}
+    {{#if (or editable options.length)}}
+      <div class="upgrade-options-block">
+        <header class="sub-header">
+          <strong>Options</strong>
+          {{#if editable}}
+            <button type="button" class="icon-btn-subtle" data-action="addUpgradeOption" title="Add Option">+ Option</button>
+          {{/if}}
+        </header>
+        <div class="upgrade-options-list">
+          {{#if editable}}
+            <label class="upgrade-option-none">
+              <input type="radio" name="selectedOption" value="-1" {{#if noneSelected}}checked{{/if}} />
+              <span>None / Base Effects</span>
+            </label>
+          {{/if}}
+          {{#each options}}
+            <div class="upgrade-option-row">
+              <input
+                type="radio"
+                name="selectedOption"
+                value="{{this.index}}"
+                {{#if this.selected}}checked{{/if}}
+                title="Select option"
+              />
+              <input
+                type="text"
+                class="upgrade-option-label"
+                name="option_label_{{this.index}}"
+                value="{{this.label}}"
+                placeholder="Option name"
+              />
+              <input
+                type="text"
+                class="upgrade-option-effect"
+                name="option_effect_{{this.index}}"
+                value="{{this.effect}}"
+                placeholder="Effect override (optional)"
+              />
+              {{#if ../editable}}
+                <button
+                  type="button"
+                  class="subtle-x"
+                  data-action="removeUpgradeOption"
+                  data-index="{{this.index}}"
+                  title="Remove Option"
+                >×</button>
+              {{/if}}
+            </div>
+          {{else}}
+            <span class="muted">No selectable options configured.</span>
+          {{/each}}
+        </div>
       </div>
-    </div>
+    {{/if}}
   </div>
 </section>

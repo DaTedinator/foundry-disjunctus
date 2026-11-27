@@ -1,0 +1,23 @@
+{{#if editable}}
+  <div class="form-group">
+    {{#if (eq headingTag "h3")}}
+      <h3{{#if headingClass}} class="{{headingClass}}"{{/if}}>{{label}}</h3>
+    {{else if (eq headingTag "h4")}}
+      <h4{{#if headingClass}} class="{{headingClass}}"{{/if}}>{{label}}</h4>
+    {{else}}
+      <label{{#if headingClass}} class="{{headingClass}}"{{/if}}>{{label}}</label>
+    {{/if}}
+    <prose-mirror {{#unless compact}}class="content-sized"{{/unless}} name="{{name}}" value="{{field.raw}}" toggled>{{{field.enriched}}}</prose-mirror>
+  </div>
+{{else if field.hasContent}}
+  <div class="form-group rich-text-readonly-group">
+    {{#if (eq headingTag "h3")}}
+      <h3{{#if headingClass}} class="{{headingClass}}"{{/if}}>{{label}}</h3>
+    {{else if (eq headingTag "h4")}}
+      <h4{{#if headingClass}} class="{{headingClass}}"{{/if}}>{{label}}</h4>
+    {{else}}
+      <label{{#if headingClass}} class="{{headingClass}}"{{/if}}>{{label}}</label>
+    {{/if}}
+    <div class="disjunctus-rich-text">{{{field.enriched}}}</div>
+  </div>
+{{/if}}

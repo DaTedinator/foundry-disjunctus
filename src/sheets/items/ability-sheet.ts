@@ -5,6 +5,7 @@ import {
 } from "../../data/constants.js";
 import { capitalizeLabel } from "../../logic/text.js";
 import { getAbilitySystem } from "../../types/system.js";
+import { enrichRichTextField } from "../sheet-helpers.js";
 import { BaseDisjunctusItemSheet, type SelectOptionView } from "./base-item-sheet.js";
 
 type AbilityScope = "character" | "force" | "crew";
@@ -93,8 +94,14 @@ export class AbilitySheet extends BaseDisjunctusItemSheet {
     const isCrewAbility = sys.crewAbility;
     const isForce = !isCrewAbility && sys.forcePower;
     const abilityScope: AbilityScope = isCrewAbility ? "crew" : isForce ? "force" : "character";
+    const [summaryField, longDescField] = await Promise.all([
+      enrichRichTextField(sys.summary, this.item, this.isEditable),
+      enrichRichTextField(sys.longDesc, this.item, this.isEditable),
+    ]);
     return {
       ...this.prepareBaseContext(),
+      summaryField,
+      longDescField,
       isForcePower: isForce,
       isCrewAbility,
       abilityScopeOptions: [

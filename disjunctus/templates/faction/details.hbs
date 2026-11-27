@@ -1,29 +1,31 @@
 <section class="tab sheet-body {{#if tabs.details.active}}active{{/if}}" data-group="primary" data-tab="details">
   <div class="faction-details-stack">
-    <div class="form-group">
-      <h3 class="section-bar-label">Description</h3>
-      <prose-mirror class="content-sized" name="system.description" value="{{system.description}}" toggled>{{{system.description}}}</prose-mirror>
-    </div>
+    {{> disjunctus-rich-text field=descriptionField name="system.description" label="Description" headingTag="h3" headingClass="section-bar-label" editable=editable}}
 
     <div class="faction-clocks-block">
       <header class="section-bar-header">
         <h3 class="section-bar-title">Clocks</h3>
-        <div class="section-header-tools">
-          <label class="small-check muted" title="Automatically sort clocks created here into folders">
-            <input type="checkbox" name="system.autoSortClocks" {{#if system.autoSortClocks}}checked{{/if}} />
-            <span>Auto-sort</span>
-          </label>
-          {{#if canCreateClock}}
-            <button type="button" class="section-bar-btn" data-action="createFactionClock">+ New Clock</button>
-          {{/if}}
-        </div>
+        {{#if (or editable canCreateClock)}}
+          <div class="section-header-tools">
+            {{#if editable}}
+              <label class="small-check muted" title="Automatically sort clocks created here into folders">
+                <input type="checkbox" name="system.autoSortClocks" {{#if system.autoSortClocks}}checked{{/if}} />
+                <span>Auto-sort</span>
+              </label>
+            {{/if}}
+            {{#if canCreateClock}}
+              <button type="button" class="section-bar-btn" data-action="createFactionClock">+ New Clock</button>
+            {{/if}}
+          </div>
+        {{/if}}
       </header>
-      {{> disjunctus-clock-list clocks=linkedClocks emptyText="Drop Clock Actors here or click + New Clock."}}
+      {{#if editable}}
+        {{> disjunctus-clock-list clocks=linkedClocks emptyText="Drop Clock Actors here or click + New Clock." editable=@root.editable}}
+      {{else}}
+        {{> disjunctus-clock-list clocks=linkedClocks emptyText="None" editable=@root.editable}}
+      {{/if}}
     </div>
 
-    <div class="form-group">
-      <h3 class="section-bar-label">Notes</h3>
-      <prose-mirror class="content-sized" name="system.notes" value="{{system.notes}}" toggled>{{{system.notes}}}</prose-mirror>
-    </div>
+    {{> disjunctus-rich-text field=notesField name="system.notes" label="Notes" headingTag="h3" headingClass="section-bar-label" editable=editable}}
   </div>
 </section>

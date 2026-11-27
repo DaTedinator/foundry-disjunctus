@@ -1,6 +1,11 @@
 <section class="disjunctus-contact-sheet">
   <header class="sheet-header contact-header">
-    <img class="portrait-2-3 clickable" src="{{actor.img}}" alt="{{actor.name}}" data-action="editImage" data-edit="img" title="Click to change portrait" />
+    <img
+      class="portrait-2-3 {{#if editable}}clickable{{/if}}"
+      src="{{actor.img}}"
+      alt="{{actor.name}}"
+      {{#if editable}}data-action="editImage" data-edit="img" title="Click to change portrait"{{/if}}
+    />
     <div class="header-fields">
       <input type="text" class="borderless-title" name="name" value="{{actor.name}}" placeholder="Contact Name" />
       <div class="npc-meta-line">
@@ -25,7 +30,7 @@
         </span>
         {{#if factionRole}}
           {{#if factionName}}<span class="npc-meta-bullet">•</span>{{/if}}
-          {{#if settingsOpen}}
+          {{#if (or settingsOpen (not editable))}}
             <span class="npc-faction-role">{{factionRole}}</span>
           {{else}}
             <span class="inline-click-edit npc-faction-role-edit" data-placeholder="Faction Role">
@@ -36,19 +41,18 @@
         {{/if}}
       </div>
     </div>
-    <div class="npc-header-right">
-      <button type="button" class="icon-btn-subtle" data-action="toggleSettings" title="Toggle Settings">
-        <i class="fas fa-cog"></i>
-      </button>
-    </div>
+    {{#if editable}}
+      <div class="npc-header-right">
+        <button type="button" class="icon-btn-subtle" data-action="toggleSettings" title="Toggle Settings">
+          <i class="fas fa-cog"></i>
+        </button>
+      </div>
+    {{/if}}
   </header>
 
   <div class="npc-sheet-layout">
     <div class="sheet-body">
-      <div class="form-group">
-        <h3 class="section-bar-label npc-desc-header">Description</h3>
-        <prose-mirror class="content-sized" name="system.description" value="{{system.description}}" toggled>{{{system.description}}}</prose-mirror>
-      </div>
+      {{> disjunctus-rich-text field=descriptionField name="system.description" label="Description" headingTag="h3" headingClass="section-bar-label npc-desc-header" editable=editable}}
 
       {{#if isCohort}}
         <div class="cohort-block">
@@ -61,41 +65,55 @@
                 <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
               {{/each}}
             </select>
-            <span class="npc-meta-bullet">•</span>
-            <span class="inline-click-edit cohort-type-edit" data-placeholder="Cohort Type">
-              <span class="inline-click-display {{#unless cohortType}}muted{{/unless}}" role="button" tabindex="0" title="Click to edit Cohort Type">
-                {{#if cohortType}}{{cohortType}}{{else}}Cohort Type{{/if}}
+            {{#if (or editable cohortType)}}
+              <span class="npc-meta-bullet">•</span>
+            {{/if}}
+            {{#if editable}}
+              <span class="inline-click-edit cohort-type-edit" data-placeholder="Cohort Type">
+                <span class="inline-click-display {{#unless cohortType}}muted{{/unless}}" role="button" tabindex="0" title="Click to edit Cohort Type">
+                  {{#if cohortType}}{{cohortType}}{{else}}Cohort Type{{/if}}
+                </span>
+                <input
+                  type="text"
+                  class="inline-click-input"
+                  name="system.cohortType"
+                  value="{{cohortType}}"
+                  placeholder="Cohort Type"
+                  hidden
+                />
               </span>
-              <input
-                type="text"
-                class="inline-click-input"
-                name="system.cohortType"
-                value="{{cohortType}}"
-                placeholder="Cohort Type"
-                hidden
-              />
-            </span>
+            {{else if cohortType}}
+              <span class="cohort-type-edit">{{cohortType}}</span>
+            {{/if}}
             <div class="cohort-pips-group">
               <span class="cohort-pips-label">Harm</span>
               <div class="pip-row">
                 {{#each cohortHarmBoxes}}
-                  <button
-                    type="button"
-                    class="pip-dot harm-pip {{#if this.filled}}filled{{/if}}"
-                    data-action="setCohortHarm"
-                    data-value="{{this.value}}"
-                    title="Cohort Harm {{this.value}}/2"
-                  ></button>
+                  {{#if ../editable}}
+                    <button
+                      type="button"
+                      class="pip-dot harm-pip {{#if this.filled}}filled{{/if}}"
+                      data-action="setCohortHarm"
+                      data-value="{{this.value}}"
+                      title="Cohort Harm {{this.value}}/2"
+                    ></button>
+                  {{else}}
+                    <span class="pip-dot harm-pip {{#if this.filled}}filled{{/if}}"></span>
+                  {{/if}}
                 {{/each}}
               </div>
               <span class="cohort-pips-label">Armor</span>
               <div class="pip-row">
-                <button
-                  type="button"
-                  class="pip-dot {{#if cohortArmor}}filled{{/if}}"
-                  data-action="toggleCohortArmor"
-                  title="Cohort Armor"
-                ></button>
+                {{#if editable}}
+                  <button
+                    type="button"
+                    class="pip-dot {{#if cohortArmor}}filled{{/if}}"
+                    data-action="toggleCohortArmor"
+                    title="Cohort Armor"
+                  ></button>
+                {{else}}
+                  <span class="pip-dot {{#if cohortArmor}}filled{{/if}}"></span>
+                {{/if}}
               </div>
             </div>
           </div>
@@ -120,38 +138,47 @@
       {{/if}}
 
       {{#if showClocks}}
-        <div class="npc-clocks-block">
-          <header class="section-bar-header">
-            <h3 class="section-bar-title">Clocks</h3>
-            {{#if canCreateClock}}
-              <button type="button" class="section-bar-btn" data-action="createNpcClock">+ New Clock</button>
+        {{#if (or editable linkedClocks.length)}}
+          <div class="npc-clocks-block">
+            <header class="section-bar-header">
+              <h3 class="section-bar-title">Clocks</h3>
+              {{#if canCreateClock}}
+                <button type="button" class="section-bar-btn" data-action="createNpcClock">+ New Clock</button>
+              {{/if}}
+            </header>
+            {{#if editable}}
+              {{> disjunctus-clock-list clocks=linkedClocks emptyText="Drop Clock Actors here or click + New Clock." editable=@root.editable}}
+            {{else}}
+              {{> disjunctus-clock-list clocks=linkedClocks emptyText="None" editable=@root.editable}}
             {{/if}}
-          </header>
-          {{> disjunctus-clock-list clocks=linkedClocks emptyText="Drop Clock Actors here or click + New Clock."}}
-        </div>
+          </div>
+        {{/if}}
       {{/if}}
 
-      <div class="form-group">
-        <h4 class="npc-notes-header">Notes</h4>
-        <prose-mirror class="content-sized" name="system.notes" value="{{system.notes}}" toggled>{{{system.notes}}}</prose-mirror>
-      </div>
+      {{> disjunctus-rich-text field=notesField name="system.notes" label="Notes" headingTag="h4" headingClass="npc-notes-header" editable=editable}}
 
-      <div class="tags-block">
-        <header class="sub-header">
-          <strong>Tags</strong>
-          <button type="button" class="icon-btn-subtle" data-action="addTag" title="Add Tag">+ Tag</button>
-        </header>
-        <div class="tags-row">
-          {{#each system.contactTags}}
-            <span class="tag">
-              {{this}}
-              <button type="button" class="subtle-x" data-action="removeTag" data-index="{{@index}}">×</button>
-            </span>
-          {{else}}
-            <span class="muted">None</span>
-          {{/each}}
+      {{#if (or editable system.contactTags.length)}}
+        <div class="tags-block">
+          <header class="sub-header">
+            <strong>Tags</strong>
+            {{#if editable}}
+              <button type="button" class="icon-btn-subtle" data-action="addTag" title="Add Tag">+ Tag</button>
+            {{/if}}
+          </header>
+          <div class="tags-row">
+            {{#each system.contactTags}}
+              <span class="tag">
+                {{this}}
+                {{#if ../editable}}
+                  <button type="button" class="subtle-x" data-action="removeTag" data-index="{{@index}}">×</button>
+                {{/if}}
+              </span>
+            {{else}}
+              <span class="muted">None</span>
+            {{/each}}
+          </div>
         </div>
-      </div>
+      {{/if}}
     </div>
 
     {{#if settingsOpen}}

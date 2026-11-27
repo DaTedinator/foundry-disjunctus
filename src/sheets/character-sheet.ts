@@ -52,6 +52,7 @@ import { handleCharacterActorDrop, handleCharacterItemDrop } from "./character-d
 import { getStandingDisplay } from "./contact-sheet.js";
 import { openFlashbackDialog, openInvokeDialog } from "./downtime-dialogs.js";
 import {
+  enrichRichTextField,
   removeArrayEntry,
   resolveLinkedClocks,
   updateArrayEntry,
@@ -330,10 +331,18 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       crewDoc && "items" in crewDoc && crewDoc.type === "crew"
         ? { uuid: crewDoc.uuid, name: crewDoc.name }
         : null;
+    const [lookField, biographyField, notesField] = await Promise.all([
+      enrichRichTextField(sys.look, actor, this.isEditable),
+      enrichRichTextField(sys.biography, actor, this.isEditable),
+      enrichRichTextField(sys.notes, actor, this.isEditable),
+    ]);
 
     return {
       actor,
       system: sys,
+      lookField,
+      biographyField,
+      notesField,
       derived,
       forceSensitive,
       tabs: this._prepareTabs("primary"),
@@ -395,7 +404,7 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       triggers,
       hasPendingXpEvents: triggers.some((t) => t.events.length > 0),
       isGM,
-      canCreateContact: isGM || !getWorldBooleanSetting("restrictPlayerContacts"),
+      canCreateContact: this.isEditable && (isGM || !getWorldBooleanSetting("restrictPlayerContacts")),
       gmClockTemplate,
       gmContactTemplate,
       ...this.prepareClockStyleContext(),

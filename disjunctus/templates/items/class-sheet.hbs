@@ -1,6 +1,13 @@
 <section class="disjunctus-item-sheet">
   <header class="sheet-header item-header">
-    <img class="item-icon clickable" src="{{item.img}}" alt="{{item.name}}" width="48" height="48" data-action="editImage" data-edit="img" title="Click to change icon" />
+    <img
+      class="item-icon {{#if editable}}clickable{{/if}}"
+      src="{{item.img}}"
+      alt="{{item.name}}"
+      width="48"
+      height="48"
+      {{#if editable}}data-action="editImage" data-edit="img" title="Click to change icon"{{/if}}
+    />
     <div class="header-fields">
       <input type="text" class="borderless-title" name="name" value="{{item.name}}" />
       <input type="text" class="borderless-subtitle" name="natureText" value="{{natureText}}" placeholder="nature &amp; nature" />
@@ -10,11 +17,13 @@
 
   <div class="sheet-body">
     <nav class="class-kit-tabs">
-      <button type="button" class="kit-tab-btn {{#if isClassMainTab}}active{{/if}}" data-action="switchClassTab" data-class-tab="main">Main</button>
+      <a role="tab" tabindex="0" class="kit-tab-btn {{#if isClassMainTab}}active{{/if}}" data-action="switchClassTab" data-class-tab="main">Main</a>
       {{#each classKits}}
-        <button type="button" class="kit-tab-btn {{#if this.active}}active{{/if}}" data-action="switchClassTab" data-class-tab="{{this.tabKey}}">{{this.name}}</button>
+        <a role="tab" tabindex="0" class="kit-tab-btn {{#if this.active}}active{{/if}}" data-action="switchClassTab" data-class-tab="{{this.tabKey}}">{{this.name}}</a>
       {{/each}}
-      <button type="button" class="kit-tab-add icon-btn-subtle" data-action="addClassKit" title="Add Kit">+ Kit</button>
+      {{#if editable}}
+        <button type="button" class="kit-tab-add icon-btn-subtle" data-action="addClassKit" title="Add Kit">+ Kit</button>
+      {{/if}}
     </nav>
 
     {{#if isClassMainTab}}
@@ -43,10 +52,12 @@
             {{else}}
               {{this.name}}
             {{/if}}
-            <button type="button" class="subtle-x" data-action="removeLinkedItem" data-field="startingAbilities" data-index="{{this.index}}">×</button>
+            {{#if @root.editable}}
+              <button type="button" class="subtle-x" data-action="removeLinkedItem" data-field="startingAbilities" data-index="{{this.index}}">×</button>
+            {{/if}}
           </span>
         {{else}}
-          <span class="muted">Drop Abilities here.</span>
+          <span class="muted">{{#if editable}}Drop Abilities here.{{else}}None{{/if}}</span>
         {{/each}}
       </div>
 
@@ -54,27 +65,40 @@
       <div class="tags-row">
         {{#each startingItems}}
           <span class="tag">
-            <button type="button" class="fine-pill-btn {{#if this.fine}}active{{/if}}" data-action="toggleStartingItemFine" data-index="{{this.index}}" title="Toggle Fine">Fine</button>
+            {{#if @root.editable}}
+              <button type="button" class="fine-pill-btn {{#if this.fine}}active{{/if}}" data-action="toggleStartingItemFine" data-index="{{this.index}}" title="Toggle Fine">Fine</button>
+            {{else if this.fine}}
+              <span class="fine-pill-btn active">Fine</span>
+            {{/if}}
             {{#if this.uuid}}
               <a data-action="openLinkedItem" data-uuid="{{this.uuid}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</a>
             {{else}}
               {{this.name}}
             {{/if}}
-            <button type="button" class="subtle-x" data-action="removeLinkedItem" data-field="startingItems" data-index="{{this.index}}">×</button>
+            {{#if @root.editable}}
+              <button type="button" class="subtle-x" data-action="removeLinkedItem" data-field="startingItems" data-index="{{this.index}}">×</button>
+            {{/if}}
           </span>
         {{else}}
-          <span class="muted">Drop Gear or Skill items here.</span>
+          <span class="muted">{{#if editable}}Drop Gear or Skill items here.{{else}}None{{/if}}</span>
         {{/each}}
       </div>
 
       <div class="contact-tags-block">
         <header class="sub-header">
           <h3>Starting Contact Tags</h3>
-          <button type="button" class="icon-btn-subtle" data-action="addContactTag" title="Add Contact Tag">+ Tag</button>
+          {{#if editable}}
+            <button type="button" class="icon-btn-subtle" data-action="addContactTag" title="Add Contact Tag">+ Tag</button>
+          {{/if}}
         </header>
         <div class="tags-row">
           {{#each system.contactTags}}
-            <span class="tag">{{this}} <button type="button" class="subtle-x" data-action="removeContactTag" data-index="{{@index}}">×</button></span>
+            <span class="tag">
+              {{this}}
+              {{#if @root.editable}}
+                <button type="button" class="subtle-x" data-action="removeContactTag" data-index="{{@index}}">×</button>
+              {{/if}}
+            </span>
           {{else}}
             <span class="muted">None</span>
           {{/each}}
@@ -84,7 +108,9 @@
       {{#if activeKitView}}
         <div class="kit-header-row">
           <input type="text" class="borderless-subtitle kit-name-input" name="kitName" value="{{activeKitView.name}}" placeholder="Kit Name" />
-          <button type="button" class="icon-btn-subtle danger-icon" data-action="deleteClassKit" title="Delete Kit"><i class="fas fa-trash"></i> Delete Kit</button>
+          {{#if editable}}
+            <button type="button" class="icon-btn-subtle danger-icon" data-action="deleteClassKit" title="Delete Kit"><i class="fas fa-trash"></i> Delete Kit</button>
+          {{/if}}
         </div>
 
         <section class="attributes-grid">
@@ -97,7 +123,11 @@
                     <span class="action-name">{{this.label}}</span>
                     <span class="pip-row">
                       {{#each this.boxes}}
-                        <button type="button" class="pip-dot {{#if this.filled}}filled{{/if}}" data-action="setKitActionPip" data-action-key="{{../key}}" data-value="{{this.value}}"></button>
+                        {{#if @root.editable}}
+                          <button type="button" class="pip-dot {{#if this.filled}}filled{{/if}}" data-action="setKitActionPip" data-action-key="{{../key}}" data-value="{{this.value}}"></button>
+                        {{else}}
+                          <span class="pip-dot {{#if this.filled}}filled{{/if}}"></span>
+                        {{/if}}
                       {{/each}}
                     </span>
                   </li>
@@ -105,7 +135,7 @@
               </ul>
             </div>
           {{else}}
-            <p class="muted">Select actions on the Main tab to configure starting pips for this kit.</p>
+            <p class="muted">{{#if editable}}Select actions on the Main tab to configure starting pips for this kit.{{else}}None{{/if}}</p>
           {{/each}}
         </section>
 
@@ -113,16 +143,22 @@
         <div class="tags-row">
           {{#each activeKitView.startingItems}}
             <span class="tag">
-              <button type="button" class="fine-pill-btn {{#if this.fine}}active{{/if}}" data-action="toggleKitStartingItemFine" data-index="{{this.index}}" title="Toggle Fine">Fine</button>
+              {{#if @root.editable}}
+                <button type="button" class="fine-pill-btn {{#if this.fine}}active{{/if}}" data-action="toggleKitStartingItemFine" data-index="{{this.index}}" title="Toggle Fine">Fine</button>
+              {{else if this.fine}}
+                <span class="fine-pill-btn active">Fine</span>
+              {{/if}}
               {{#if this.uuid}}
                 <a data-action="openLinkedItem" data-uuid="{{this.uuid}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</a>
               {{else}}
                 {{this.name}}
               {{/if}}
-              <button type="button" class="subtle-x" data-action="removeKitStartingItem" data-index="{{this.index}}">×</button>
+              {{#if @root.editable}}
+                <button type="button" class="subtle-x" data-action="removeKitStartingItem" data-index="{{this.index}}">×</button>
+              {{/if}}
             </span>
           {{else}}
-            <span class="muted">Drop Gear or Skill items here to add to this kit.</span>
+            <span class="muted">{{#if editable}}Drop Gear or Skill items here to add to this kit.{{else}}None{{/if}}</span>
           {{/each}}
         </div>
       {{/if}}

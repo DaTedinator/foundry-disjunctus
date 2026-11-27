@@ -1,6 +1,13 @@
 <section class="disjunctus-item-sheet">
   <header class="sheet-header item-header">
-    <img class="item-icon clickable" src="{{item.img}}" alt="{{item.name}}" width="48" height="48" data-action="editImage" data-edit="img" title="Click to change icon" />
+    <img
+      class="item-icon {{#if editable}}clickable{{/if}}"
+      src="{{item.img}}"
+      alt="{{item.name}}"
+      width="48"
+      height="48"
+      {{#if editable}}data-action="editImage" data-edit="img" title="Click to change icon"{{/if}}
+    />
     <div class="header-fields">
       <input type="text" class="borderless-title" name="name" value="{{item.name}}" />
     </div>
@@ -28,10 +35,12 @@
       {{#each startingPowers}}
         <span class="tag">
           {{#if this.uuid}}<a data-action="openLinkedItem" data-uuid="{{this.uuid}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</a>{{else}}{{this.name}}{{/if}}
-          <button type="button" class="subtle-x" data-action="removeLinkedItem" data-field="startingPowers" data-index="{{this.index}}">×</button>
+          {{#if @root.editable}}
+            <button type="button" class="subtle-x" data-action="removeLinkedItem" data-field="startingPowers" data-index="{{this.index}}">×</button>
+          {{/if}}
         </span>
       {{else}}
-        <span class="muted">Drop Force Powers here.</span>
+        <span class="muted">{{#if editable}}Drop Force Powers here.{{else}}None{{/if}}</span>
       {{/each}}
     </div>
 
@@ -39,16 +48,22 @@
     <div class="tags-row">
       {{#each startingItems}}
         <span class="tag">
-          <button type="button" class="fine-pill-btn {{#if this.fine}}active{{/if}}" data-action="toggleStartingItemFine" data-index="{{this.index}}" title="Toggle Fine">Fine</button>
+          {{#if @root.editable}}
+            <button type="button" class="fine-pill-btn {{#if this.fine}}active{{/if}}" data-action="toggleStartingItemFine" data-index="{{this.index}}" title="Toggle Fine">Fine</button>
+          {{else if this.fine}}
+            <span class="fine-pill-btn active">Fine</span>
+          {{/if}}
           {{#if this.uuid}}
             <a data-action="openLinkedItem" data-uuid="{{this.uuid}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</a>
           {{else}}
             {{this.name}}
           {{/if}}
-          <button type="button" class="subtle-x" data-action="removeLinkedItem" data-field="startingItems" data-index="{{this.index}}">×</button>
+          {{#if @root.editable}}
+            <button type="button" class="subtle-x" data-action="removeLinkedItem" data-field="startingItems" data-index="{{this.index}}">×</button>
+          {{/if}}
         </span>
       {{else}}
-        <span class="muted">Drop Gear or Skill items here.</span>
+        <span class="muted">{{#if editable}}Drop Gear or Skill items here.{{else}}None{{/if}}</span>
       {{/each}}
     </div>
 
@@ -62,7 +77,9 @@
             {{else}}
               <span>{{fulfilmentLink.name}}</span>
             {{/if}}
-            <button type="button" class="subtle-x" data-action="clearFulfilmentAbility" title="Clear Fulfillment Ability">×</button>
+            {{#if editable}}
+              <button type="button" class="subtle-x" data-action="clearFulfilmentAbility" title="Clear Fulfillment Ability">×</button>
+            {{/if}}
           {{else}}
             <span class="muted">Drop Ability or Force Power here...</span>
           {{/if}}

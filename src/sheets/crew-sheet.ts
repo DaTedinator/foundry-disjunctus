@@ -52,6 +52,7 @@ import {
 import { getStandingDisplay } from "./contact-sheet.js";
 import {
   buildUpgradeView,
+  enrichRichTextField,
   resolveLinkedClocks,
   toggleEmbeddedUpgradePip,
   type LinkedClockView,
@@ -371,10 +372,12 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       events: t.events,
     }));
     const hasPendingXpEvents = computeAdvancementXp(triggers) > 0;
+    const notesField = await enrichRichTextField(sys.notes, this.actor, this.isEditable);
 
     return {
       actor: this.actor,
       system: sys,
+      notesField,
       tabs: this._prepareTabs("primary"),
       reputation,
       reputationPhrase,

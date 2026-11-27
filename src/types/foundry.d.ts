@@ -244,6 +244,10 @@ declare namespace foundry {
       class TextEditor {
         static implementation?: typeof TextEditor;
         static getDragEventData(event: DragEvent): Record<string, unknown>;
+        static enrichHTML(
+          content: string,
+          options?: { secrets?: boolean; relativeTo?: Actor | Item },
+        ): Promise<string>;
       }
     }
   }

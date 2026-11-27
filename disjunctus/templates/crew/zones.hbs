@@ -7,36 +7,44 @@
             <a class="section-bar-title crew-zone-link" data-action="openActor">{{this.name}}</a>
             {{#if this.location}}<small class="muted">{{this.location}}</small>{{/if}}
           </div>
-          <button type="button" class="icon-btn-subtle zone-unlink-btn" data-action="unlinkZone" title="Unlink Zone"><i class="fas fa-unlink"></i></button>
+          {{#if @root.editable}}
+            <button type="button" class="icon-btn-subtle zone-unlink-btn" data-action="unlinkZone" title="Unlink Zone"><i class="fas fa-unlink"></i></button>
+          {{/if}}
         </header>
 
         <div class="zone-poc-row">
           <span class="zone-track-label">Planetary Contact</span>
-          <select
-            class="zone-poc-select {{#if this.zoneGmOffline}}gm-offline{{/if}}"
-            data-zone-uuid="{{this.uuid}}"
-            {{#if this.zoneGmOffline}}aria-disabled="true" title="Requires an active GM online"{{/if}}
-            aria-label="Planetary Contact for {{this.name}}"
-          >
-            {{#each this.pocOptions}}
-              <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
-            {{/each}}
-          </select>
-          {{#if this.pointOfContact}}
-            <a class="zone-poc-link" data-action="openActor" data-uuid="{{this.pointOfContact.uuid}}" title="Open {{this.pointOfContact.name}}">
-              <i class="fas fa-arrow-up-right-from-square"></i>
-            </a>
+          {{#if @root.editable}}
+            <select
+              class="zone-poc-select {{#if this.zoneGmOffline}}gm-offline{{/if}}"
+              data-zone-uuid="{{this.uuid}}"
+              {{#if this.zoneGmOffline}}aria-disabled="true" title="Requires an active GM online"{{/if}}
+              aria-label="Planetary Contact for {{this.name}}"
+            >
+              {{#each this.pocOptions}}
+                <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+              {{/each}}
+            </select>
+            {{#if this.pointOfContact}}
+              <a class="zone-poc-link" data-action="openActor" data-uuid="{{this.pointOfContact.uuid}}" title="Open {{this.pointOfContact.name}}">
+                <i class="fas fa-arrow-up-right-from-square"></i>
+              </a>
+            {{/if}}
+          {{else if this.pointOfContact}}
+            <a class="zone-poc-link" data-action="openActor" data-uuid="{{this.pointOfContact.uuid}}">{{this.pointOfContact.name}}</a>
+          {{else}}
+            <span class="muted">— None —</span>
           {{/if}}
         </div>
 
-        {{> disjunctus-zone-tracks heat=this.heat wanted=this.wanted rep=this.rep heatBoxes=this.heatBoxes wantedBoxes=this.wantedBoxes repBoxes=this.repBoxes zoneUuid=this.uuid gmOffline=this.zoneGmOffline}}
+        {{> disjunctus-zone-tracks heat=this.heat wanted=this.wanted rep=this.rep heatBoxes=this.heatBoxes wantedBoxes=this.wantedBoxes repBoxes=this.repBoxes zoneUuid=this.uuid gmOffline=this.zoneGmOffline editable=@root.editable}}
 
         <div class="crew-zone-upgrades">
           {{#if this.unlockedUpgrades.length}}
             <h5 class="upgrade-sublabel">Unlocked Upgrades</h5>
             <ul class="upgrade-list">
               {{#each this.unlockedUpgrades}}
-                {{> disjunctus-upgrade-card item=this zoneUuid=../uuid gmOffline=../zoneGmOffline}}
+                {{> disjunctus-upgrade-card item=this zoneUuid=../uuid gmOffline=../zoneGmOffline editable=@root.editable}}
               {{/each}}
             </ul>
           {{/if}}
@@ -45,7 +53,7 @@
             <h5 class="upgrade-sublabel">Available Upgrades</h5>
             <ul class="upgrade-list">
               {{#each this.lockedUpgrades}}
-                {{> disjunctus-upgrade-card item=this zoneUuid=../uuid gmOffline=../zoneGmOffline}}
+                {{> disjunctus-upgrade-card item=this zoneUuid=../uuid gmOffline=../zoneGmOffline editable=@root.editable}}
               {{/each}}
             </ul>
           {{/if}}
@@ -58,7 +66,7 @@
         </div>
       </article>
     {{else}}
-      <p class="muted crew-zones-empty">Drop Zone Actors onto this sheet to associate Zones with your Crew.</p>
+      <p class="muted crew-zones-empty">{{#if editable}}Drop Zone Actors onto this sheet to associate Zones with your Crew.{{else}}None{{/if}}</p>
     {{/each}}
   </div>
 </section>

@@ -1,6 +1,13 @@
 <section class="disjunctus-item-sheet">
   <header class="sheet-header item-header compact-title">
-    <img class="item-icon clickable" src="{{item.img}}" alt="{{item.name}}" width="48" height="48" data-action="editImage" data-edit="img" title="Click to change icon" />
+    <img
+      class="item-icon {{#if editable}}clickable{{/if}}"
+      src="{{item.img}}"
+      alt="{{item.name}}"
+      width="48"
+      height="48"
+      {{#if editable}}data-action="editImage" data-edit="img" title="Click to change icon"{{/if}}
+    />
     <div class="header-fields">
       <input type="text" class="borderless-title" name="name" value="{{item.name}}" />
     </div>
@@ -8,14 +15,8 @@
   </header>
 
   <div class="sheet-body">
-    <div class="form-group">
-      <label>Summary</label>
-      <prose-mirror class="content-sized" name="system.summary" value="{{system.summary}}" toggled>{{{system.summary}}}</prose-mirror>
-    </div>
-    <div class="form-group">
-      <label>Description</label>
-      <prose-mirror class="content-sized" name="system.longDesc" value="{{system.longDesc}}" toggled>{{{system.longDesc}}}</prose-mirror>
-    </div>
+    {{> disjunctus-rich-text field=summaryField name="system.summary" label="Summary" editable=editable}}
+    {{> disjunctus-rich-text field=longDescField name="system.longDesc" label="Description" editable=editable}}
 
     <div class="gear-flags-stack">
       <label class="small-check"><input type="checkbox" name="system.fine" {{#if system.fine}}checked{{/if}} /> Fine</label>
@@ -35,14 +36,23 @@
           <option value="mythic" {{#if (eq system.rarity "mythic")}}selected{{/if}}>Mythic</option>
         </select>
       </label>
-      <div class="tags-block">
-        <div class="tags-row">
-          {{#each system.itemTags}}
-            <span class="tag">{{this}} <button type="button" class="subtle-x" data-action="removeTag" data-index="{{@index}}">×</button></span>
-          {{/each}}
-          <button type="button" class="icon-btn-subtle" data-action="addTag" title="Add Tag">+ Tag</button>
+      {{#if (or editable system.itemTags.length)}}
+        <div class="tags-block">
+          <div class="tags-row">
+            {{#each system.itemTags}}
+              <span class="tag">
+                {{this}}
+                {{#if ../editable}}
+                  <button type="button" class="subtle-x" data-action="removeTag" data-index="{{@index}}">×</button>
+                {{/if}}
+              </span>
+            {{/each}}
+            {{#if editable}}
+              <button type="button" class="icon-btn-subtle" data-action="addTag" title="Add Tag">+ Tag</button>
+            {{/if}}
+          </div>
         </div>
-      </div>
+      {{/if}}
     </footer>
   </div>
 </section>

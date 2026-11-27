@@ -3,15 +3,19 @@
     <div class="upgrade-card-top">
       <div class="pip-row">
         {{#each item.installBoxes}}
-          <button
-            type="button"
-            class="pip-dot {{#if this.filled}}filled{{/if}} {{#if ../gmOffline}}gm-offline{{/if}}"
-            data-action="setZoneUpgradePip"
-            data-zone-uuid="{{../zoneUuid}}"
-            data-item-id="{{../item.id}}"
-            data-value="{{this.value}}"
-            {{#if ../gmOffline}}aria-disabled="true" title="Requires an active GM online"{{/if}}
-          ></button>
+          {{#if ../editable}}
+            <button
+              type="button"
+              class="pip-dot {{#if this.filled}}filled{{/if}} {{#if ../gmOffline}}gm-offline{{/if}}"
+              data-action="setZoneUpgradePip"
+              data-zone-uuid="{{../zoneUuid}}"
+              data-item-id="{{../item.id}}"
+              data-value="{{this.value}}"
+              {{#if ../gmOffline}}aria-disabled="true" title="Requires an active GM online"{{/if}}
+            ></button>
+          {{else}}
+            <span class="pip-dot {{#if this.filled}}filled{{/if}}"></span>
+          {{/if}}
         {{/each}}
       </div>
       <a
@@ -33,13 +37,19 @@
     <div class="upgrade-card-top">
       <div class="pip-row">
         {{#each item.installBoxes}}
-          <button type="button" class="pip-dot {{#if this.filled}}filled{{/if}}" data-action="setEmbeddedUpgradePip" data-value="{{this.value}}"></button>
+          {{#if ../editable}}
+            <button type="button" class="pip-dot {{#if this.filled}}filled{{/if}}" data-action="setEmbeddedUpgradePip" data-value="{{this.value}}"></button>
+          {{else}}
+            <span class="pip-dot {{#if this.filled}}filled{{/if}}"></span>
+          {{/if}}
         {{/each}}
       </div>
       <a class="upgrade-title" data-action="openItem" {{#if item.summary}}data-tooltip-html="{{item.summary}}"{{/if}}>
         {{#if item.fine}}Fine {{/if}}{{item.name}}{{#if item.selectedOptionLabel}} ({{item.selectedOptionLabel}}){{/if}}
       </a>
-      <button type="button" class="subtle-x" data-action="deleteItem" title="{{#if deleteTitle}}{{deleteTitle}}{{else}}Remove{{/if}}">×</button>
+      {{#if editable}}
+        <button type="button" class="subtle-x" data-action="deleteItem" title="{{#if deleteTitle}}{{deleteTitle}}{{else}}Remove{{/if}}">×</button>
+      {{/if}}
     </div>
     {{#if item.activeEffect}}
       <div class="upgrade-active-effect">{{{item.activeEffect}}}</div>

@@ -4,6 +4,7 @@ import { getCharacterSystem, getNpcSystem } from "../types/system.js";
 import { BaseDisjunctusActorSheet } from "./base-actor-sheet.js";
 import {
   addStringTag,
+  enrichRichTextField,
   removeStringTag,
   resolveLinkedClocks,
 } from "./sheet-helpers.js";
@@ -98,10 +99,16 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
     const linkedClocks = await resolveLinkedClocks(sys.clocks);
     const factionRole = sys.factionRole.trim();
     const cohortHarmBoxes = [1, 2].map((value) => ({ value, filled: value <= sys.cohortHarm }));
+    const [descriptionField, notesField] = await Promise.all([
+      enrichRichTextField(sys.description, this.actor, this.isEditable),
+      enrichRichTextField(sys.notes, this.actor, this.isEditable),
+    ]);
 
     return {
       actor: this.actor,
       system: sys,
+      descriptionField,
+      notesField,
       factionName,
       factionLocked,
       factionRole,
@@ -117,7 +124,7 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
       cohortArmor: sys.cohortArmor,
       pcStandings,
       linkedClocks,
-      settingsOpen: this.#settingsOpen,
+      settingsOpen: this.isEditable && this.#settingsOpen,
       ...this.prepareClockStyleContext(),
       editable: this.isEditable,
     };
@@ -148,6 +155,7 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
   }
 
   async _onToggleSettings(): Promise<void> {
+    if (!this.isEditable) return;
     this.#settingsOpen = !this.#settingsOpen;
     await this.render();
   }

@@ -8,7 +8,7 @@
             <button type="button" class="section-bar-btn" data-action="createLinkedClock" data-category="supply">+ New</button>
           {{/if}}
         </header>
-        {{> disjunctus-clock-list clocks=supplyClocks emptyText="No Supply clocks."}}
+        {{> disjunctus-clock-list clocks=supplyClocks emptyText="No Supply clocks." editable=@root.editable}}
       </div>
 
       <div class="clocks-group-col">
@@ -18,7 +18,7 @@
             <button type="button" class="section-bar-btn" data-action="createLinkedClock" data-category="project">+ New</button>
           {{/if}}
         </header>
-        {{> disjunctus-clock-list clocks=projectClocks emptyText="No Project clocks."}}
+        {{> disjunctus-clock-list clocks=projectClocks emptyText="No Project clocks." editable=@root.editable}}
       </div>
     </div>
 
@@ -29,7 +29,7 @@
           <button type="button" class="section-bar-btn" data-action="createLinkedClock" data-category="other">+ New</button>
         {{/if}}
       </header>
-      {{> disjunctus-clock-list clocks=otherClocks emptyText="No other linked clocks."}}
+      {{> disjunctus-clock-list clocks=otherClocks emptyText="No other linked clocks." editable=@root.editable}}
     </div>
   </section>
 </section>

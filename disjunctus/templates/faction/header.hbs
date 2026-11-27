@@ -1,5 +1,10 @@
-<header class="sheet-header faction-header" title="Drop a Faction here to set as Parent Faction">
-  <img class="portrait-2-3 faction-logo clickable" src="{{actor.img}}" alt="{{actor.name}}" data-action="editImage" data-edit="img" title="Click to change logo" />
+<header class="sheet-header faction-header" {{#if editable}}title="Drop a Faction here to set as Parent Faction"{{/if}}>
+  <img
+    class="portrait-2-3 faction-logo {{#if editable}}clickable{{/if}}"
+    src="{{actor.img}}"
+    alt="{{actor.name}}"
+    {{#if editable}}data-action="editImage" data-edit="img" title="Click to change logo"{{/if}}
+  />
   <div class="header-fields faction-identity">
     <input type="text" class="borderless-title" name="name" value="{{actor.name}}" placeholder="Faction Name" />
     <span class="auto-size-input" data-value="{{#if system.slug}}{{system.slug}}{{else}}Faction Slug{{/if}}">
@@ -24,7 +29,9 @@
       <div class="faction-parent-line">
         <span class="muted">Parent:</span>
         <a data-action="openActor" data-uuid="{{parentFaction.uuid}}" title="Open {{parentFaction.name}}">{{parentFaction.name}}</a>
-        <button type="button" class="subtle-x" data-action="clearParent" title="Remove Parent">×</button>
+        {{#if editable}}
+          <button type="button" class="subtle-x" data-action="clearParent" title="Remove Parent">×</button>
+        {{/if}}
       </div>
     {{/if}}
   </div>

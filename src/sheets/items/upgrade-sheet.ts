@@ -9,7 +9,7 @@ import {
   isUpgradeUnlocked,
 } from "../../logic/upgrades.js";
 import { getUpgradeSystem } from "../../types/system.js";
-import { removeArrayEntry } from "../sheet-helpers.js";
+import { enrichRichTextField, removeArrayEntry } from "../sheet-helpers.js";
 import { BaseDisjunctusItemSheet, type SelectOptionView } from "./base-item-sheet.js";
 
 /**
@@ -80,8 +80,17 @@ export class UpgradeSheet extends BaseDisjunctusItemSheet {
       selected: selectedOption === index,
     }));
 
+    const [summaryField, effectsField, descriptionField] = await Promise.all([
+      enrichRichTextField(sys.summary, this.item, this.isEditable),
+      enrichRichTextField(baseEffects, this.item, this.isEditable),
+      enrichRichTextField(sys.description, this.item, this.isEditable),
+    ]);
+
     return {
       ...this.prepareBaseContext(),
+      summaryField,
+      effectsField,
+      descriptionField,
       scope,
       isShip,
       isZone: !isShip,

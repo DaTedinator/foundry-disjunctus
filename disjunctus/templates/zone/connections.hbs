@@ -10,10 +10,12 @@
               <a data-action="openActor"><strong>{{this.name}}</strong></a>
               <small class="muted">{{this.meta}}</small>
             </div>
-            <button type="button" class="icon-btn-subtle" data-action="unlinkFaction" title="Unlink Faction"><i class="fas fa-unlink"></i></button>
+            {{#if @root.editable}}
+              <button type="button" class="icon-btn-subtle" data-action="unlinkFaction" title="Unlink Faction"><i class="fas fa-unlink"></i></button>
+            {{/if}}
           </li>
         {{else}}
-          <li class="muted">Drop Faction Actors here to associate with this Zone.</li>
+          <li class="muted">{{#if editable}}Drop Faction Actors here to associate with this Zone.{{else}}None{{/if}}</li>
         {{/each}}
       </ul>
     </div>
@@ -28,23 +30,27 @@
               <a data-action="openActor"><strong>{{this.name}}</strong></a>
               {{#if this.slug}}<small class="muted">{{this.slug}}</small>{{/if}}
             </div>
-            <span class="inline-click-edit zone-npc-role-edit" data-placeholder="Add role...">
-              <span class="inline-click-display {{#unless this.role}}muted{{/unless}}" role="button" tabindex="0" title="Click to edit Zone Role">
-                {{#if this.role}}{{this.role}}{{else}}Add role...{{/if}}
+            {{#if @root.editable}}
+              <span class="inline-click-edit zone-npc-role-edit" data-placeholder="Add role...">
+                <span class="inline-click-display {{#unless this.role}}muted{{/unless}}" role="button" tabindex="0" title="Click to edit Zone Role">
+                  {{#if this.role}}{{this.role}}{{else}}Add role...{{/if}}
+                </span>
+                <input
+                  type="text"
+                  class="inline-click-input zone-npc-role-input"
+                  data-npc-uuid="{{this.uuid}}"
+                  value="{{this.role}}"
+                  placeholder="Role"
+                  hidden
+                />
               </span>
-              <input
-                type="text"
-                class="inline-click-input zone-npc-role-input"
-                data-npc-uuid="{{this.uuid}}"
-                value="{{this.role}}"
-                placeholder="Role"
-                hidden
-              />
-            </span>
-            <button type="button" class="icon-btn-subtle" data-action="unlinkNpc" title="Unlink NPC"><i class="fas fa-unlink"></i></button>
+              <button type="button" class="icon-btn-subtle" data-action="unlinkNpc" title="Unlink NPC"><i class="fas fa-unlink"></i></button>
+            {{else}}
+              {{#if this.role}}<span class="muted">{{this.role}}</span>{{/if}}
+            {{/if}}
           </li>
         {{else}}
-          <li class="muted">Drop NPC Actors here to associate with this Zone.</li>
+          <li class="muted">{{#if editable}}Drop NPC Actors here to associate with this Zone.{{else}}None{{/if}}</li>
         {{/each}}
       </ul>
     </div>
@@ -64,7 +70,7 @@
             {{/if}}
           </li>
         {{else}}
-          <li class="muted">Drop Crew Actors here (or drop this Zone onto a Crew sheet).</li>
+          <li class="muted">{{#if editable}}Drop Crew Actors here (or drop this Zone onto a Crew sheet).{{else}}None{{/if}}</li>
         {{/each}}
       </ul>
     </div>

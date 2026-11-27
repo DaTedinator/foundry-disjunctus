@@ -22,7 +22,7 @@
           </header>
           <ul class="upgrade-list">
             {{#each this.items}}
-              {{> disjunctus-upgrade-card item=this deleteTitle="Remove"}}
+              {{> disjunctus-upgrade-card item=this deleteTitle="Remove" editable=@root.editable}}
             {{else}}
               <li class="muted">None</li>
             {{/each}}

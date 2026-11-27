@@ -1,32 +1,38 @@
 <section class="tab sheet-body {{#if tabs.details.active}}active{{/if}}" data-group="primary" data-tab="details">
   <div class="zone-details-stack">
     <div class="zone-status-panel">
-      <div class="zone-poc-row">
-        <span class="zone-track-label">Point of Contact</span>
-        <select class="zone-poc-select" name="system.pointOfContactUuid" aria-label="Point of Contact">
-          {{#each pocOptions}}
-            <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
-          {{/each}}
-        </select>
-        {{#if pointOfContact}}
-          <a class="zone-poc-link" data-action="openActor" data-uuid="{{pointOfContact.uuid}}" title="Open {{pointOfContact.name}}">
-            <i class="fas fa-arrow-up-right-from-square"></i>
-          </a>
-        {{/if}}
-      </div>
+      {{#if editable}}
+        <div class="zone-poc-row">
+          <span class="zone-track-label">Point of Contact</span>
+          <select class="zone-poc-select" name="system.pointOfContactUuid" aria-label="Point of Contact">
+            {{#each pocOptions}}
+              <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+            {{/each}}
+          </select>
+          {{#if pointOfContact}}
+            <a class="zone-poc-link" data-action="openActor" data-uuid="{{pointOfContact.uuid}}" title="Open {{pointOfContact.name}}">
+              <i class="fas fa-arrow-up-right-from-square"></i>
+            </a>
+          {{/if}}
+        </div>
+      {{else if pointOfContact}}
+        <div class="zone-poc-row">
+          <span class="zone-track-label">Point of Contact</span>
+          <a class="zone-poc-link" data-action="openActor" data-uuid="{{pointOfContact.uuid}}">{{pointOfContact.name}}</a>
+        </div>
+      {{/if}}
 
-      {{> disjunctus-zone-tracks heat=heat wanted=wanted rep=rep heatBoxes=heatBoxes wantedBoxes=wantedBoxes repBoxes=repBoxes}}
+      {{> disjunctus-zone-tracks heat=heat wanted=wanted rep=rep heatBoxes=heatBoxes wantedBoxes=wantedBoxes repBoxes=repBoxes editable=@root.editable}}
     </div>
 
-    <div class="form-group">
-      <h3 class="section-bar-label">Description</h3>
-      <prose-mirror class="content-sized" name="system.description" value="{{system.description}}" toggled>{{{system.description}}}</prose-mirror>
-    </div>
+    {{> disjunctus-rich-text field=descriptionField name="system.description" label="Description" headingTag="h3" headingClass="section-bar-label" editable=editable}}
 
     <div class="zone-upgrades-section">
       <header class="section-bar-header">
         <h3 class="section-bar-title">Zone Upgrades</h3>
-        <button type="button" class="section-bar-btn" data-action="createZoneUpgrade">+ New Upgrade</button>
+        {{#if editable}}
+          <button type="button" class="section-bar-btn" data-action="createZoneUpgrade">+ New Upgrade</button>
+        {{/if}}
       </header>
 
       {{#if unlockedUpgrades.length}}
@@ -34,7 +40,7 @@
           <h4 class="upgrade-sublabel">Unlocked</h4>
           <ul class="upgrade-list">
             {{#each unlockedUpgrades}}
-              {{> disjunctus-upgrade-card item=this deleteTitle="Remove Upgrade"}}
+              {{> disjunctus-upgrade-card item=this deleteTitle="Remove Upgrade" editable=@root.editable}}
             {{/each}}
           </ul>
         </div>
@@ -44,10 +50,10 @@
         {{#if unlockedUpgrades.length}}<h4 class="upgrade-sublabel">Available</h4>{{/if}}
         <ul class="upgrade-list">
           {{#each lockedUpgrades}}
-            {{> disjunctus-upgrade-card item=this deleteTitle="Remove Upgrade"}}
+            {{> disjunctus-upgrade-card item=this deleteTitle="Remove Upgrade" editable=@root.editable}}
           {{else}}
             {{#unless unlockedUpgrades.length}}
-              <li class="muted">Drop Zone Upgrades here or click + New Upgrade.</li>
+              <li class="muted">{{#if editable}}Drop Zone Upgrades here or click + New Upgrade.{{else}}None{{/if}}</li>
             {{/unless}}
           {{/each}}
         </ul>
@@ -57,22 +63,27 @@
     <div class="zone-clocks-block">
       <header class="section-bar-header">
         <h3 class="section-bar-title">Clocks</h3>
-        <div class="section-header-tools">
-          <label class="small-check muted" title="Automatically sort clocks created here into folders">
-            <input type="checkbox" name="system.autoSortClocks" {{#if system.autoSortClocks}}checked{{/if}} />
-            <span>Auto-sort</span>
-          </label>
-          {{#if canCreateClock}}
-            <button type="button" class="section-bar-btn" data-action="createZoneClock">+ New Clock</button>
-          {{/if}}
-        </div>
+        {{#if (or editable canCreateClock)}}
+          <div class="section-header-tools">
+            {{#if editable}}
+              <label class="small-check muted" title="Automatically sort clocks created here into folders">
+                <input type="checkbox" name="system.autoSortClocks" {{#if system.autoSortClocks}}checked{{/if}} />
+                <span>Auto-sort</span>
+              </label>
+            {{/if}}
+            {{#if canCreateClock}}
+              <button type="button" class="section-bar-btn" data-action="createZoneClock">+ New Clock</button>
+            {{/if}}
+          </div>
+        {{/if}}
       </header>
-      {{> disjunctus-clock-list clocks=linkedClocks emptyText="Drop Clock Actors here or click + New Clock."}}
+      {{#if editable}}
+        {{> disjunctus-clock-list clocks=linkedClocks emptyText="Drop Clock Actors here or click + New Clock." editable=@root.editable}}
+      {{else}}
+        {{> disjunctus-clock-list clocks=linkedClocks emptyText="None" editable=@root.editable}}
+      {{/if}}
     </div>
 
-    <div class="form-group">
-      <h3 class="section-bar-label">Notes</h3>
-      <prose-mirror class="content-sized" name="system.notes" value="{{system.notes}}" toggled>{{{system.notes}}}</prose-mirror>
-    </div>
+    {{> disjunctus-rich-text field=notesField name="system.notes" label="Notes" headingTag="h3" headingClass="section-bar-label" editable=editable}}
   </div>
 </section>

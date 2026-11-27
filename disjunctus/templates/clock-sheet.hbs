@@ -2,9 +2,11 @@
   <header class="sheet-header clock-sheet-header">
     <input type="text" class="borderless-title" name="name" value="{{actor.name}}" placeholder="Clock Name" />
     <span class="clock-counter">{{system.value}} / {{totalMax}}</span>
-    <button type="button" class="icon-btn-subtle" data-action="toggleSetup" title="Toggle Setup">
-      <i class="fas fa-cog"></i>
-    </button>
+    {{#if editable}}
+      <button type="button" class="icon-btn-subtle" data-action="toggleSetup" title="Toggle Setup">
+        <i class="fas fa-cog"></i>
+      </button>
+    {{/if}}
   </header>
 
   <div class="clock-sheet-layout">
@@ -24,16 +26,13 @@
       </div>
 
       <div
-        class="clock-visuals large interactive-clock clock-cat-{{category}}"
-        title="Left-click: +1 | Right-click: -1"
+        class="clock-visuals large {{#if editable}}interactive-clock{{/if}} clock-cat-{{category}}"
+        {{#if editable}}title="Left-click: +1 | Right-click: -1"{{else}}title="{{categoryLabel}}"{{/if}}
       >
         {{> disjunctus-clock-graphic}}
       </div>
 
-      <div class="form-group">
-        <label>Description</label>
-        <prose-mirror name="system.description" value="{{system.description}}" toggled>{{{system.description}}}</prose-mirror>
-      </div>
+      {{> disjunctus-rich-text field=descriptionField name="system.description" label="Description" compact=true editable=editable}}
     </div>
 
     {{#if setupOpen}}

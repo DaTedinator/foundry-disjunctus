@@ -51,6 +51,10 @@
     cursor: pointer;
   }
 
+  input:disabled::placeholder {
+    color: transparent;
+  }
+
   .borderless-title,
   .borderless-subtitle,
   .borderless-input,
@@ -141,7 +145,7 @@
       color: var(--dj-text);
 
       &:empty::before {
-        content: "Click to edit...";
+        content: "(no text)";
         color: var(--dj-text-muted);
         font-style: italic;
       }
@@ -165,6 +169,20 @@
       .cm-scroller {
         position: static;
       }
+    }
+  }
+
+  .disjunctus-rich-text {
+    padding: 0.2rem 0.25rem;
+    color: var(--dj-text);
+    line-height: 1.45;
+
+    > :first-child {
+      margin-top: 0;
+    }
+
+    > :last-child {
+      margin-bottom: 0;
     }
   }
 
@@ -367,6 +385,11 @@
     &.rep-pip.filled {
       background: var(--dj-lifestyle);
       border-color: var(--dj-lifestyle);
+    }
+
+    &:not(button),
+    &:disabled {
+      cursor: default;
     }
   }
 

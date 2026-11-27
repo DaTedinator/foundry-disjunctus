@@ -4,24 +4,32 @@
       <div class="clock-header">
         <a class="clock-name" data-action="openLinkedClock">{{this.name}}{{#if this.fromPcName}} <small class="muted">({{this.fromPcName}})</small>{{/if}}</a>
         <span class="clock-counter muted">{{this.value}}{{#if ../compact}}/{{else}} / {{/if}}{{this.totalMax}}</span>
-        {{#unless ../compact}}
-          <span class="clock-controls">
-            {{#unless this.hideUnlink}}
-              <button type="button" class="icon-btn-subtle" data-action="unlinkClock" title="Unlink Clock"><i class="fas fa-unlink"></i></button>
-            {{/unless}}
-            {{#if this.isOwner}}
-              <button type="button" class="icon-btn-subtle danger-icon" data-action="deleteLinkedClock" title="Delete Clock"><i class="fas fa-trash"></i></button>
-            {{/if}}
-          </span>
-        {{/unless}}
+        {{#if ../editable}}
+          {{#unless ../compact}}
+            <span class="clock-controls">
+              {{#unless this.hideUnlink}}
+                <button type="button" class="icon-btn-subtle" data-action="unlinkClock" title="Unlink Clock"><i class="fas fa-unlink"></i></button>
+              {{/unless}}
+              {{#if this.isOwner}}
+                <button type="button" class="icon-btn-subtle danger-icon" data-action="deleteLinkedClock" title="Delete Clock"><i class="fas fa-trash"></i></button>
+              {{/if}}
+            </span>
+          {{/unless}}
+        {{/if}}
       </div>
-      <div
-        class="clock-visuals interactive-clock {{#if this.gmOffline}}gm-offline{{/if}} clock-cat-{{this.category}}"
-        data-clock-uuid="{{this.uuid}}"
-        title="{{this.categoryLabel}} | {{#if this.gmOffline}}Requires an active GM online{{else}}Left-click: +1 | Right-click: -1{{/if}}"
-      >
-        {{> disjunctus-clock-graphic}}
-      </div>
+      {{#if (or ../editable this.isOwner)}}
+        <div
+          class="clock-visuals interactive-clock {{#if this.gmOffline}}gm-offline{{/if}} clock-cat-{{this.category}}"
+          data-clock-uuid="{{this.uuid}}"
+          title="{{this.categoryLabel}} | {{#if this.gmOffline}}Requires an active GM online{{else}}Left-click: +1 | Right-click: -1{{/if}}"
+        >
+          {{> disjunctus-clock-graphic}}
+        </div>
+      {{else}}
+        <div class="clock-visuals clock-cat-{{this.category}}" title="{{this.categoryLabel}}">
+          {{> disjunctus-clock-graphic}}
+        </div>
+      {{/if}}
     </li>
   {{else}}
     <li class="muted {{#if compact}}dt-empty{{/if}}">{{emptyText}}</li>

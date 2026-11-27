@@ -204,6 +204,10 @@
     border-bottom: 1px solid var(--dj-border-subtle);
 
     .kit-tab-btn {
+      display: inline-flex;
+      align-items: center;
+      text-decoration: none;
+      cursor: pointer;
       font-family: var(--dj-font-display);
       font-size: 0.78rem;
       letter-spacing: 0.04em;

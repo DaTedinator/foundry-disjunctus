@@ -3,6 +3,7 @@ import { advanceWorldClock } from "../documents/clock.js";
 import { CLOCK_STYLE_CONFIG, toClockViewData } from "../logic/clocks.js";
 import { transformClockSubmitData } from "../logic/sheet-submit.js";
 import { getClockSystem } from "../types/system.js";
+import { enrichRichTextField } from "./sheet-helpers.js";
 
 const { HandlebarsApplicationMixin } = foundry.applications.api;
 const { ActorSheetV2 } = foundry.applications.sheets;
@@ -33,9 +34,12 @@ export class ClockSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   override async _prepareContext(_options: Record<string, unknown>): Promise<Record<string, unknown>> {
     const view = toClockViewData(this.actor);
     const categories = Object.values(CLOCK_CATEGORY_META);
+    const sys = getClockSystem(this.actor);
+    const descriptionField = await enrichRichTextField(sys.description, this.actor, this.isEditable);
     return {
       actor: this.actor,
-      system: getClockSystem(this.actor),
+      system: sys,
+      descriptionField,
       isTrack: view.isTrack,
       totalMax: view.totalMax,
       subClocks: view.subClocks,
@@ -47,7 +51,7 @@ export class ClockSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       generalCategories: categories
         .filter((c) => c.group !== "Mission")
         .map((c) => ({ ...c, selected: c.key === view.category })),
-      setupOpen: this.#setupOpen,
+      setupOpen: this.isEditable && this.#setupOpen,
       viewBoxSize: CLOCK_STYLE_CONFIG.viewBoxSize,
       center: CLOCK_STYLE_CONFIG.center,
       radius: CLOCK_STYLE_CONFIG.radius,
@@ -83,6 +87,7 @@ export class ClockSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   }
 
   async _onToggleSetup(): Promise<void> {
+    if (!this.isEditable) return;
     this.#setupOpen = !this.#setupOpen;
     await this.render();
   }

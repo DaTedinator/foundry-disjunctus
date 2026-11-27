@@ -28,3 +28,21 @@ export function escapeHtml(raw: string): string {
 export function capitalizeLabel(raw: string): string {
   return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : "";
 }
+
+/**
+ * Determine whether stored rich-text HTML is effectively empty (whitespace,
+ * empty paragraphs `<p></p>`, `<br>`, or `&nbsp;`), while preserving embedded media.
+ *
+ * @param html - Raw or enriched HTML string.
+ * @returns `true` if no visible text or media elements are present.
+ */
+export function isRichTextEmpty(html: string | null | undefined): boolean {
+  if (!html) return true;
+  if (/<(img|hr|svg|iframe|video|audio)\b/i.test(html)) return false;
+  const text = html
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/\u00a0/g, " ")
+    .trim();
+  return text.length === 0;
+}

@@ -8,7 +8,7 @@
             <button type="button" class="section-bar-btn" data-action="createLinkedClock" data-category="supply">+ New</button>
           {{/if}}
         </header>
-        {{> disjunctus-clock-list clocks=supplyClocks emptyText="No Supply clocks."}}
+        {{> disjunctus-clock-list clocks=supplyClocks emptyText="No Supply clocks." editable=@root.editable}}
       </div>
 
       <div class="clocks-group-col">
@@ -18,24 +18,28 @@
             <button type="button" class="section-bar-btn" data-action="createLinkedClock" data-category="project">+ New</button>
           {{/if}}
         </header>
-        {{> disjunctus-clock-list clocks=projectClocks emptyText="No Project clocks."}}
+        {{> disjunctus-clock-list clocks=projectClocks emptyText="No Project clocks." editable=@root.editable}}
       </div>
     </div>
 
     <div class="clocks-group-other">
       <header class="section-bar-header">
         <h4 class="section-bar-title">Other Clocks</h4>
-        <div class="section-header-tools">
-          <label class="small-check muted" title="Automatically sort clocks created here into folders">
-            <input type="checkbox" name="system.autoSortClocks" {{#if system.autoSortClocks}}checked{{/if}} />
-            <span>Auto-sort</span>
-          </label>
-          {{#if canCreateClock}}
-            <button type="button" class="section-bar-btn" data-action="createLinkedClock" data-category="other">+ New</button>
-          {{/if}}
-        </div>
+        {{#if (or editable canCreateClock)}}
+          <div class="section-header-tools">
+            {{#if editable}}
+              <label class="small-check muted" title="Automatically sort clocks created here into folders">
+                <input type="checkbox" name="system.autoSortClocks" {{#if system.autoSortClocks}}checked{{/if}} />
+                <span>Auto-sort</span>
+              </label>
+            {{/if}}
+            {{#if canCreateClock}}
+              <button type="button" class="section-bar-btn" data-action="createLinkedClock" data-category="other">+ New</button>
+            {{/if}}
+          </div>
+        {{/if}}
       </header>
-      {{> disjunctus-clock-list clocks=otherClocks emptyText="No other linked clocks."}}
+      {{> disjunctus-clock-list clocks=otherClocks emptyText="No other linked clocks." editable=@root.editable}}
     </div>
   </section>
 </section>

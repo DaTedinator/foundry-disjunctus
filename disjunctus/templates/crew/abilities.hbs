@@ -11,14 +11,16 @@
         <li data-item-id="{{this.id}}">
           <div class="ability-header">
             <a class="ability-title" data-action="openItem"><strong>{{this.name}}</strong></a>
-            <button type="button" class="subtle-x" data-action="deleteItem" title="Remove">×</button>
+            {{#if @root.editable}}
+              <button type="button" class="subtle-x" data-action="deleteItem" title="Remove">×</button>
+            {{/if}}
           </div>
           {{#if this.summary}}
             <div class="ability-summary">{{{this.summary}}}</div>
           {{/if}}
         </li>
       {{else}}
-        <li class="muted">No Crew Abilities yet. Drop Crew Ability Items here or click + New.</li>
+        <li class="muted">{{#if editable}}No Crew Abilities yet. Drop Crew Ability Items here or click + New.{{else}}None{{/if}}</li>
       {{/each}}
     </ul>
   </section>

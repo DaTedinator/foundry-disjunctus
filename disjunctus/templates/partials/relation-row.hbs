@@ -5,28 +5,34 @@
     <small class="muted">{{subtitle}}</small>
   </div>
   <div class="relation-status-controls">
-    <button
-      type="button"
-      class="icon-btn-subtle {{#if relation.relationGmOffline}}gm-offline{{/if}}"
-      data-action="adjustRelationStatus"
-      data-delta="-1"
-      data-status="{{relation.status}}"
-      {{#if relation.relationGmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Decrease Status"{{/if}}
-    >-</button>
+    {{#if editable}}
+      <button
+        type="button"
+        class="icon-btn-subtle {{#if relation.relationGmOffline}}gm-offline{{/if}}"
+        data-action="adjustRelationStatus"
+        data-delta="-1"
+        data-status="{{relation.status}}"
+        {{#if relation.relationGmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Decrease Status"{{/if}}
+      >-</button>
+    {{/if}}
     <span class="relation-status-badge {{relation.statusClass}}">{{relation.statusLabel}}</span>
+    {{#if editable}}
+      <button
+        type="button"
+        class="icon-btn-subtle {{#if relation.relationGmOffline}}gm-offline{{/if}}"
+        data-action="adjustRelationStatus"
+        data-delta="1"
+        data-status="{{relation.status}}"
+        {{#if relation.relationGmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Increase Status"{{/if}}
+      >+</button>
+    {{/if}}
+  </div>
+  {{#if editable}}
     <button
       type="button"
       class="icon-btn-subtle {{#if relation.relationGmOffline}}gm-offline{{/if}}"
-      data-action="adjustRelationStatus"
-      data-delta="1"
-      data-status="{{relation.status}}"
-      {{#if relation.relationGmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Increase Status"{{/if}}
-    >+</button>
-  </div>
-  <button
-    type="button"
-    class="icon-btn-subtle {{#if relation.relationGmOffline}}gm-offline{{/if}}"
-    data-action="removeRelation"
-    {{#if relation.relationGmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Remove Relation"{{/if}}
-  ><i class="fas fa-unlink"></i></button>
+      data-action="removeRelation"
+      {{#if relation.relationGmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Remove Relation"{{/if}}
+    ><i class="fas fa-unlink"></i></button>
+  {{/if}}
 </li>

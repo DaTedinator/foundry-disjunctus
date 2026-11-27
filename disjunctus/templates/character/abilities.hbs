@@ -7,7 +7,9 @@
           <div class="ability-header">
             <strong class="ability-title {{#if this.isForcePower}}force-serif{{/if}}">{{this.name}}</strong>
             <span class="muted ability-meta">({{this.category}})</span>
-            <button type="button" class="subtle-x" data-action="deleteItem" title="Remove">×</button>
+            {{#if @root.editable}}
+              <button type="button" class="subtle-x" data-action="deleteItem" title="Remove">×</button>
+            {{/if}}
           </div>
           <div class="ability-summary">{{{this.summary}}}</div>
         </li>

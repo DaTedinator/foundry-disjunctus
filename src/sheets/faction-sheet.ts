@@ -15,7 +15,7 @@ import {
 import { clampRelationStatus, formatRelationStatus } from "../logic/relations.js";
 import { getFactionSystem, getNpcSystem } from "../types/system.js";
 import { BaseDisjunctusActorSheet } from "./base-actor-sheet.js";
-import { resolveLinkedClocks } from "./sheet-helpers.js";
+import { enrichRichTextField, resolveLinkedClocks } from "./sheet-helpers.js";
 
 interface FactionMemberView {
   readonly uuid: string;
@@ -113,7 +113,7 @@ export class FactionSheet extends BaseDisjunctusActorSheet {
         name: a.name,
         img: a.img,
         tier: getFactionSystem(a).tier,
-        canEditChild: a.isOwner,
+        canEditChild: this.isEditable && a.isOwner,
       }));
 
     const members: FactionMemberView[] = game.actors
@@ -151,10 +151,16 @@ export class FactionSheet extends BaseDisjunctusActorSheet {
     }
 
     const linkedClocks = await resolveLinkedClocks(sys.clocks);
+    const [descriptionField, notesField] = await Promise.all([
+      enrichRichTextField(sys.description, this.actor, this.isEditable),
+      enrichRichTextField(sys.notes, this.actor, this.isEditable),
+    ]);
 
     return {
       actor: this.actor,
       system: sys,
+      descriptionField,
+      notesField,
       tabs: this._prepareTabs("primary"),
       categoryOptions,
       tierOptions,

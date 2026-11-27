@@ -242,7 +242,13 @@ g.foundry = {
       Sidebar: { TABS: {} },
     },
     apps: { FilePicker: class {} },
-    ux: { TextEditor: { getDragEventData: () => ({}) } },
+    ux: {
+      TextEditor: {
+        getDragEventData: () => ({}),
+        enrichHTML: async (html: string, opts?: { secrets?: boolean }) =>
+          opts?.secrets ? html : html.replace(/<section class="secret">[\s\S]*?<\/section>/gi, ""),
+      },
+    },
     instances: new Map(),
   },
   documents: {

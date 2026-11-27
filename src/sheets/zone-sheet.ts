@@ -22,6 +22,7 @@ import {
 import { BaseDisjunctusActorSheet } from "./base-actor-sheet.js";
 import {
   buildUpgradeView,
+  enrichRichTextField,
   resolveLinkedClocks,
   toggleEmbeddedUpgradePip,
 } from "./sheet-helpers.js";
@@ -187,10 +188,16 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
       partitionZoneUpgrades(zoneUpgrades);
 
     const linkedClocks = await resolveLinkedClocks(sys.clocks);
+    const [descriptionField, notesField] = await Promise.all([
+      enrichRichTextField(sys.description, this.actor, this.isEditable),
+      enrichRichTextField(sys.notes, this.actor, this.isEditable),
+    ]);
 
     return {
       actor: this.actor,
       system: sys,
+      descriptionField,
+      notesField,
       tabs: this._prepareTabs("primary"),
       heat,
       wanted,

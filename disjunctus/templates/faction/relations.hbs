@@ -15,7 +15,7 @@
             {{/if}}
           </li>
         {{else}}
-          <li class="muted">None (drag a child Faction and drop onto its header to set this Faction as Parent).</li>
+          <li class="muted">{{#if editable}}None (drag a child Faction and drop onto its header to set this Faction as Parent).{{else}}None{{/if}}</li>
         {{/each}}
       </ul>
     </div>
@@ -50,7 +50,7 @@
             {{/if}}
           </li>
         {{else}}
-          <li class="muted">Drop NPC Actors here to add Members.</li>
+          <li class="muted">{{#if editable}}Drop NPC Actors here to add Members.{{else}}None{{/if}}</li>
         {{/each}}
       </ul>
     </div>
@@ -59,9 +59,9 @@
       <h3 class="section-bar-label">Faction Relations</h3>
       <ul class="actor-link-list">
         {{#each relations}}
-          {{> disjunctus-relation-row relation=this subtitle=this.typeLabel}}
+          {{> disjunctus-relation-row relation=this subtitle=this.typeLabel editable=@root.editable}}
         {{else}}
-          <li class="muted">Drop a Faction or Crew onto the sheet body to add a relation.</li>
+          <li class="muted">{{#if editable}}Drop a Faction or Crew onto the sheet body to add a relation.{{else}}None{{/if}}</li>
         {{/each}}
       </ul>
     </div>

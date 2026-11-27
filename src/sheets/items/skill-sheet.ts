@@ -1,5 +1,5 @@
 import { getSkillSystem } from "../../types/system.js";
-import { addStringTag, removeStringTag } from "../sheet-helpers.js";
+import { addStringTag, enrichRichTextField, removeStringTag } from "../sheet-helpers.js";
 import { BaseDisjunctusItemSheet } from "./base-item-sheet.js";
 
 /**
@@ -26,8 +26,15 @@ export class SkillSheet extends BaseDisjunctusItemSheet {
   }
 
   override async _prepareContext(_options: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sys = getSkillSystem(this.item);
+    const [summaryField, longDescField] = await Promise.all([
+      enrichRichTextField(sys.summary, this.item, this.isEditable),
+      enrichRichTextField(sys.longDesc, this.item, this.isEditable),
+    ]);
     return {
       ...this.prepareBaseContext(),
+      summaryField,
+      longDescField,
       isCompactHeader: true,
     };
   }

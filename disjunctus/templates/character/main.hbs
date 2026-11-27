@@ -4,7 +4,9 @@
       <div class="attribute-column">
         <header class="attribute-header">
           <a data-action="rollAttribute" data-attribute="{{this.key}}">{{this.displayName}}</a>
-          <button type="button" class="icon-btn-subtle" data-action="editAttribute" data-attribute="{{this.key}}" title="Edit Attribute"><i class="fas fa-pen"></i></button>
+          {{#if @root.editable}}
+            <button type="button" class="icon-btn-subtle" data-action="editAttribute" data-attribute="{{this.key}}" title="Edit Attribute"><i class="fas fa-pen"></i></button>
+          {{/if}}
         </header>
 
         <ul class="actions-list">
@@ -94,21 +96,27 @@
   <section class="harm-section">
     <header class="section-bar-header">
       <h3 class="section-bar-title">Harm</h3>
-      <button type="button" class="section-bar-btn" data-action="addHarm" title="Add Harm">New Harm</button>
+      {{#if editable}}
+        <button type="button" class="section-bar-btn" data-action="addHarm" title="Add Harm">New Harm</button>
+      {{/if}}
     </header>
     {{#if harmEntries.length}}
       <ul class="harm-list">
         {{#each harmEntries}}
-          <li class="harm-row {{#if this.toughedOut}}toughed-out{{/if}}" data-harm-index="{{this.index}}" title="Right-click to edit">
+          <li class="harm-row {{#if this.toughedOut}}toughed-out{{/if}}" data-harm-index="{{this.index}}" {{#if @root.editable}}title="Right-click to edit"{{/if}}>
             <div class="harm-main-line">
               <span class="harm-level">L{{this.level}}</span>
               <span class="harm-label">{{this.label}}</span>
-              <button type="button" class="subtle-x" data-action="deleteHarm" data-index="{{this.index}}">×</button>
+              {{#if @root.editable}}
+                <button type="button" class="subtle-x" data-action="deleteHarm" data-index="{{this.index}}">×</button>
+              {{/if}}
             </div>
-            <div class="harm-sub-actions">
-              <button type="button" class="harm-sub-btn" data-action="invokeHarm" data-index="{{this.index}}" title="Invoke Harm (+1 XP)">Invoke</button>
-              <button type="button" class="harm-sub-btn {{#if this.toughedOut}}active{{/if}}" data-action="toggleHarmTough" data-index="{{this.index}}" title="Toggle Tough Out">{{#if this.toughedOut}}Toughed Out{{else}}Tough Out{{/if}}</button>
-            </div>
+            {{#if @root.editable}}
+              <div class="harm-sub-actions">
+                <button type="button" class="harm-sub-btn" data-action="invokeHarm" data-index="{{this.index}}" title="Invoke Harm (+1 XP)">Invoke</button>
+                <button type="button" class="harm-sub-btn {{#if this.toughedOut}}active{{/if}}" data-action="toggleHarmTough" data-index="{{this.index}}" title="Toggle Tough Out">{{#if this.toughedOut}}Toughed Out{{else}}Tough Out{{/if}}</button>
+              </div>
+            {{/if}}
           </li>
         {{/each}}
       </ul>
@@ -130,11 +138,15 @@
         <li class="armor-entry {{#if this.used}}used{{/if}}">
           <button type="button" class="pip-dot armor-pip {{#if this.used}}filled{{/if}}" data-action="toggleArmor" data-index="{{this.index}}"></button>
           <span class="armor-label">{{this.label}}</span>
-          <button type="button" class="subtle-x" data-action="deleteArmor" data-index="{{this.index}}" title="Remove Armor">×</button>
+          {{#if @root.editable}}
+            <button type="button" class="subtle-x" data-action="deleteArmor" data-index="{{this.index}}" title="Remove Armor">×</button>
+          {{/if}}
         </li>
       {{/each}}
     </ul>
-    <button type="button" class="icon-btn-subtle add-armor-btn" data-action="addArmor" title="Add Armor"><i class="fas fa-plus"></i></button>
+    {{#if editable}}
+      <button type="button" class="icon-btn-subtle add-armor-btn" data-action="addArmor" title="Add Armor"><i class="fas fa-plus"></i></button>
+    {{/if}}
   </section>
 
   <div class="gear-wealth-container">
@@ -144,19 +156,25 @@
           <h3 class="section-bar-title">
             Gear — Load: {{derived.carriedLoad}}{{#if maxLoad}} / {{maxLoad}}{{/if}}
           </h3>
-          <button type="button" class="section-bar-btn" data-action="clearLoad">Clear Load</button>
+          {{#if editable}}
+            <button type="button" class="section-bar-btn" data-action="clearLoad">Clear Load</button>
+          {{/if}}
         </header>
 
         {{#if skillAndMinorPowers.length}}
           <div class="skills-block">
             <h4 class="load-tier-header">Skills &amp; Force Skills</h4>
-            <button type="button" class="icon-btn-subtle add-gear-btn" data-action="createGear" data-skill="true">+ New Skill</button>
+            {{#if editable}}
+              <button type="button" class="icon-btn-subtle add-gear-btn" data-action="createGear" data-skill="true">+ New Skill</button>
+            {{/if}}
             <ul class="skills-grid">
               {{#each skillAndMinorPowers}}
                 <li data-item-id="{{this.id}}">
                   <div class="gear-row">
                     <span class="gear-name {{#if this.isForcePower}}force-serif{{/if}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.displayName}}</span>
-                    <button type="button" class="subtle-x" data-action="deleteItem">×</button>
+                    {{#if @root.editable}}
+                      <button type="button" class="subtle-x" data-action="deleteItem">×</button>
+                    {{/if}}
                   </div>
                 </li>
               {{/each}}
@@ -173,7 +191,9 @@
               </label>
               <input type="number" class="load-limit" name="system.load.discreetMax" value="{{discreetMax}}" min="0" />
             </h4>
-            <button type="button" class="icon-btn-subtle add-gear-btn" data-action="createGear" data-load="1">+ New Light Item</button>
+            {{#if editable}}
+              <button type="button" class="icon-btn-subtle add-gear-btn" data-action="createGear" data-load="1">+ New Light Item</button>
+            {{/if}}
             <ul class="gear-list">
               {{#each discreetGear}}
                 <li data-item-id="{{this.id}}">
@@ -184,7 +204,9 @@
                       <input type="checkbox" data-action="toggleCarried" {{#if this.carried}}checked{{/if}} />
                     {{/if}}
                     <span class="gear-name {{#if this.isZeroLoad}}zero-load{{/if}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</span>
-                    <button type="button" class="subtle-x" data-action="deleteItem">×</button>
+                    {{#if @root.editable}}
+                      <button type="button" class="subtle-x" data-action="deleteItem">×</button>
+                    {{/if}}
                   </div>
                 </li>
               {{/each}}
@@ -199,7 +221,9 @@
               </label>
               <input type="number" class="load-limit" name="system.load.conspicuousMax" value="{{conspicuousMax}}" min="0" />
             </h4>
-            <button type="button" class="icon-btn-subtle add-gear-btn" data-action="createGear" data-load="2">+ New Heavy Item</button>
+            {{#if editable}}
+              <button type="button" class="icon-btn-subtle add-gear-btn" data-action="createGear" data-load="2">+ New Heavy Item</button>
+            {{/if}}
             <ul class="gear-list">
               {{#each conspicuousGear}}
                 <li data-item-id="{{this.id}}" class="{{#if (and ../isDiscreet (not this.carried))}}dimmed-item{{/if}}">
@@ -209,7 +233,9 @@
                       <input type="checkbox" data-action="toggleCarried" {{#if this.carried}}checked{{/if}} />
                     </span>
                     <span class="gear-name" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</span>
-                    <button type="button" class="subtle-x" data-action="deleteItem">×</button>
+                    {{#if @root.editable}}
+                      <button type="button" class="subtle-x" data-action="deleteItem">×</button>
+                    {{/if}}
                   </div>
                 </li>
               {{/each}}

@@ -1,21 +1,30 @@
 <header class="sheet-header crew-header">
-  <img class="portrait-2-3 clickable" src="{{actor.img}}" alt="{{actor.name}}" data-action="editImage" data-edit="img" title="Click to change Crew emblem" />
+  <img
+    class="portrait-2-3 {{#if editable}}clickable{{/if}}"
+    src="{{actor.img}}"
+    alt="{{actor.name}}"
+    {{#if editable}}data-action="editImage" data-edit="img" title="Click to change Crew emblem"{{/if}}
+  />
   <div class="header-fields crew-identity">
     <input type="text" class="borderless-title" name="name" value="{{actor.name}}" placeholder="Crew Name" />
     <div class="crew-reputation-line">
-      <span class="inline-click-edit crew-reputation-edit" data-placeholder="A ... Crew">
-        <span class="inline-click-display crew-reputation-display {{#unless reputation}}muted{{/unless}}" role="button" tabindex="0" title="Click to edit Crew Reputation">
-          {{reputationPhrase}}
+      {{#if editable}}
+        <span class="inline-click-edit crew-reputation-edit" data-placeholder="A ... Crew">
+          <span class="inline-click-display crew-reputation-display {{#unless reputation}}muted{{/unless}}" role="button" tabindex="0" title="Click to edit Crew Reputation">
+            {{reputationPhrase}}
+          </span>
+          <input
+            type="text"
+            class="inline-click-input"
+            name="system.reputation"
+            value="{{reputation}}"
+            placeholder="Reputation (e.g., Strange)"
+            hidden
+          />
         </span>
-        <input
-          type="text"
-          class="inline-click-input"
-          name="system.reputation"
-          value="{{reputation}}"
-          placeholder="Reputation (e.g., Strange)"
-          hidden
-        />
-      </span>
+      {{else}}
+        <span class="crew-reputation-display {{#unless reputation}}muted{{/unless}}">{{reputationPhrase}}</span>
+      {{/if}}
     </div>
   </div>
   <div class="crew-header-right">

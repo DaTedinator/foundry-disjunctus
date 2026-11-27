@@ -6,15 +6,19 @@
     </div>
     <div class="pip-row zone-track-pips">
       {{#each heatBoxes}}
-        <button
-          type="button"
-          class="pip-dot heat-pip {{#if this.filled}}filled{{/if}} {{#if ../gmOffline}}gm-offline{{/if}}"
-          data-action="setZoneTrack"
-          {{#if ../zoneUuid}}data-zone-uuid="{{../zoneUuid}}"{{/if}}
-          data-field="heat"
-          data-value="{{this.value}}"
-          {{#if ../gmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Heat {{this.value}} / 8"{{/if}}
-        ></button>
+        {{#if ../editable}}
+          <button
+            type="button"
+            class="pip-dot heat-pip {{#if this.filled}}filled{{/if}} {{#if ../gmOffline}}gm-offline{{/if}}"
+            data-action="setZoneTrack"
+            {{#if ../zoneUuid}}data-zone-uuid="{{../zoneUuid}}"{{/if}}
+            data-field="heat"
+            data-value="{{this.value}}"
+            {{#if ../gmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Heat {{this.value}} / 8"{{/if}}
+          ></button>
+        {{else}}
+          <span class="pip-dot heat-pip {{#if this.filled}}filled{{/if}}"></span>
+        {{/if}}
       {{/each}}
     </div>
   </div>
@@ -26,15 +30,19 @@
     </div>
     <div class="pip-row zone-track-pips">
       {{#each wantedBoxes}}
-        <button
-          type="button"
-          class="pip-dot wanted-pip {{#if this.filled}}filled{{/if}} {{#if ../gmOffline}}gm-offline{{/if}}"
-          data-action="setZoneTrack"
-          {{#if ../zoneUuid}}data-zone-uuid="{{../zoneUuid}}"{{/if}}
-          data-field="wanted"
-          data-value="{{this.value}}"
-          {{#if ../gmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Wanted {{this.value}} / 4"{{/if}}
-        ></button>
+        {{#if ../editable}}
+          <button
+            type="button"
+            class="pip-dot wanted-pip {{#if this.filled}}filled{{/if}} {{#if ../gmOffline}}gm-offline{{/if}}"
+            data-action="setZoneTrack"
+            {{#if ../zoneUuid}}data-zone-uuid="{{../zoneUuid}}"{{/if}}
+            data-field="wanted"
+            data-value="{{this.value}}"
+            {{#if ../gmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Wanted {{this.value}} / 4"{{/if}}
+          ></button>
+        {{else}}
+          <span class="pip-dot wanted-pip {{#if this.filled}}filled{{/if}}"></span>
+        {{/if}}
       {{/each}}
     </div>
   </div>
@@ -47,15 +55,19 @@
   </div>
   <div class="pip-row zone-track-pips">
     {{#each repBoxes}}
-      <button
-        type="button"
-        class="pip-dot rep-pip {{#if this.filled}}filled{{/if}} {{#if ../gmOffline}}gm-offline{{/if}}"
-        data-action="setZoneTrack"
-        {{#if ../zoneUuid}}data-zone-uuid="{{../zoneUuid}}"{{/if}}
-        data-field="rep"
-        data-value="{{this.value}}"
-        {{#if ../gmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Rep {{this.value}} / 6"{{/if}}
-      ></button>
+      {{#if ../editable}}
+        <button
+          type="button"
+          class="pip-dot rep-pip {{#if this.filled}}filled{{/if}} {{#if ../gmOffline}}gm-offline{{/if}}"
+          data-action="setZoneTrack"
+          {{#if ../zoneUuid}}data-zone-uuid="{{../zoneUuid}}"{{/if}}
+          data-field="rep"
+          data-value="{{this.value}}"
+          {{#if ../gmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Rep {{this.value}} / 6"{{/if}}
+        ></button>
+      {{else}}
+        <span class="pip-dot rep-pip {{#if this.filled}}filled{{/if}}"></span>
+      {{/if}}
     {{/each}}
   </div>
 </div>
