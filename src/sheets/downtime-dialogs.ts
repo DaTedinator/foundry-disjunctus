@@ -4,7 +4,6 @@ import {
   DEFAULT_CREW_XP_TRIGGERS,
   DEFAULT_XP_TRIGGERS,
   FLASHBACK_TIERS,
-  type AttributeKey,
   type FlashbackTierKey,
 } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
@@ -16,10 +15,10 @@ import {
   computeCoinPayment,
   computeRecoveryPreview,
   computeWorkProjectTicks,
-  type DowntimeHarmEntry,
 } from "../logic/downtime.js";
 import { computeStressChange } from "../logic/stress.js";
 import { escapeHtml } from "../logic/text.js";
+import { getAdvancementSystem, getCharacterSystem } from "../types/system.js";
 
 /**
  * Consume one Downtime action slot or spend 1 Coin (2 Stash fallback) when
@@ -29,13 +28,11 @@ import { escapeHtml } from "../logic/text.js";
  * @returns `true` if affordable/recorded, `false` if blocked by insufficient Coin/Stash.
  */
 export async function consumeDowntimeAction(actor: DisjunctusActor): Promise<boolean> {
-  const dt = (actor.system.downtime ?? {}) as { actionsTaken?: number; spendCoin?: boolean };
-  const actionsTaken = typeof dt.actionsTaken === "number" ? dt.actionsTaken : 0;
-  const spendCoin = dt.spendCoin === true;
+  const sys = getCharacterSystem(actor);
+  const { actionsTaken, spendCoin } = sys.downtime;
 
   if (spendCoin) {
-    const coin = typeof actor.system.coin === "number" ? actor.system.coin : 0;
-    const stash = typeof actor.system.stash === "number" ? actor.system.stash : 0;
+    const { coin, stash } = sys;
     const payment = computeCoinPayment(coin, stash, 1);
     if (!payment.canAfford) {
       ui.notifications.warn("Not enough Coin or Stash to spend Coin on an extra Downtime action.");
@@ -127,11 +124,11 @@ export async function openFlashbackDialog(actor: DisjunctusActor): Promise<void>
   const tier = FLASHBACK_TIERS.find((t) => t.key === res.tierKey) ?? FLASHBACK_TIERS[0];
   if (!tier) return;
 
-  const stress = (actor.system.stress ?? {}) as { value?: number; max?: number };
-  const currentVal = typeof stress.value === "number" ? stress.value : 0;
-  const maxVal = typeof stress.max === "number" ? stress.max : 6;
-  const tempted = actor.system.tempted === true;
-  const actualized = actor.system.actualized === true;
+  const sys = getCharacterSystem(actor);
+  const currentVal = sys.stress.value;
+  const maxVal = sys.stress.max;
+  const tempted = sys.tempted;
+  const actualized = sys.actualized;
 
   const stressRes = computeStressChange(
     { value: currentVal, max: maxVal, tempted, actualized },
@@ -206,8 +203,7 @@ export async function openInvokeDialog(
 
   if (reason === null || reason === "cancel") return;
 
-  const lvl = (actor.system.levelUp ?? {}) as { xp?: number };
-  const currentXp = typeof lvl.xp === "number" ? lvl.xp : 0;
+  const currentXp = getAdvancementSystem(actor).xp;
   const nextXp = currentXp + 1;
   const suffix = reason ? `: ${escapeHtml(reason)}` : "";
   await actor.updateLogged(
@@ -230,14 +226,8 @@ export async function openWorkProjectDialog(
   projectClocks: ReadonlyArray<ClockViewData>,
 ): Promise<void> {
   const statOptions: Array<{ key: string; label: string; pips: number }> = [];
-  const rawAttrs = (actor.system.attributes ?? {}) as Record<
-    AttributeKey,
-    {
-      actions?: Record<string, { pips?: number; forcePips?: number; visible?: boolean }>;
-    }
-  >;
-
-  const isForceSensitive = actor.system.forceSensitive === true;
+  const charSys = getCharacterSystem(actor);
+  const isForceSensitive = charSys.forceSensitive;
   for (const attrKey of ATTRIBUTE_KEYS) {
     const attrDerived = actor.derived?.attributes[attrKey];
     const attrName = attrDerived?.displayName ?? attrKey;
@@ -249,7 +239,7 @@ export async function openWorkProjectDialog(
     });
 
     for (const actionKey of ATTRIBUTE_ACTIONS[attrKey]) {
-      const actionState = rawAttrs[attrKey]?.actions?.[actionKey];
+      const actionState = charSys.attributes[attrKey].actions[actionKey];
       const pips =
         (actionState?.pips ?? 0) + (isForceSensitive ? (actionState?.forcePips ?? 0) : 0);
       if (actionState?.visible === true || pips > 0) {
@@ -398,12 +388,7 @@ export async function openWorkProjectDialog(
  * @param actor - Character Actor recovering Harm.
  */
 export async function openRecoverDialog(actor: DisjunctusActor): Promise<void> {
-  const harmObj = (actor.system.harm ?? {}) as {
-    entries?: DowntimeHarmEntry[];
-    healingValue?: number;
-  };
-  const harms = Array.isArray(harmObj.entries) ? harmObj.entries : [];
-  const currentHealing = typeof harmObj.healingValue === "number" ? harmObj.healingValue : 0;
+  const { entries: harms, healingValue: currentHealing } = getCharacterSystem(actor).harm;
 
   if (harms.length === 0) {
     ui.notifications.info("No Harm to recover.");
@@ -608,10 +593,7 @@ export async function openXpTriggerEventDialog(
   actor: DisjunctusActor,
   triggerIndex: number,
 ): Promise<void> {
-  const lvl = (actor.system.levelUp ?? {}) as {
-    triggers?: Array<{ label: string; events: string[] }>;
-  };
-  const rawTriggers = Array.isArray(lvl.triggers) ? lvl.triggers : [];
+  const rawTriggers = getAdvancementSystem(actor).triggers;
   const triggers =
     rawTriggers.length > 0
       ? rawTriggers

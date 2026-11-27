@@ -5,6 +5,7 @@ import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
 import { getWorldNumberSetting } from "../logging/settings.js";
 import { computeAdvancementXp, computeIndulgeVice } from "../logic/downtime.js";
 import { escapeHtml } from "../logic/text.js";
+import { getAdvancementSystem, getCharacterSystem } from "../types/system.js";
 import {
   consumeDowntimeAction,
   openRecoverDialog,
@@ -21,15 +22,13 @@ import { removeArrayEntry, resolveLinkedClocks } from "./sheet-helpers.js";
  * @param actor - Character Actor taking Indulge Vice.
  */
 export async function handleIndulgeVice(actor: DisjunctusActor): Promise<void> {
-  const sys = actor.system;
-  const stressObj = (sys.stress ?? {}) as { value?: number };
-  const currentStress = typeof stressObj.value === "number" ? stressObj.value : 0;
-  const tempted = sys.tempted === true;
-  const coin = typeof sys.coin === "number" ? sys.coin : 0;
-  const stash = typeof sys.stash === "number" ? sys.stash : 0;
-  const dt = (sys.downtime ?? {}) as { actionsTaken?: number; spendCoin?: boolean };
-  const spendCoinForAction = dt.spendCoin === true;
-  const actionsTaken = typeof dt.actionsTaken === "number" ? dt.actionsTaken : 0;
+  const sys = getCharacterSystem(actor);
+  const currentStress = sys.stress.value;
+  const tempted = sys.tempted;
+  const coin = sys.coin;
+  const stash = sys.stash;
+  const spendCoinForAction = sys.downtime.spendCoin;
+  const actionsTaken = sys.downtime.actionsTaken;
 
   const result = computeIndulgeVice({
     stress: currentStress,
@@ -112,8 +111,7 @@ export async function handleAcquire(actor: DisjunctusActor): Promise<void> {
  */
 export async function handleWorkForCoin(actor: DisjunctusActor): Promise<void> {
   if (!(await consumeDowntimeAction(actor))) return;
-  const coin = typeof actor.system.coin === "number" ? actor.system.coin : 0;
-  const stash = typeof actor.system.stash === "number" ? actor.system.stash : 0;
+  const { coin, stash } = getCharacterSystem(actor);
   if (coin < 4) {
     const nextCoin = coin + 1;
     await actor.update({ "system.coin": nextCoin });
@@ -145,7 +143,7 @@ export async function handleWorkForCoin(actor: DisjunctusActor): Promise<void> {
  * @param actor - Character Actor working on a project.
  */
 export async function handleWorkOnProject(actor: DisjunctusActor): Promise<void> {
-  const linkedClocks = await resolveLinkedClocks(actor.system.clocks);
+  const linkedClocks = await resolveLinkedClocks(getCharacterSystem(actor).clocks);
   const projectClocks = linkedClocks.filter((c) => c.category === "project");
   await openWorkProjectDialog(actor, projectClocks);
 }
@@ -165,14 +163,7 @@ export async function handleRecover(actor: DisjunctusActor): Promise<void> {
  * @param actor - Character Actor training.
  */
 export async function handleTrain(actor: DisjunctusActor): Promise<void> {
-  const lvl = (actor.system.levelUp ?? {}) as {
-    level?: number;
-    xp?: number;
-    pendingDraws?: number;
-  };
-  const level = typeof lvl.level === "number" ? lvl.level : 1;
-  const xp = typeof lvl.xp === "number" ? lvl.xp : 0;
-  const pendingDraws = typeof lvl.pendingDraws === "number" ? lvl.pendingDraws : 0;
+  const { level, xp, pendingDraws } = getAdvancementSystem(actor);
   const xpCost =
     actor.type === "crew"
       ? DEFAULT_CREW_XP_PER_LEVEL
@@ -221,10 +212,7 @@ export async function handleRemoveXpEvent(
   triggerIdx: number,
   eventIdx: number,
 ): Promise<void> {
-  const lvl = (actor.system.levelUp ?? {}) as {
-    triggers?: Array<{ label: string; events: string[] }>;
-  };
-  const triggers = Array.isArray(lvl.triggers) ? lvl.triggers : [];
+  const { triggers } = getAdvancementSystem(actor);
   const targetTrigger = triggers[triggerIdx];
   if (!targetTrigger) return;
   const nextEvents = removeArrayEntry(targetTrigger.events, eventIdx);
@@ -241,17 +229,12 @@ export async function handleRemoveXpEvent(
  * @param actor - Character Actor applying Advancement XP.
  */
 export async function handleApplyXp(actor: DisjunctusActor): Promise<void> {
-  const lvl = (actor.system.levelUp ?? {}) as {
-    xp?: number;
-    triggers?: Array<{ label: string; events: string[] }>;
-  };
-  const triggers = Array.isArray(lvl.triggers) ? lvl.triggers : [];
+  const { xp: currentXp, triggers } = getAdvancementSystem(actor);
   const earned = computeAdvancementXp(triggers);
   if (earned <= 0) {
     ui.notifications.info("No Advancement trigger events logged yet.");
     return;
   }
-  const currentXp = typeof lvl.xp === "number" ? lvl.xp : 0;
   const nextXp = currentXp + earned;
   const clearedTriggers = triggers.map((t) => ({ ...t, events: [] }));
   await actor.update({

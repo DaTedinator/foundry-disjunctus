@@ -1,0 +1,1161 @@
+import {
+  ATTRIBUTE_ACTIONS,
+  ATTRIBUTE_KEYS,
+  BASE_MAX_STRESS,
+  CREW_MAX_COIN,
+  CREW_MAX_CRED,
+  MAX_CLOCK_SEGMENTS,
+  MAX_TRAUMA,
+  SHIP_UPGRADE_TYPES,
+  SYSTEM_ID,
+  UPGRADE_SCOPES,
+  ZONE_MAX_HEAT,
+  ZONE_MAX_REP,
+  ZONE_MAX_WANTED,
+  normalizeClockCategory,
+  normalizeFactionCategory,
+  type AbilityType,
+  type Alignment,
+  type AttributeKey,
+  type ClockCategory,
+  type ClockCount,
+  type ClockType,
+  type FactionCategory,
+  type LoadType,
+  type Rarity,
+  type ShipUpgradeType,
+  type Standing,
+  type TenetStatus,
+  type UpgradeScope,
+} from "../data/constants.js";
+import type { ChangeLogFlag } from "../logging/change-log.js";
+import type { ContactLinkEntry } from "../logic/actor-links.js";
+import type {
+  ActionState,
+  AttributeLabelMode,
+  AttributeState,
+} from "../logic/attributes.js";
+import type { FactionRelationEntry, ZoneNpcEntry } from "../logic/relations.js";
+import type { UpgradeOption } from "../logic/upgrades.js";
+
+export type {
+  AbilityType,
+  ActionState,
+  Alignment,
+  AttributeKey,
+  AttributeLabelMode,
+  AttributeState,
+  ClockCategory,
+  ClockCount,
+  ClockType,
+  ContactLinkEntry,
+  FactionCategory,
+  FactionRelationEntry,
+  LoadType,
+  Rarity,
+  ShipUpgradeType,
+  Standing,
+  TenetStatus,
+  UpgradeOption,
+  UpgradeScope,
+  ZoneNpcEntry,
+};
+
+/**
+ * Canonical Foundry Actor `type` values registered by Disjunctus.
+ */
+export const ACTOR_TYPES = ["character", "npc", "clock", "faction", "zone", "crew"] as const;
+export type ActorType = (typeof ACTOR_TYPES)[number];
+
+/**
+ * Canonical Foundry Item `type` values registered by Disjunctus.
+ */
+export const ITEM_TYPES = ["class", "heritage", "ability", "gear", "skill", "upgrade"] as const;
+export type ItemType = (typeof ITEM_TYPES)[number];
+
+/**
+ * Valid Cohort classifications for Cohort-enabled `npc` Actors.
+ */
+export type CohortKind = "gang" | "expert";
+
+/**
+ * Harm entry shape stored on `CharacterData.harm.entries`.
+ */
+export interface HarmEntry {
+  readonly level: 1 | 2 | 3 | 4;
+  readonly label: string;
+  readonly toughedOut: boolean;
+}
+
+/**
+ * Armor entry shape stored on `CharacterData.armor.entries`.
+ */
+export interface ArmorEntry {
+  readonly label: string;
+  readonly used: boolean;
+}
+
+/**
+ * Single Advancement XP trigger row and its accumulated event notes.
+ */
+export interface XpTriggerEntry {
+  readonly label: string;
+  readonly events: readonly string[];
+}
+
+/**
+ * Shared Advancement tracking state used by `CharacterSystem` and `CrewSystem`.
+ */
+export interface LevelUpState {
+  readonly level: number;
+  readonly xp: number;
+  readonly pendingDraws: number;
+  readonly triggers: readonly XpTriggerEntry[];
+}
+
+/**
+ * Character Stress state.
+ */
+export interface StressState {
+  readonly value: number;
+  readonly max: number;
+}
+
+/**
+ * Character Trauma counter and unlocked condition tags.
+ */
+export interface TraumaState {
+  readonly value: number;
+  readonly max: number;
+  readonly conditions: readonly string[];
+}
+
+/**
+ * Character Edge pool state.
+ */
+export interface EdgeState {
+  readonly value: number;
+}
+
+/**
+ * Active Focus or Concentrating sustained Force power metadata.
+ */
+export interface SustainedPowerState {
+  readonly active: boolean;
+  readonly label: string;
+  readonly powerUuid: string;
+}
+
+/**
+ * Character Harm list and healing clock progress (`0..4`).
+ */
+export interface HarmState {
+  readonly entries: readonly HarmEntry[];
+  readonly healingClockId: string;
+  readonly healingValue: number;
+}
+
+/**
+ * Character Armor box list.
+ */
+export interface ArmorState {
+  readonly entries: readonly ArmorEntry[];
+}
+
+/**
+ * Character carried Load stance and tier thresholds.
+ */
+export interface LoadState {
+  readonly selected: "" | LoadType;
+  readonly discreetMax: number;
+  readonly conspicuousMax: number;
+}
+
+/**
+ * Character Downtime action tracking state.
+ */
+export interface DowntimeState {
+  readonly actionsTaken: number;
+  readonly spendCoin: boolean;
+}
+
+/**
+ * Persisted Action pip + visibility state inside `CharacterData.attributes[key].actions`.
+ */
+export interface CharacterActionState extends ActionState {
+  readonly visible: boolean;
+}
+
+/**
+ * Normalized Attribute schema block on `CharacterSystem.attributes`.
+ */
+export interface CharacterAttributeState extends AttributeState {
+  readonly labelMode: AttributeLabelMode;
+  readonly customLabel: string;
+  readonly bonus: number;
+  readonly actions: Record<string, CharacterActionState>;
+}
+
+/**
+ * Complete three-Attribute map stored on `CharacterSystem.attributes`.
+ */
+export type CharacterAttributesMap = Record<AttributeKey, CharacterAttributeState>;
+
+/**
+ * Heritage Tenet entry stored on `HeritageSystem.tenets`.
+ */
+export interface HeritageTenet {
+  readonly original: string;
+  readonly current: string;
+  readonly status: TenetStatus;
+}
+
+/**
+ * Starting Item/Skill reference stored on `ClassSystem` and `HeritageSystem`.
+ */
+export interface StartingItemEntry {
+  readonly item: string;
+  readonly fine: boolean;
+}
+
+/**
+ * Action entry stored inside `ClassSystem` attribute arrays and `ClassKitEntry.actions`.
+ */
+export interface ClassActionEntry {
+  readonly action: string;
+  readonly pips: number;
+}
+
+/**
+ * Named starting Kit stored inside `ClassSystem.kits`.
+ */
+export interface ClassKitEntry {
+  readonly name: string;
+  readonly actions: readonly ClassActionEntry[];
+  readonly startingItems: readonly StartingItemEntry[];
+}
+
+/**
+ * Canonical `system` schema shape for `character` Actors (`CharacterData`).
+ */
+export interface CharacterSystem {
+  readonly trueName: string;
+  readonly alias: string;
+  readonly showAlias: boolean;
+  readonly useAliasAsName: boolean;
+  readonly look: string;
+  readonly vice: string;
+  readonly notes: string;
+  readonly biography: string;
+  readonly classId: string;
+  readonly heritageId: string;
+  readonly crewUuid: string;
+  readonly forceSensitive: boolean;
+  readonly autoSortClocks: boolean;
+  readonly autoSortContacts: boolean;
+  readonly attributes: CharacterAttributesMap;
+  readonly stress: StressState;
+  readonly tempted: boolean;
+  readonly actualized: boolean;
+  readonly trauma: TraumaState;
+  readonly edge: EdgeState;
+  readonly focus: SustainedPowerState;
+  readonly concentrating: SustainedPowerState;
+  readonly harm: HarmState;
+  readonly armor: ArmorState;
+  readonly load: LoadState;
+  readonly clocks: readonly string[];
+  readonly contacts: readonly ContactLinkEntry[];
+  readonly coin: number;
+  readonly stash: number;
+  readonly downtime: DowntimeState;
+  readonly levelUp: LevelUpState;
+}
+
+/**
+ * Canonical `system` schema shape for `npc` Actors (`NpcData`).
+ */
+export interface NpcSystem {
+  readonly slug: string;
+  readonly species: string;
+  readonly factionName: string;
+  readonly factionUuid: string;
+  readonly factionRole: string;
+  readonly isContact: boolean;
+  readonly showClocks: boolean;
+  readonly isCohort: boolean;
+  readonly cohortKind: CohortKind;
+  readonly cohortType: string;
+  readonly cohortHarm: number;
+  readonly cohortArmor: boolean;
+  readonly description: string;
+  readonly contactTags: readonly string[];
+  readonly clocks: readonly string[];
+  readonly autoSortClocks: boolean;
+  readonly notes: string;
+}
+
+/**
+ * Canonical `system` schema shape for `clock` Actors (`ClockData`).
+ */
+export interface ClockSystem {
+  readonly description: string;
+  readonly value: number;
+  readonly max: number;
+  readonly count: ClockCount;
+  readonly type: ClockType;
+  readonly category: ClockCategory;
+}
+
+/**
+ * Canonical `system` schema shape for `faction` Actors (`FactionData`).
+ */
+export interface FactionSystem {
+  readonly slug: string;
+  readonly tier: number;
+  readonly category: FactionCategory;
+  readonly parentUuid: string;
+  readonly clocks: readonly string[];
+  readonly autoSortClocks: boolean;
+  readonly relations: readonly FactionRelationEntry[];
+  readonly description: string;
+  readonly notes: string;
+}
+
+/**
+ * Canonical `system` schema shape for `zone` Actors (`ZoneData`).
+ */
+export interface ZoneSystem {
+  readonly slug: string;
+  readonly location: string;
+  readonly heat: number;
+  readonly wanted: number;
+  readonly rep: number;
+  readonly pointOfContactUuid: string;
+  readonly factions: readonly string[];
+  readonly npcs: readonly ZoneNpcEntry[];
+  readonly clocks: readonly string[];
+  readonly autoSortClocks: boolean;
+  readonly description: string;
+  readonly notes: string;
+}
+
+/**
+ * Canonical `system` schema shape for `crew` Actors (`CrewData`).
+ */
+export interface CrewSystem {
+  readonly slug: string;
+  readonly tier: number;
+  readonly shipName: string;
+  readonly shipClass: string;
+  readonly reputation: string;
+  readonly coin: number;
+  readonly vault: number;
+  readonly cred: number;
+  readonly bank: number;
+  readonly activeZoneUuid: string;
+  readonly zones: readonly string[];
+  readonly contacts: readonly ContactLinkEntry[];
+  readonly clocks: readonly string[];
+  readonly autoSortClocks: boolean;
+  readonly relations: readonly FactionRelationEntry[];
+  readonly levelUp: LevelUpState;
+  readonly description: string;
+  readonly notes: string;
+}
+
+/**
+ * Canonical `system` schema shape for `class` Items (`ClassData`).
+ */
+export interface ClassSystem {
+  readonly insight: readonly ClassActionEntry[];
+  readonly prowess: readonly ClassActionEntry[];
+  readonly resolve: readonly ClassActionEntry[];
+  readonly nature: readonly string[];
+  readonly startingAbilities: readonly string[];
+  readonly startingItems: readonly StartingItemEntry[];
+  readonly contactTags: readonly string[];
+  readonly kits: readonly ClassKitEntry[];
+}
+
+/**
+ * Canonical `system` schema shape for `heritage` Items (`HeritageData`).
+ */
+export interface HeritageSystem {
+  readonly alignment: Alignment;
+  readonly tenets: readonly HeritageTenet[];
+  readonly startingPowers: readonly string[];
+  readonly startingItems: readonly StartingItemEntry[];
+  readonly fulfilmentAbility: string;
+}
+
+/**
+ * Canonical `system` schema shape for `ability` Items (`AbilityData`).
+ */
+export interface AbilitySystem {
+  readonly forcePower: boolean;
+  readonly crewAbility: boolean;
+  readonly abilityType: AbilityType;
+  readonly category: string;
+  readonly subcategory: string;
+  readonly rarity: Rarity;
+  readonly summary: string;
+  readonly longDesc: string;
+}
+
+/**
+ * Canonical `system` schema shape for `gear` Items (`GearData`).
+ */
+export interface GearSystem {
+  readonly fine: boolean;
+  readonly load: number;
+  readonly summary: string;
+  readonly longDesc: string;
+  readonly dependsOn: string;
+  readonly itemTags: readonly string[];
+  readonly rarity: Rarity;
+  readonly carried: boolean;
+}
+
+/**
+ * Canonical `system` schema shape for `skill` Items (`SkillData`).
+ */
+export interface SkillSystem {
+  readonly forceSkill: boolean;
+  readonly fine: boolean;
+  readonly summary: string;
+  readonly longDesc: string;
+  readonly itemTags: readonly string[];
+  readonly rarity: Rarity;
+}
+
+/**
+ * Canonical `system` schema shape for `upgrade` Items (`UpgradeData`).
+ */
+export interface UpgradeSystem {
+  readonly scope: UpgradeScope;
+  readonly upgradeType: ShipUpgradeType;
+  readonly boxes: number;
+  readonly filledBoxes: number;
+  readonly fine: boolean;
+  readonly summary: string;
+  readonly effects: string;
+  readonly description: string;
+  readonly options: readonly UpgradeOption[];
+  readonly selectedOption: number;
+}
+
+/**
+ * Mapping from canonical `ActorType` string to its `system` shape.
+ */
+export interface ActorSystemByType {
+  readonly character: CharacterSystem;
+  readonly npc: NpcSystem;
+  readonly clock: ClockSystem;
+  readonly faction: FactionSystem;
+  readonly zone: ZoneSystem;
+  readonly crew: CrewSystem;
+}
+
+/**
+ * Mapping from canonical `ItemType` string to its `system` shape.
+ */
+export interface ItemSystemByType {
+  readonly class: ClassSystem;
+  readonly heritage: HeritageSystem;
+  readonly ability: AbilitySystem;
+  readonly gear: GearSystem;
+  readonly skill: SkillSystem;
+  readonly upgrade: UpgradeSystem;
+}
+
+/**
+ * Discriminated union of all Disjunctus Actor system models.
+ */
+export type DisjunctusActorSystem = ActorSystemByType[ActorType];
+
+/**
+ * Discriminated union of all Disjunctus Item system models.
+ */
+export type DisjunctusItemSystem = ItemSystemByType[ItemType];
+
+/**
+ * Custom Disjunctus flags stored on `ChatMessage.flags.disjunctus`.
+ */
+export interface DisjunctusChatFlags {
+  readonly changeLog?: ChangeLogFlag;
+  readonly desperateXpClaimed?: boolean;
+}
+
+/**
+ * Custom Disjunctus flags stored on `Folder.flags.disjunctus`.
+ */
+export interface DisjunctusFolderFlags {
+  readonly tab?: string;
+  readonly subtab?: string;
+}
+
+/**
+ * Minimal document-like wrapper accepted by boundary system accessors.
+ */
+export interface SystemCarrier {
+  readonly system?: object | null;
+}
+
+const RARITIES: readonly Rarity[] = [
+  "universal",
+  "common",
+  "uncommon",
+  "rare",
+  "unusual",
+  "unique",
+  "special",
+  "mythic",
+] as const;
+
+const ABILITY_TYPES: readonly AbilityType[] = [
+  "base",
+  "actualization",
+  "veteran",
+  "upgrade",
+  "unique",
+] as const;
+
+const ALIGNMENTS: readonly Alignment[] = ["light", "dark", "gray"] as const;
+const TENET_STATUSES: readonly TenetStatus[] = [
+  "intact",
+  "reinterpreted",
+  "rejected",
+  "replaced",
+] as const;
+const ATTRIBUTE_LABEL_MODES: readonly AttributeLabelMode[] = [
+  "heritage",
+  "original",
+  "custom",
+] as const;
+
+function isRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === "object" && val !== null;
+}
+
+function readRawSystem(carrier: SystemCarrier | null | undefined): Record<string, unknown> {
+  return carrier && isRecord(carrier.system) ? (carrier.system as Record<string, unknown>) : {};
+}
+
+function asString(val: unknown, fallback = ""): string {
+  return typeof val === "string" ? val : fallback;
+}
+
+function asBool(val: unknown, fallback = false): boolean {
+  return typeof val === "boolean" ? val : fallback;
+}
+
+function asNumber(val: unknown, fallback = 0): number {
+  return typeof val === "number" && Number.isFinite(val) ? val : fallback;
+}
+
+function asInt(val: unknown, min: number, max?: number, fallback = min): number {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  const truncated = Math.trunc(num);
+  if (max === undefined) return Math.max(min, truncated);
+  return Math.max(min, Math.min(max, truncated));
+}
+
+function asStringList(val: unknown, nonEmpty = false): string[] {
+  if (!Array.isArray(val)) return [];
+  const out: string[] = [];
+  for (const entry of val) {
+    if (typeof entry !== "string") continue;
+    if (nonEmpty && !entry.trim()) continue;
+    out.push(entry);
+  }
+  return out;
+}
+
+function normalizeChoice<T extends string>(val: unknown, choices: readonly T[], fallback: T): T {
+  return typeof val === "string" && (choices as readonly string[]).includes(val)
+    ? (val as T)
+    : fallback;
+}
+
+function normalizeContactList(raw: unknown): ContactLinkEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ContactLinkEntry[] = [];
+  for (const entry of raw) {
+    if (typeof entry === "string") {
+      const actorUuid = entry.trim();
+      if (actorUuid) out.push({ actorUuid, standing: 0 });
+      continue;
+    }
+    if (!isRecord(entry)) continue;
+    const actorUuid = typeof entry.actorUuid === "string" ? entry.actorUuid.trim() : "";
+    if (!actorUuid) continue;
+    const num = Number(entry.standing);
+    const standing: Standing = num === 1 ? 1 : num === -1 ? -1 : 0;
+    out.push({ actorUuid, standing });
+  }
+  return out;
+}
+
+function normalizeRelationList(raw: unknown): FactionRelationEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: FactionRelationEntry[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    const actorUuid = typeof entry.actorUuid === "string" ? entry.actorUuid.trim() : "";
+    if (!actorUuid) continue;
+    out.push({
+      actorUuid,
+      status: asInt(entry.status, -3, 3, 0),
+    });
+  }
+  return out;
+}
+
+function normalizeLevelUp(raw: unknown): LevelUpState {
+  const obj = isRecord(raw) ? raw : {};
+  const rawTriggers = Array.isArray(obj.triggers) ? obj.triggers : [];
+  const triggers: XpTriggerEntry[] = [];
+  for (const entry of rawTriggers) {
+    if (!isRecord(entry)) continue;
+    triggers.push({
+      label: asString(entry.label),
+      events: asStringList(entry.events),
+    });
+  }
+  return {
+    level: asInt(obj.level, 1, undefined, 1),
+    xp: asInt(obj.xp, 0, undefined, 0),
+    pendingDraws: asInt(obj.pendingDraws, 0, undefined, 0),
+    triggers,
+  };
+}
+
+function normalizeStartingItems(raw: unknown): StartingItemEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: StartingItemEntry[] = [];
+  for (const entry of raw) {
+    if (typeof entry === "string") {
+      const trimmed = entry.trim();
+      if (trimmed) out.push({ item: trimmed, fine: false });
+      continue;
+    }
+    if (!isRecord(entry)) continue;
+    const item = typeof entry.item === "string" ? entry.item.trim() : "";
+    if (!item) continue;
+    out.push({ item, fine: entry.fine === true });
+  }
+  return out;
+}
+
+function normalizeClassActions(raw: unknown): ClassActionEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ClassActionEntry[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    const action = typeof entry.action === "string" ? entry.action : "";
+    if (!action) continue;
+    out.push({
+      action,
+      pips: asInt(entry.pips, 0, 3, 0),
+    });
+  }
+  return out;
+}
+
+function normalizeAttributes(raw: unknown): CharacterAttributesMap {
+  const attrsObj = isRecord(raw) ? raw : {};
+  const result = {} as Record<AttributeKey, CharacterAttributeState>;
+
+  for (const attrKey of ATTRIBUTE_KEYS) {
+    const rawAttr = isRecord(attrsObj[attrKey]) ? attrsObj[attrKey] : {};
+    const rawActions = isRecord(rawAttr.actions) ? rawAttr.actions : {};
+    const actions: Record<string, CharacterActionState> = {};
+
+    const actionKeys = new Set<string>([
+      ...ATTRIBUTE_ACTIONS[attrKey],
+      ...Object.keys(rawActions),
+    ]);
+    for (const actionKey of actionKeys) {
+      const rawAct = isRecord(rawActions[actionKey]) ? rawActions[actionKey] : {};
+      actions[actionKey] = {
+        pips: asInt(rawAct.pips, 0, 3, 0),
+        forcePips: asInt(rawAct.forcePips, 0, 2, 0),
+        visible: rawAct.visible === true,
+      };
+    }
+
+    result[attrKey] = {
+      key: attrKey,
+      traditionLabel: asString(rawAttr.traditionLabel),
+      labelMode: normalizeChoice(rawAttr.labelMode, ATTRIBUTE_LABEL_MODES, "heritage"),
+      customLabel: asString(rawAttr.customLabel),
+      reclaimed: rawAttr.reclaimed === true,
+      bonus: asInt(rawAttr.bonus, 0, 2, 0),
+      pushBonus: asInt(rawAttr.pushBonus, 0, undefined, 0),
+      actions,
+    };
+  }
+
+  return result;
+}
+
+/**
+ * Type guard checking whether `type` is a valid Disjunctus `ActorType`.
+ *
+ * @param type - Candidate `actor.type` string.
+ * @returns `true` if `type` is a registered Disjunctus Actor subtype.
+ */
+export function isActorType(type: unknown): type is ActorType {
+  return typeof type === "string" && (ACTOR_TYPES as readonly string[]).includes(type);
+}
+
+/**
+ * Type guard checking whether `type` is a valid Disjunctus `ItemType`.
+ *
+ * @param type - Candidate `item.type` string.
+ * @returns `true` if `type` is a registered Disjunctus Item subtype.
+ */
+export function isItemType(type: unknown): type is ItemType {
+  return typeof type === "string" && (ITEM_TYPES as readonly string[]).includes(type);
+}
+
+/**
+ * Extract a strongly typed, normalized `CharacterSystem` view from a `character` Actor.
+ * Tolerates partial test mocks without mutating the source document.
+ *
+ * @param actor - Character Actor document (or mock carrier).
+ * @returns Normalized `CharacterSystem`.
+ */
+export function getCharacterSystem(actor: SystemCarrier | null | undefined): CharacterSystem {
+  const sys = readRawSystem(actor);
+  const rawStress = isRecord(sys.stress) ? sys.stress : {};
+  const rawTrauma = isRecord(sys.trauma) ? sys.trauma : {};
+  const rawEdge = isRecord(sys.edge) ? sys.edge : {};
+  const rawFocus = isRecord(sys.focus) ? sys.focus : {};
+  const rawConc = isRecord(sys.concentrating) ? sys.concentrating : {};
+  const rawHarm = isRecord(sys.harm) ? sys.harm : {};
+  const rawArmor = isRecord(sys.armor) ? sys.armor : {};
+  const rawLoad = isRecord(sys.load) ? sys.load : {};
+  const rawDt = isRecord(sys.downtime) ? sys.downtime : {};
+
+  const harmEntries: HarmEntry[] = Array.isArray(rawHarm.entries)
+    ? rawHarm.entries
+        .filter((e): e is Record<string, unknown> => isRecord(e))
+        .map((e) => ({
+          level: asInt(e.level, 1, 4, 1) as 1 | 2 | 3 | 4,
+          label: asString(e.label),
+          toughedOut: e.toughedOut === true,
+        }))
+    : [];
+
+  const armorEntries: ArmorEntry[] = Array.isArray(rawArmor.entries)
+    ? rawArmor.entries
+        .filter((e): e is Record<string, unknown> => isRecord(e))
+        .map((e) => ({
+          label: asString(e.label),
+          used: e.used === true,
+        }))
+    : [];
+
+  const selectedLoad: "" | LoadType =
+    rawLoad.selected === "discreet" || rawLoad.selected === "conspicuous"
+      ? rawLoad.selected
+      : "";
+
+  return {
+    trueName: asString(sys.trueName),
+    alias: asString(sys.alias),
+    showAlias: sys.showAlias === true,
+    useAliasAsName: sys.useAliasAsName === true,
+    look: asString(sys.look),
+    vice: asString(sys.vice),
+    notes: asString(sys.notes),
+    biography: asString(sys.biography),
+    classId: asString(sys.classId),
+    heritageId: asString(sys.heritageId),
+    crewUuid: asString(sys.crewUuid),
+    forceSensitive: sys.forceSensitive === true,
+    autoSortClocks: sys.autoSortClocks === true,
+    autoSortContacts: sys.autoSortContacts === true,
+    attributes: normalizeAttributes(sys.attributes),
+    stress: {
+      value: asInt(rawStress.value, 0, undefined, 0),
+      max: asInt(rawStress.max, 1, undefined, BASE_MAX_STRESS),
+    },
+    tempted: sys.tempted === true,
+    actualized: sys.actualized === true,
+    trauma: {
+      value: asInt(rawTrauma.value, 0, undefined, 0),
+      max: asInt(rawTrauma.max, 1, undefined, MAX_TRAUMA),
+      conditions: asStringList(rawTrauma.conditions, true),
+    },
+    edge: {
+      value: asInt(rawEdge.value, 0, undefined, 0),
+    },
+    focus: {
+      active: rawFocus.active === true,
+      label: asString(rawFocus.label),
+      powerUuid: asString(rawFocus.powerUuid),
+    },
+    concentrating: {
+      active: rawConc.active === true,
+      label: asString(rawConc.label),
+      powerUuid: asString(rawConc.powerUuid),
+    },
+    harm: {
+      entries: harmEntries,
+      healingClockId: asString(rawHarm.healingClockId),
+      healingValue: asInt(rawHarm.healingValue, 0, 4, 0),
+    },
+    armor: {
+      entries: armorEntries,
+    },
+    load: {
+      selected: selectedLoad,
+      discreetMax: asInt(rawLoad.discreetMax, 0, undefined, 4),
+      conspicuousMax: asInt(rawLoad.conspicuousMax, 0, undefined, 6),
+    },
+    clocks: asStringList(sys.clocks),
+    contacts: normalizeContactList(sys.contacts),
+    coin: asInt(sys.coin, 0, undefined, 0),
+    stash: asInt(sys.stash, 0, undefined, 0),
+    downtime: {
+      actionsTaken: asInt(rawDt.actionsTaken, 0, undefined, 0),
+      spendCoin: rawDt.spendCoin === true,
+    },
+    levelUp: normalizeLevelUp(sys.levelUp),
+  };
+}
+
+/**
+ * Extract a strongly typed `NpcSystem` view from an `npc` Actor.
+ * Preserves schema defaults (`isContact: true`, `showClocks: true`, `autoSortClocks: false`).
+ *
+ * @param actor - NPC Actor document (or mock carrier).
+ * @returns Normalized `NpcSystem`.
+ */
+export function getNpcSystem(actor: SystemCarrier | null | undefined): NpcSystem {
+  const sys = readRawSystem(actor);
+  return {
+    slug: asString(sys.slug),
+    species: asString(sys.species),
+    factionName: asString(sys.factionName),
+    factionUuid: asString(sys.factionUuid),
+    factionRole: asString(sys.factionRole),
+    isContact: asBool(sys.isContact, true),
+    showClocks: asBool(sys.showClocks, true),
+    isCohort: sys.isCohort === true,
+    cohortKind: sys.cohortKind === "expert" ? "expert" : "gang",
+    cohortType: asString(sys.cohortType),
+    cohortHarm: asInt(sys.cohortHarm, 0, 2, 0),
+    cohortArmor: sys.cohortArmor === true,
+    description: asString(sys.description),
+    contactTags: asStringList(sys.contactTags, true),
+    clocks: asStringList(sys.clocks),
+    autoSortClocks: sys.autoSortClocks === true,
+    notes: asString(sys.notes),
+  };
+}
+
+/**
+ * Extract a strongly typed `ClockSystem` view from a `clock` Actor.
+ *
+ * @param actor - Clock Actor document (or mock carrier).
+ * @returns Normalized `ClockSystem`.
+ */
+export function getClockSystem(actor: SystemCarrier | null | undefined): ClockSystem {
+  const sys = readRawSystem(actor);
+  const rawCount = asInt(sys.count, 1, 4, 1);
+  const count = ([1, 2, 3, 4].includes(rawCount) ? rawCount : 1) as ClockCount;
+  return {
+    description: asString(sys.description),
+    value: asInt(sys.value, 0, undefined, 0),
+    max: asInt(sys.max, 1, MAX_CLOCK_SEGMENTS, 4),
+    count,
+    type: sys.type === "track" ? "track" : "clock",
+    category: normalizeClockCategory(sys.category),
+  };
+}
+
+/**
+ * Extract a strongly typed `FactionSystem` view from a `faction` Actor.
+ *
+ * @param actor - Faction Actor document (or mock carrier).
+ * @returns Normalized `FactionSystem`.
+ */
+export function getFactionSystem(actor: SystemCarrier | null | undefined): FactionSystem {
+  const sys = readRawSystem(actor);
+  return {
+    slug: asString(sys.slug),
+    tier: asInt(sys.tier, 1, 5, 1),
+    category: normalizeFactionCategory(sys.category),
+    parentUuid: asString(sys.parentUuid),
+    clocks: asStringList(sys.clocks),
+    autoSortClocks: sys.autoSortClocks === true,
+    relations: normalizeRelationList(sys.relations),
+    description: asString(sys.description),
+    notes: asString(sys.notes),
+  };
+}
+
+/**
+ * Extract a strongly typed `ZoneSystem` view from a `zone` Actor.
+ *
+ * @param actor - Zone Actor document (or mock carrier).
+ * @returns Normalized `ZoneSystem`.
+ */
+export function getZoneSystem(actor: SystemCarrier | null | undefined): ZoneSystem {
+  const sys = readRawSystem(actor);
+  const npcs: ZoneNpcEntry[] = Array.isArray(sys.npcs)
+    ? sys.npcs
+        .filter((e): e is Record<string, unknown> => isRecord(e))
+        .map((e) => ({
+          actorUuid: asString(e.actorUuid).trim(),
+          role: asString(e.role),
+        }))
+        .filter((e) => e.actorUuid.length > 0)
+    : [];
+
+  return {
+    slug: asString(sys.slug),
+    location: asString(sys.location),
+    heat: asInt(sys.heat, 0, ZONE_MAX_HEAT, 0),
+    wanted: asInt(sys.wanted, 0, ZONE_MAX_WANTED, 0),
+    rep: asInt(sys.rep, 0, ZONE_MAX_REP, 0),
+    pointOfContactUuid: asString(sys.pointOfContactUuid),
+    factions: asStringList(sys.factions),
+    npcs,
+    clocks: asStringList(sys.clocks),
+    autoSortClocks: sys.autoSortClocks === true,
+    description: asString(sys.description),
+    notes: asString(sys.notes),
+  };
+}
+
+/**
+ * Extract a strongly typed `CrewSystem` view from a `crew` Actor.
+ *
+ * @param actor - Crew Actor document (or mock carrier).
+ * @returns Normalized `CrewSystem`.
+ */
+export function getCrewSystem(actor: SystemCarrier | null | undefined): CrewSystem {
+  const sys = readRawSystem(actor);
+  return {
+    slug: asString(sys.slug),
+    tier: asInt(sys.tier, 0, 5, 0),
+    shipName: asString(sys.shipName),
+    shipClass: asString(sys.shipClass),
+    reputation: asString(sys.reputation),
+    coin: asInt(sys.coin, 0, CREW_MAX_COIN, 0),
+    vault: asInt(sys.vault, 0, undefined, 0),
+    cred: asInt(sys.cred, 0, CREW_MAX_CRED, 0),
+    bank: asInt(sys.bank, 0, undefined, 0),
+    activeZoneUuid: asString(sys.activeZoneUuid),
+    zones: asStringList(sys.zones),
+    contacts: normalizeContactList(sys.contacts),
+    clocks: asStringList(sys.clocks),
+    autoSortClocks: sys.autoSortClocks === true,
+    relations: normalizeRelationList(sys.relations),
+    levelUp: normalizeLevelUp(sys.levelUp),
+    description: asString(sys.description),
+    notes: asString(sys.notes),
+  };
+}
+
+/**
+ * Extract the shared `LevelUpState` block from either a `character` or `crew` Actor.
+ *
+ * @param actor - Character or Crew Actor document (or mock carrier).
+ * @returns Normalized `LevelUpState`.
+ */
+export function getAdvancementSystem(actor: SystemCarrier | null | undefined): LevelUpState {
+  const sys = readRawSystem(actor);
+  return normalizeLevelUp(sys.levelUp);
+}
+
+/**
+ * Extract a strongly typed `ClassSystem` view from a `class` Item.
+ *
+ * @param item - Class Item document (or mock carrier).
+ * @returns Normalized `ClassSystem`.
+ */
+export function getClassSystem(item: SystemCarrier | null | undefined): ClassSystem {
+  const sys = readRawSystem(item);
+  const kits: ClassKitEntry[] = Array.isArray(sys.kits)
+    ? sys.kits
+        .filter((k): k is Record<string, unknown> => isRecord(k))
+        .map((kit) => ({
+          name: asString(kit.name, "Kit"),
+          actions: normalizeClassActions(kit.actions),
+          startingItems: normalizeStartingItems(kit.startingItems),
+        }))
+    : [];
+
+  return {
+    insight: normalizeClassActions(sys.insight),
+    prowess: normalizeClassActions(sys.prowess),
+    resolve: normalizeClassActions(sys.resolve),
+    nature: asStringList(sys.nature, true),
+    startingAbilities: asStringList(sys.startingAbilities),
+    startingItems: normalizeStartingItems(sys.startingItems),
+    contactTags: asStringList(sys.contactTags, true),
+    kits,
+  };
+}
+
+/**
+ * Extract a strongly typed `HeritageSystem` view from a `heritage` Item.
+ *
+ * @param item - Heritage Item document (or mock carrier).
+ * @returns Normalized `HeritageSystem`.
+ */
+export function getHeritageSystem(item: SystemCarrier | null | undefined): HeritageSystem {
+  const sys = readRawSystem(item);
+  const tenets: HeritageTenet[] = Array.isArray(sys.tenets)
+    ? sys.tenets
+        .filter((t): t is Record<string, unknown> => isRecord(t))
+        .map((t) => ({
+          original: asString(t.original),
+          current: asString(t.current),
+          status: normalizeChoice(t.status, TENET_STATUSES, "intact"),
+        }))
+    : [];
+
+  return {
+    alignment: normalizeChoice(sys.alignment, ALIGNMENTS, "gray"),
+    tenets,
+    startingPowers: asStringList(sys.startingPowers),
+    startingItems: normalizeStartingItems(sys.startingItems),
+    fulfilmentAbility: asString(sys.fulfilmentAbility),
+  };
+}
+
+/**
+ * Extract a strongly typed `AbilitySystem` view from an `ability` Item.
+ *
+ * @param item - Ability Item document (or mock carrier).
+ * @returns Normalized `AbilitySystem`.
+ */
+export function getAbilitySystem(item: SystemCarrier | null | undefined): AbilitySystem {
+  const sys = readRawSystem(item);
+  return {
+    forcePower: sys.forcePower === true,
+    crewAbility: sys.crewAbility === true,
+    abilityType: normalizeChoice(sys.abilityType, ABILITY_TYPES, "base"),
+    category: asString(sys.category),
+    subcategory: asString(sys.subcategory),
+    rarity: normalizeChoice(sys.rarity, RARITIES, "common"),
+    summary: asString(sys.summary),
+    longDesc: asString(sys.longDesc),
+  };
+}
+
+/**
+ * Extract a strongly typed `GearSystem` view from a `gear` Item.
+ * Defaults `load` to `0` when omitted/non-numeric so totals match `computeCarriedLoad`.
+ *
+ * @param item - Gear Item document (or mock carrier).
+ * @returns Normalized `GearSystem`.
+ */
+export function getGearSystem(item: SystemCarrier | null | undefined): GearSystem {
+  const sys = readRawSystem(item);
+  return {
+    fine: sys.fine === true,
+    load: Math.max(0, asNumber(sys.load, 0)),
+    summary: asString(sys.summary),
+    longDesc: asString(sys.longDesc),
+    dependsOn: asString(sys.dependsOn),
+    itemTags: asStringList(sys.itemTags, true),
+    rarity: normalizeChoice(sys.rarity, RARITIES, "common"),
+    carried: sys.carried === true,
+  };
+}
+
+/**
+ * Extract a strongly typed `SkillSystem` view from a `skill` Item.
+ *
+ * @param item - Skill Item document (or mock carrier).
+ * @returns Normalized `SkillSystem`.
+ */
+export function getSkillSystem(item: SystemCarrier | null | undefined): SkillSystem {
+  const sys = readRawSystem(item);
+  return {
+    forceSkill: sys.forceSkill === true,
+    fine: sys.fine === true,
+    summary: asString(sys.summary),
+    longDesc: asString(sys.longDesc),
+    itemTags: asStringList(sys.itemTags, true),
+    rarity: normalizeChoice(sys.rarity, RARITIES, "common"),
+  };
+}
+
+/**
+ * Extract a strongly typed `UpgradeSystem` view from an `upgrade` Item.
+ *
+ * @param item - Upgrade Item document (or mock carrier).
+ * @returns Normalized `UpgradeSystem`.
+ */
+export function getUpgradeSystem(item: SystemCarrier | null | undefined): UpgradeSystem {
+  const sys = readRawSystem(item);
+  const boxes = asInt(sys.boxes, 1, 6, 1);
+  const filledBoxes = asInt(sys.filledBoxes, 0, boxes, 0);
+  const options: UpgradeOption[] = Array.isArray(sys.options)
+    ? sys.options.map((entry) => {
+        const rec = isRecord(entry) ? entry : {};
+        return {
+          label: asString(rec.label),
+          effect: asString(rec.effect),
+        };
+      })
+    : [];
+  const rawSel = Number(sys.selectedOption ?? -1);
+  const selectedOption =
+    Number.isFinite(rawSel) && rawSel >= 0 && rawSel < options.length
+      ? Math.trunc(rawSel)
+      : -1;
+
+  return {
+    scope: normalizeChoice(sys.scope, UPGRADE_SCOPES, "ship"),
+    upgradeType: normalizeChoice(sys.upgradeType, SHIP_UPGRADE_TYPES, "upgrade"),
+    boxes,
+    filledBoxes,
+    fine: sys.fine === true,
+    summary: asString(sys.summary),
+    effects: asString(sys.effects),
+    description: asString(sys.description),
+    options,
+    selectedOption,
+  };
+}
+
+/**
+ * Read typed Disjunctus flags from a `ChatMessage` document.
+ *
+ * @param message - Foundry ChatMessage document (or `null`/`undefined`).
+ * @returns Normalized `DisjunctusChatFlags` object.
+ */
+export function getDisjunctusChatFlags(
+  message: { readonly flags?: Record<string, unknown> } | null | undefined,
+): DisjunctusChatFlags {
+  const raw = message?.flags?.[SYSTEM_ID];
+  return isRecord(raw) ? (raw as DisjunctusChatFlags) : {};
+}
+
+/**
+ * Read typed Disjunctus sidebar-tab routing flags from a `Folder` document.
+ *
+ * @param folder - Foundry Folder document (or `null`/`undefined`).
+ * @returns Normalized `DisjunctusFolderFlags` object.
+ */
+export function getDisjunctusFolderFlags(
+  folder: { readonly flags?: Record<string, unknown> } | null | undefined,
+): DisjunctusFolderFlags {
+  const raw = folder?.flags?.[SYSTEM_ID];
+  if (!isRecord(raw)) return {};
+  return {
+    ...(typeof raw.tab === "string" ? { tab: raw.tab } : {}),
+    ...(typeof raw.subtab === "string" ? { subtab: raw.subtab } : {}),
+  };
+}

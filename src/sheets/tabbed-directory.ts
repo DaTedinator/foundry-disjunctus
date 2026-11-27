@@ -1,3 +1,4 @@
+import { getDisjunctusFolderFlags } from "../types/system.js";
 import { getDirectoryEntryMeta } from "./directory-meta.js";
 
 export interface SubtabDefinition {
@@ -74,11 +75,11 @@ export function getFolderTabFlags(
   let subtab: string | null = null;
 
   while (curr) {
-    const djFlags = curr.flags?.disjunctus as { tab?: unknown; subtab?: unknown } | undefined;
-    if (!tab && typeof djFlags?.tab === "string" && djFlags.tab.length > 0) {
+    const djFlags = getDisjunctusFolderFlags(curr);
+    if (!tab && djFlags.tab && djFlags.tab.length > 0) {
       tab = djFlags.tab;
     }
-    if (!subtab && typeof djFlags?.subtab === "string" && djFlags.subtab.length > 0) {
+    if (!subtab && djFlags.subtab && djFlags.subtab.length > 0) {
       subtab = djFlags.subtab;
     }
     if (tab && subtab) break;

@@ -3,6 +3,7 @@ import type { DisjunctusActor } from "../documents/actor.js";
 import { createCategorizedClock } from "../documents/clock.js";
 import { getWorldBooleanSetting } from "../logging/settings.js";
 import { CLOCK_STYLE_CONFIG } from "../logic/clocks.js";
+import { getCharacterSystem, getNpcSystem } from "../types/system.js";
 import {
   addStringTag,
   bindAutoSizeInputs,
@@ -55,14 +56,9 @@ export function collectPcStandings(
 ): PcStandingEntry[] {
   const pcStandings: PcStandingEntry[] = [];
   for (const pc of characters) {
-    const contacts = Array.isArray(pc.system.contacts)
-      ? (pc.system.contacts as Array<{ actorUuid?: unknown; standing?: unknown }>)
-      : [];
-    const match = contacts.find((c) => matchesActorRef(c.actorUuid, targetActor));
+    const match = getCharacterSystem(pc).contacts.find((c) => matchesActorRef(c.actorUuid, targetActor));
     if (!match) continue;
-    const rawStanding = Number(match.standing ?? 0);
-    const standing: Standing = rawStanding === 1 ? 1 : rawStanding === -1 ? -1 : 0;
-    const { symbol, cssClass } = getStandingDisplay(standing);
+    const { symbol, cssClass } = getStandingDisplay(match.standing);
     pcStandings.push({ uuid: pc.uuid, name: pc.name, img: pc.img, symbol, cssClass });
   }
   return pcStandings;
@@ -108,54 +104,38 @@ export class ContactSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   }
 
   override async _prepareContext(_options: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sys = getNpcSystem(this.actor);
     const pcStandings = collectPcStandings(
       this.actor,
       game.actors.filter((a) => a.type === "character"),
     );
 
-    const rawFactionUuid =
-      typeof this.actor.system.factionUuid === "string" ? this.actor.system.factionUuid.trim() : "";
+    const rawFactionUuid = sys.factionUuid.trim();
     const linkedFaction = rawFactionUuid ? await fromUuid(rawFactionUuid) : null;
     const factionLocked = Boolean(linkedFaction);
-    const factionName = linkedFaction
-      ? linkedFaction.name
-      : typeof this.actor.system.factionName === "string"
-        ? this.actor.system.factionName
-        : "";
+    const factionName = linkedFaction ? linkedFaction.name : sys.factionName;
 
-    const linkedClocks = await resolveLinkedClocks(this.actor.system.clocks);
+    const linkedClocks = await resolveLinkedClocks(sys.clocks);
     const isGM = game.user?.isGM === true;
-    const factionRole =
-      typeof this.actor.system.factionRole === "string" ? this.actor.system.factionRole.trim() : "";
-    const isContact = this.actor.system.isContact !== false;
-    const showClocks = this.actor.system.showClocks !== false;
-    const isCohort = this.actor.system.isCohort === true;
-    const cohortKind = this.actor.system.cohortKind === "expert" ? "expert" : "gang";
-    const cohortType =
-      typeof this.actor.system.cohortType === "string" ? this.actor.system.cohortType : "";
-    const rawCohortHarm = Number(this.actor.system.cohortHarm ?? 0);
-    const cohortHarm = Number.isFinite(rawCohortHarm)
-      ? Math.max(0, Math.min(2, Math.trunc(rawCohortHarm)))
-      : 0;
-    const cohortHarmBoxes = [1, 2].map((value) => ({ value, filled: value <= cohortHarm }));
-    const cohortArmor = this.actor.system.cohortArmor === true;
+    const factionRole = sys.factionRole.trim();
+    const cohortHarmBoxes = [1, 2].map((value) => ({ value, filled: value <= sys.cohortHarm }));
 
     return {
       actor: this.actor,
-      system: this.actor.system,
+      system: sys,
       factionName,
       factionLocked,
       factionRole,
-      isContact,
-      showClocks,
-      isCohort,
+      isContact: sys.isContact,
+      showClocks: sys.showClocks,
+      isCohort: sys.isCohort,
       cohortKindOptions: [
-        { value: "gang", label: "Gang", selected: cohortKind === "gang" },
-        { value: "expert", label: "Expert", selected: cohortKind === "expert" },
+        { value: "gang", label: "Gang", selected: sys.cohortKind === "gang" },
+        { value: "expert", label: "Expert", selected: sys.cohortKind === "expert" },
       ],
-      cohortType,
+      cohortType: sys.cohortType,
       cohortHarmBoxes,
-      cohortArmor,
+      cohortArmor: sys.cohortArmor,
       pcStandings,
       linkedClocks,
       canCreateClock: isGM || !getWorldBooleanSetting("restrictPlayerClocks"),
@@ -239,15 +219,14 @@ export class ContactSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     if (!this.isEditable) return;
     const clickedVal = Number(target.dataset.value ?? 0);
     if (!clickedVal) return;
-    const rawCurrent = Number(this.actor.system.cohortHarm ?? 0);
-    const current = Number.isFinite(rawCurrent) ? Math.max(0, Math.min(2, Math.trunc(rawCurrent))) : 0;
+    const current = getNpcSystem(this.actor).cohortHarm;
     const next = clickedVal === current ? current - 1 : clickedVal;
     await this.actor.update({ "system.cohortHarm": Math.max(0, Math.min(2, next)) });
   }
 
   async _onToggleCohortArmor(): Promise<void> {
     if (!this.isEditable) return;
-    const current = this.actor.system.cohortArmor === true;
+    const current = getNpcSystem(this.actor).cohortArmor;
     await this.actor.update({ "system.cohortArmor": !current });
   }
 }

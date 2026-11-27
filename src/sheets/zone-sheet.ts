@@ -4,7 +4,6 @@ import {
   ZONE_MAX_REP,
   ZONE_MAX_WANTED,
   matchesActorRef,
-  normalizeFactionCategory,
 } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
 import { createCategorizedClock } from "../documents/clock.js";
@@ -16,6 +15,13 @@ import {
   removeZoneNpc,
   upsertZoneNpc,
 } from "../logic/relations.js";
+import {
+  getCrewSystem,
+  getFactionSystem,
+  getNpcSystem,
+  getUpgradeSystem,
+  getZoneSystem,
+} from "../types/system.js";
 import {
   bindAutoSizeInputs,
   bindInlineClickEdits,
@@ -112,10 +118,8 @@ export class ZoneSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   }
 
   override async _prepareContext(_options: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const sys = this.actor.system;
-    const heat = Math.max(0, Math.min(ZONE_MAX_HEAT, Math.trunc(Number(sys.heat ?? 0) || 0)));
-    const wanted = Math.max(0, Math.min(ZONE_MAX_WANTED, Math.trunc(Number(sys.wanted ?? 0) || 0)));
-    const rep = Math.max(0, Math.min(ZONE_MAX_REP, Math.trunc(Number(sys.rep ?? 0) || 0)));
+    const sys = getZoneSystem(this.actor);
+    const { heat, wanted, rep } = sys;
 
     const heatBoxes = Array.from({ length: ZONE_MAX_HEAT }, (_, i) => ({
       value: i + 1,
@@ -130,25 +134,20 @@ export class ZoneSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       filled: i + 1 <= rep,
     }));
 
-    const rawNpcs = Array.isArray(sys.npcs)
-      ? (sys.npcs as Array<{ actorUuid?: unknown; role?: unknown }>)
-      : [];
     const linkedNpcs: ZoneNpcView[] = [];
-    for (const entry of rawNpcs) {
-      if (typeof entry.actorUuid !== "string" || !entry.actorUuid.trim()) continue;
-      const npc = await fromUuid(entry.actorUuid.trim());
+    for (const entry of sys.npcs) {
+      const npc = await fromUuid(entry.actorUuid);
       if (!npc || !("items" in npc) || npc.type !== "npc") continue;
       linkedNpcs.push({
         uuid: npc.uuid,
         name: npc.name,
         img: npc.img,
-        slug: typeof npc.system.slug === "string" ? npc.system.slug : "",
-        role: typeof entry.role === "string" ? entry.role : "",
+        slug: getNpcSystem(npc).slug,
+        role: entry.role,
       });
     }
 
-    const pocUuid =
-      typeof sys.pointOfContactUuid === "string" ? sys.pointOfContactUuid.trim() : "";
+    const pocUuid = sys.pointOfContactUuid.trim();
     const pocDoc = pocUuid ? await fromUuid(pocUuid) : null;
     const pointOfContact =
       pocDoc && "items" in pocDoc && pocDoc.type === "npc"
@@ -160,7 +159,12 @@ export class ZoneSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       ...linkedNpcs.map((n) => ({
         value: n.uuid,
         label: n.name,
-        selected: pointOfContact ? matchesActorRef(n.uuid, { uuid: pointOfContact.uuid, id: pointOfContact.uuid.split(".").pop() ?? "" }) : false,
+        selected: pointOfContact
+          ? matchesActorRef(n.uuid, {
+              uuid: pointOfContact.uuid,
+              id: pointOfContact.uuid.split(".").pop() ?? "",
+            })
+          : false,
       })),
     ];
     if (pointOfContact && !pocOptions.some((o) => o.selected)) {
@@ -171,20 +175,17 @@ export class ZoneSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       });
     }
 
-    const rawFactions = Array.isArray(sys.factions)
-      ? sys.factions.filter((u): u is string => typeof u === "string" && u.trim().length > 0)
-      : [];
     const linkedFactions: ZoneFactionView[] = [];
-    for (const fUuid of rawFactions) {
+    for (const fUuid of sys.factions) {
+      if (!fUuid.trim()) continue;
       const faction = await fromUuid(fUuid.trim());
       if (!faction || !("items" in faction) || faction.type !== "faction") continue;
-      const tier = typeof faction.system.tier === "number" ? faction.system.tier : 1;
-      const cat = FACTION_CATEGORY_LABELS[normalizeFactionCategory(faction.system.category)];
+      const fSys = getFactionSystem(faction);
       linkedFactions.push({
         uuid: faction.uuid,
         name: faction.name,
         img: faction.img,
-        meta: `Tier ${tier} · ${cat}`,
+        meta: `Tier ${fSys.tier} · ${FACTION_CATEGORY_LABELS[fSys.category]}`,
       });
     }
 
@@ -192,19 +193,18 @@ export class ZoneSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       .filter(
         (a) =>
           a.type === "crew" &&
-          Array.isArray(a.system.zones) &&
-          a.system.zones.some((z) => matchesActorRef(z, this.actor)),
+          getCrewSystem(a).zones.some((z) => matchesActorRef(z, this.actor)),
       )
       .map((a) => ({
         uuid: a.uuid,
         name: a.name,
         img: a.img,
-        shipName: typeof a.system.shipName === "string" ? a.system.shipName : "",
+        shipName: getCrewSystem(a).shipName,
         canEditCrew: a.isOwner,
       }));
 
     const zoneUpgrades = this.actor.items
-      .filter((i) => i.type === "upgrade" && i.system.scope === "zone")
+      .filter((i) => i.type === "upgrade" && getUpgradeSystem(i).scope === "zone")
       .map(buildUpgradeView);
     const { unlocked: unlockedUpgrades, locked: lockedUpgrades } =
       partitionZoneUpgrades(zoneUpgrades);
@@ -292,16 +292,14 @@ export class ZoneSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       return actor;
     }
     if (actor.type === "faction") {
-      const existing = Array.isArray(this.actor.system.factions)
-        ? this.actor.system.factions.filter((u): u is string => typeof u === "string")
-        : [];
+      const existing = getZoneSystem(this.actor).factions;
       if (!existing.some((u) => matchesActorRef(u, actor))) {
         await this.actor.update({ "system.factions": [...existing, actor.uuid] });
       }
       return actor;
     }
     if (actor.type === "npc") {
-      const next = upsertZoneNpc(this.actor.system.npcs, actor);
+      const next = upsertZoneNpc(getZoneSystem(this.actor).npcs, actor);
       await this.actor.update({ "system.npcs": next });
       return actor;
     }
@@ -315,7 +313,7 @@ export class ZoneSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   override async _onDropItem(_event: DragEvent, item: Item): Promise<Item | null> {
     if (!this.isEditable) return null;
     if (item.parent?.id === this.actor.id) return null;
-    if (item.type !== "upgrade" || item.system.scope !== "zone") {
+    if (item.type !== "upgrade" || getUpgradeSystem(item).scope !== "zone") {
       ui.notifications.warn("Only Zone Upgrades can be added to a Zone sheet.");
       return null;
     }
@@ -329,10 +327,7 @@ export class ZoneSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const clickedVal = Number(target.dataset.value ?? 0);
     if (!field || !(field in ZONE_TRACK_MAX) || !clickedVal) return;
     const maxVal = ZONE_TRACK_MAX[field];
-    const current = Math.max(
-      0,
-      Math.min(maxVal, Math.trunc(Number(this.actor.system[field] ?? 0) || 0)),
-    );
+    const current = getZoneSystem(this.actor)[field];
     const next = clickedVal === current ? current - 1 : clickedVal;
     await this.actor.update({
       [`system.${field}`]: Math.max(0, Math.min(maxVal, next)),
@@ -353,9 +348,7 @@ export class ZoneSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const uuid = target.closest<HTMLElement>("[data-actor-uuid]")?.dataset.actorUuid;
     if (!uuid) return;
     const ref = { uuid, id: uuid.split(".").pop() ?? uuid };
-    const existing = Array.isArray(this.actor.system.factions)
-      ? this.actor.system.factions.filter((u): u is string => typeof u === "string")
-      : [];
+    const existing = getZoneSystem(this.actor).factions;
     await this.actor.update({
       "system.factions": existing.filter((u) => !matchesActorRef(u, ref)),
     });
@@ -366,9 +359,10 @@ export class ZoneSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const uuid = target.closest<HTMLElement>("[data-actor-uuid]")?.dataset.actorUuid;
     if (!uuid) return;
     const ref = { uuid, id: uuid.split(".").pop() ?? uuid };
-    const nextNpcs = removeZoneNpc(this.actor.system.npcs, ref);
+    const zSys = getZoneSystem(this.actor);
+    const nextNpcs = removeZoneNpc(zSys.npcs, ref);
     const updates: Record<string, unknown> = { "system.npcs": nextNpcs };
-    if (matchesActorRef(this.actor.system.pointOfContactUuid, ref)) {
+    if (matchesActorRef(zSys.pointOfContactUuid, ref)) {
       updates["system.pointOfContactUuid"] = "";
     }
     await this.actor.update(updates);

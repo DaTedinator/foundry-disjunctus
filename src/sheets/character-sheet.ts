@@ -23,14 +23,19 @@ import { transformCharacterSubmitData } from "../logic/sheet-submit.js";
 import { promptDarkSideCheck } from "../rolls/dark-side-check.js";
 import { openRollDialog } from "../rolls/roll-dialog.js";
 import {
+  getAbilitySystem,
+  getCharacterSystem,
+  getGearSystem,
+  getNpcSystem,
+  getSkillSystem,
+} from "../types/system.js";
+import {
   openAddArmorDialog,
   openAddHarmDialog,
   openAddTraumaDialog,
   openEditAttributeDialog,
   openEditHarmDialog,
   openTenetDialog,
-  type ArmorEntry,
-  type HarmEntry,
 } from "./character-dialogs.js";
 import {
   handleAcquire,
@@ -177,25 +182,17 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
   override async _prepareContext(_options: Record<string, unknown>): Promise<Record<string, unknown>> {
     const actor = this.character;
-    const sys = actor.system;
+    const sys = getCharacterSystem(actor);
     const derived = actor.derived;
-    const forceSensitive = sys.forceSensitive === true;
+    const forceSensitive = sys.forceSensitive;
     const caps = derived?.actionCaps ?? { maxNormalPips: 3, maxForcePips: 0, maxTotalPips: 3 };
 
-    const rawAttrs = (sys.attributes ?? {}) as Record<
-      AttributeKey,
-      {
-        bonus?: number;
-        actions?: Record<string, { pips?: number; forcePips?: number; visible?: boolean }>;
-      }
-    >;
-
     const attributes = ATTRIBUTE_KEYS.map((attrKey) => {
-      const attrData = rawAttrs[attrKey];
-      const bonus = typeof attrData?.bonus === "number" ? attrData.bonus : 0;
+      const attrData = sys.attributes[attrKey];
+      const bonus = attrData.bonus;
       const actions = ATTRIBUTE_ACTIONS[attrKey]
         .map((actionKey) => {
-          const actionState = attrData?.actions?.[actionKey];
+          const actionState = attrData.actions[actionKey];
           const pips = actionState?.pips ?? 0;
           const forcePips = actionState?.forcePips ?? 0;
           const visible = actionState?.visible === true || pips > 0 || forcePips > 0;
@@ -226,36 +223,28 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       };
     });
 
-    const stressObj = (sys.stress ?? {}) as { value?: number; max?: number };
-    const stressVal = stressObj.value ?? 0;
-    const stressMax = stressObj.max ?? 6;
+    const stressVal = sys.stress.value;
+    const stressMax = sys.stress.max;
     const stressBoxes = Array.from({ length: stressMax }, (_, i) => ({
       value: i + 1,
       filled: i < stressVal,
     }));
 
-    const harmObj = (sys.harm ?? {}) as { entries?: HarmEntry[]; healingValue?: number };
-    const harmEntries = (Array.isArray(harmObj.entries) ? harmObj.entries : [])
+    const harmEntries = sys.harm.entries
       .map((entry, index) => ({ ...entry, index }))
       .sort((a, b) => b.level - a.level);
     const activeHarms = harmEntries.filter((h) => !h.toughedOut);
-    const healingVal = typeof harmObj.healingValue === "number" ? harmObj.healingValue : 0;
+    const healingVal = sys.harm.healingValue;
     const healingTrack = [1, 2, 3, 4].map((value) => ({ value, filled: value <= healingVal }));
 
-    const armorObj = (sys.armor ?? {}) as { entries?: ArmorEntry[] };
-    const armorEntries = (Array.isArray(armorObj.entries) ? armorObj.entries : []).map((entry, index) => ({
+    const armorEntries = sys.armor.entries.map((entry, index) => ({
       ...entry,
       index,
     }));
 
-    const loadObj = (sys.load ?? {}) as {
-      selected?: "" | "discreet" | "conspicuous";
-      discreetMax?: number;
-      conspicuousMax?: number;
-    };
-    const selectedLoad = loadObj.selected ?? "";
-    const discreetMax = loadObj.discreetMax ?? 4;
-    const conspicuousMax = loadObj.conspicuousMax ?? 6;
+    const selectedLoad = sys.load.selected;
+    const discreetMax = sys.load.discreetMax;
+    const conspicuousMax = sys.load.conspicuousMax;
     const maxLoad =
       selectedLoad === "discreet"
         ? discreetMax
@@ -266,7 +255,8 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const skillAndMinorPowers = actor.items
       .filter((i) => i.type === "skill")
       .map((item) => {
-        const isFine = item.system.fine === true;
+        const sSys = getSkillSystem(item);
+        const isFine = sSys.fine;
         const displayName =
           isFine && !item.name.toLowerCase().startsWith("fine ")
             ? `Fine ${item.name}`
@@ -275,27 +265,29 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
           id: item.id,
           name: item.name,
           displayName,
-          isForcePower: item.system.forceSkill === true,
+          isForcePower: sSys.forceSkill,
           fine: isFine,
-          summary: typeof item.system.summary === "string" ? item.system.summary : "",
+          summary: sSys.summary,
         };
       });
 
     const nonSkillGear = actor.items
       .filter((i) => i.type === "gear")
-      .map((item) => ({
-        id: item.id,
-        name: item.name,
-        load: typeof item.system.load === "number" ? item.system.load : 1,
-        carried: item.system.carried === true,
-        isZeroLoad: (typeof item.system.load === "number" ? item.system.load : 1) === 0,
-        summary: typeof item.system.summary === "string" ? item.system.summary : "",
-      }));
+      .map((item) => {
+        const gSys = getGearSystem(item);
+        return {
+          id: item.id,
+          name: item.name,
+          load: gSys.load,
+          carried: gSys.carried,
+          isZeroLoad: gSys.load === 0,
+          summary: gSys.summary,
+        };
+      });
 
-    const traumaObj = (sys.trauma ?? {}) as { conditions?: string[]; max?: number };
-    const currentConditions = Array.isArray(traumaObj.conditions) ? traumaObj.conditions : [];
+    const currentConditions = [...sys.trauma.conditions];
     const traumaCount = currentConditions.length;
-    const traumaMax = typeof traumaObj.max === "number" ? traumaObj.max : 4;
+    const traumaMax = sys.trauma.max;
     const traumaBoxes = Array.from({ length: traumaMax }, (_, i) => ({
       value: i + 1,
       filled: i < traumaCount,
@@ -312,58 +304,46 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const projectClocks = linkedClocks.filter((c) => c.category === "project");
     const otherClocks = linkedClocks.filter((c) => c.category !== "supply" && c.category !== "project");
 
-    const rawContacts = Array.isArray(sys.contacts)
-      ? (sys.contacts as Array<{ actorUuid?: string; standing?: Standing }>)
-      : [];
     const linkedContacts: Array<Record<string, unknown>> = [];
-    for (const entry of rawContacts) {
-      if (!entry.actorUuid) continue;
+    for (const entry of sys.contacts) {
       const doc = await fromUuid(entry.actorUuid);
       if (doc?.type === "npc") {
-        const standing: Standing = entry.standing === 1 ? 1 : entry.standing === -1 ? -1 : 0;
-        const { symbol, cssClass } = getStandingDisplay(standing);
+        const { symbol, cssClass } = getStandingDisplay(entry.standing);
         linkedContacts.push({
           uuid: doc.uuid,
           name: doc.name,
           img: doc.img,
-          slug: typeof doc.system.slug === "string" ? doc.system.slug : "",
-          standing,
+          slug: getNpcSystem(doc).slug,
+          standing: entry.standing,
           standingSymbol: symbol,
           standingClass: cssClass,
         });
       }
     }
 
-    const coin = typeof sys.coin === "number" ? sys.coin : 0;
-    const stash = typeof sys.stash === "number" ? sys.stash : 0;
-    const dtObj = (sys.downtime ?? {}) as { actionsTaken?: number; spendCoin?: boolean };
-    const downtimeActionsTaken = typeof dtObj.actionsTaken === "number" ? dtObj.actionsTaken : 0;
-    const downtimeSpendCoin = dtObj.spendCoin === true;
+    const coin = sys.coin;
+    const stash = sys.stash;
+    const downtimeActionsTaken = sys.downtime.actionsTaken;
+    const downtimeSpendCoin = sys.downtime.spendCoin;
 
-    const lvlObj = (sys.levelUp ?? {}) as {
-      level?: number;
-      xp?: number;
-      pendingDraws?: number;
-      triggers?: Array<{ label: string; events: string[] }>;
-    };
-    const level = typeof lvlObj.level === "number" ? lvlObj.level : 1;
-    const xp = typeof lvlObj.xp === "number" ? lvlObj.xp : 0;
+    const level = sys.levelUp.level;
+    const xp = sys.levelUp.xp;
     const xpPerLevel = getWorldNumberSetting("xpPerLevel", DEFAULT_XP_PER_LEVEL);
     const rawTriggers =
-      Array.isArray(lvlObj.triggers) && lvlObj.triggers.length > 0
-        ? lvlObj.triggers
+      sys.levelUp.triggers.length > 0
+        ? sys.levelUp.triggers
         : DEFAULT_XP_TRIGGERS.map((label) => ({ label, events: [] }));
     const triggers = rawTriggers.map((t, index) => ({
       index,
       number: index + 1,
       label: t.label,
-      events: Array.isArray(t.events) ? t.events : [],
+      events: t.events,
     }));
 
     const isGM = game.user?.isGM === true;
     const gmClockTemplate = getWorldStringSetting("defaultClockFolder") || "@name/@clock.type";
     const gmContactTemplate = getWorldStringSetting("defaultContactFolder") || "@name Contacts";
-    const rawCrewUuid = typeof sys.crewUuid === "string" ? sys.crewUuid.trim() : "";
+    const rawCrewUuid = sys.crewUuid.trim();
     const crewDoc = rawCrewUuid ? await fromUuid(rawCrewUuid) : null;
     const linkedCrew =
       crewDoc && "items" in crewDoc && crewDoc.type === "crew"
@@ -411,14 +391,13 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       abilities: actor.items
         .filter((i) => i.type === "ability")
         .map((item) => {
-          const isForcePower = item.system.forcePower === true;
-          const rawCategory = typeof item.system.category === "string" ? item.system.category : "";
+          const abSys = getAbilitySystem(item);
           return {
             id: item.id,
             name: item.name,
-            isForcePower,
-            category: isForcePower ? rawCategory.trim() : normalizeAbilityCategory(rawCategory),
-            summary: typeof item.system.summary === "string" ? item.system.summary : "",
+            isForcePower: abSys.forcePower,
+            category: abSys.forcePower ? abSys.category.trim() : normalizeAbilityCategory(abSys.category),
+            summary: abSys.summary,
           };
         }),
       linkedClocks,
@@ -502,10 +481,13 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     submitData: Record<string, unknown>,
     options?: Record<string, unknown>,
   ): Promise<unknown> {
-    const wasTempted = this.actor.system.tempted === true;
-    const sysObj = submitData.system as Record<string, unknown> | undefined;
-    const hasTempted = typeof sysObj?.tempted === "boolean";
-    const nextTempted = hasTempted ? (sysObj!.tempted as boolean) : wasTempted;
+    const wasTempted = getCharacterSystem(this.actor).tempted;
+    const rawSubmitSys =
+      typeof submitData.system === "object" && submitData.system !== null
+        ? (submitData.system as { tempted?: unknown })
+        : undefined;
+    const hasTempted = typeof rawSubmitSys?.tempted === "boolean";
+    const nextTempted = hasTempted ? (rawSubmitSys.tempted as boolean) : wasTempted;
 
     const result = await super._processSubmitData(event, form, submitData, options);
 
@@ -580,11 +562,8 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const clickedVal = Number(target.dataset.value ?? 0);
     if (!attrKey || !actionKey || !clickedVal) return;
 
-    const rawAttrs = (this.actor.system.attributes ?? {}) as Record<
-      string,
-      { actions?: Record<string, Record<string, number>> }
-    >;
-    const current = rawAttrs[attrKey]?.actions?.[actionKey]?.[field] ?? 0;
+    const current =
+      getCharacterSystem(this.actor).attributes[attrKey].actions[actionKey]?.[field] ?? 0;
     const next = clickedVal === 1 && current === 1 ? 0 : clickedVal;
     await this.character.updateLogged(
       "pips",
@@ -604,15 +583,14 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
   async _onSetStress(_event: Event, target: HTMLElement): Promise<void> {
     const clickedVal = Number(target.dataset.value ?? 0);
-    const stressObj = (this.actor.system.stress ?? {}) as { value?: number };
-    const current = stressObj.value ?? 0;
+    const current = getCharacterSystem(this.actor).stress.value;
     const next = clickedVal === 1 && current === 1 ? 0 : clickedVal;
     await this.character.setStressValue(next);
   }
 
   async _onToggleCoin(_event: Event, target: HTMLElement): Promise<void> {
     const input = target as HTMLInputElement;
-    const current = typeof this.actor.system.coin === "number" ? this.actor.system.coin : 0;
+    const current = getCharacterSystem(this.actor).coin;
     const next = Math.max(0, Math.min(4, input.checked ? current + 1 : current - 1));
     await this.character.updateLogged("coinStash", `Coin: ${current} → ${next}`, "system.coin", next);
   }
@@ -620,7 +598,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   async _onSetStash(_event: Event, target: HTMLElement): Promise<void> {
     const clickedVal = Number(target.dataset.value ?? 0);
     if (!clickedVal) return;
-    const current = typeof this.actor.system.stash === "number" ? this.actor.system.stash : 0;
+    const current = getCharacterSystem(this.actor).stash;
     const next = clickedVal <= current ? clickedVal - 1 : clickedVal;
     await this.character.updateLogged("coinStash", `Stash: ${current} → ${next}`, "system.stash", next);
   }
@@ -640,9 +618,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
   async _onInvokeHarm(_event: Event, target: HTMLElement): Promise<void> {
     const idx = Number(target.dataset.index ?? -1);
-    const harmObj = (this.actor.system.harm ?? {}) as { entries?: HarmEntry[] };
-    const entries = Array.isArray(harmObj.entries) ? harmObj.entries : [];
-    const entry = entries[idx];
+    const entry = getCharacterSystem(this.actor).harm.entries[idx];
     if (entry) {
       await openInvokeDialog(this.character, "Harm", `L${entry.level} ${entry.label}`);
     }
@@ -651,8 +627,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   async _onSetHealing(_event: Event, target: HTMLElement): Promise<void> {
     const clickedVal = Number(target.dataset.value ?? 0);
     if (!clickedVal) return;
-    const harmObj = (this.actor.system.harm ?? {}) as { healingValue?: number };
-    const current = harmObj.healingValue ?? 0;
+    const current = getCharacterSystem(this.actor).harm.healingValue;
     const next = clickedVal === 1 && current === 1 ? 0 : clickedVal;
     await this.character.updateLogged(
       "harm",
@@ -664,8 +639,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
   async _onToggleHarmTough(_event: Event, target: HTMLElement): Promise<void> {
     const idx = Number(target.dataset.index ?? -1);
-    const harmObj = (this.actor.system.harm ?? {}) as { entries?: HarmEntry[] };
-    const next = updateArrayEntry(Array.isArray(harmObj.entries) ? harmObj.entries : [], idx, (e) => ({
+    const next = updateArrayEntry(getCharacterSystem(this.actor).harm.entries, idx, (e) => ({
       ...e,
       toughedOut: !e.toughedOut,
     }));
@@ -674,8 +648,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
   async _onDeleteHarm(_event: Event, target: HTMLElement): Promise<void> {
     const idx = Number(target.dataset.index ?? -1);
-    const harmObj = (this.actor.system.harm ?? {}) as { entries?: HarmEntry[] };
-    const current = Array.isArray(harmObj.entries) ? harmObj.entries : [];
+    const current = getCharacterSystem(this.actor).harm.entries;
     const next = removeArrayEntry(current, idx);
     if (next) {
       await this.character.updateLogged(
@@ -693,8 +666,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
   async _onToggleArmor(_event: Event, target: HTMLElement): Promise<void> {
     const idx = Number(target.dataset.index ?? -1);
-    const armorObj = (this.actor.system.armor ?? {}) as { entries?: ArmorEntry[] };
-    const next = updateArrayEntry(Array.isArray(armorObj.entries) ? armorObj.entries : [], idx, (e) => ({
+    const next = updateArrayEntry(getCharacterSystem(this.actor).armor.entries, idx, (e) => ({
       ...e,
       used: !e.used,
     }));
@@ -703,22 +675,21 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
   async _onDeleteArmor(_event: Event, target: HTMLElement): Promise<void> {
     const idx = Number(target.dataset.index ?? -1);
-    const armorObj = (this.actor.system.armor ?? {}) as { entries?: ArmorEntry[] };
-    const next = removeArrayEntry(Array.isArray(armorObj.entries) ? armorObj.entries : [], idx);
+    const next = removeArrayEntry(getCharacterSystem(this.actor).armor.entries, idx);
     if (next) await this.character.updateLogged("armor", "Removed Armor", "system.armor.entries", next);
   }
 
   async _onSelectLoad(_event: Event, target: HTMLElement): Promise<void> {
     const choice = target.dataset.load as "discreet" | "conspicuous" | undefined;
     if (!choice) return;
-    const loadObj = (this.actor.system.load ?? {}) as { selected?: string };
-    const next = loadObj.selected === choice ? "" : choice;
+    const selected = getCharacterSystem(this.actor).load.selected;
+    const next = selected === choice ? "" : choice;
     await this.character.updateLogged("gear", `Load: ${next || "None"}`, "system.load.selected", next);
   }
 
   async _onClearLoad(): Promise<void> {
     const updates = this.actor.items
-      .filter((i) => i.type === "gear" && i.system.carried === true)
+      .filter((i) => i.type === "gear" && getGearSystem(i).carried)
       .map((item) => ({ _id: item.id, "system.carried": false }));
     if (updates.length > 0) {
       await this.actor.updateEmbeddedDocuments("Item", updates);
@@ -765,7 +736,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const itemId = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId;
     const item = itemId ? this.actor.items.get(itemId) : undefined;
     if (!item) return;
-    const next = item.system.carried !== true;
+    const next = !getGearSystem(item).carried;
     await this.character.updateLogged(
       "gear",
       `${next ? "Carried" : "Stowed"} ${item.name}`,
@@ -793,8 +764,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   }
 
   async _onOpenCrew(): Promise<void> {
-    const rawCrewUuid =
-      typeof this.actor.system.crewUuid === "string" ? this.actor.system.crewUuid.trim() : "";
+    const rawCrewUuid = getCharacterSystem(this.actor).crewUuid.trim();
     if (!rawCrewUuid) return;
     const doc = await fromUuid(rawCrewUuid);
     doc?.sheet?.render(true);

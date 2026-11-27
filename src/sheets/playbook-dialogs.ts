@@ -1,4 +1,5 @@
 import { escapeHtml } from "../logic/text.js";
+import { getAbilitySystem, getClassSystem, getHeritageSystem } from "../types/system.js";
 import { resolveWorldItem } from "./sheet-helpers.js";
 
 interface AbilityChoiceInfo {
@@ -13,7 +14,7 @@ async function resolveAbilityChoiceInfo(rawRef: string): Promise<AbilityChoiceIn
   return {
     ref: trimmed,
     name: doc?.name ?? (trimmed.includes(".") ? (trimmed.split(".").pop() ?? trimmed) : trimmed),
-    summary: typeof doc?.system.summary === "string" ? doc.system.summary : "",
+    summary: doc ? getAbilitySystem(doc).summary : "",
   };
 }
 
@@ -60,13 +61,9 @@ export interface ClassSetupSelection {
  * @returns Selected kit index, chosen ability reference (or `null`), and cancellation state.
  */
 export async function openChooseClassSetupDialog(classItem: Item): Promise<ClassSetupSelection> {
-  const rawKits = Array.isArray(classItem.system.kits)
-    ? (classItem.system.kits as Array<Record<string, unknown>>)
-    : [];
-  const rawAbilities = Array.isArray(classItem.system.startingAbilities)
-    ? (classItem.system.startingAbilities as unknown[])
-        .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-    : [];
+  const classSys = getClassSystem(classItem);
+  const rawKits = classSys.kits;
+  const rawAbilities = classSys.startingAbilities.filter((s) => s.trim().length > 0);
 
   if (rawKits.length === 0 && rawAbilities.length === 0) {
     return { kitIndex: null, abilityRef: null, cancelled: false };
@@ -76,24 +73,19 @@ export async function openChooseClassSetupDialog(classItem: Item): Promise<Class
 
   const kitCardsHtml = rawKits
     .map((kit, idx) => {
-      const name = typeof kit.name === "string" ? kit.name : `Kit ${idx + 1}`;
-      const actions = Array.isArray(kit.actions)
-        ? (kit.actions as Array<{ action?: string; pips?: number }>)
-            .filter((a) => (a.pips ?? 0) > 0 && typeof a.action === "string")
-            .map((a) => `${a.action} ${a.pips}`)
-            .join(", ")
-        : "";
-      const items = Array.isArray(kit.startingItems)
-        ? (kit.startingItems as Array<{ item?: string; fine?: boolean }>)
-            .map((s) => {
-              const raw = typeof s.item === "string" ? s.item : "";
-              const found = raw.includes(".") ? game.items.get(raw.split(".").pop() ?? "") : null;
-              const label = found?.name ?? raw;
-              return s.fine ? `Fine ${label}` : label;
-            })
-            .filter(Boolean)
-            .join(", ")
-        : "";
+      const name = kit.name || `Kit ${idx + 1}`;
+      const actions = kit.actions
+        .filter((a) => a.pips > 0 && a.action)
+        .map((a) => `${a.action} ${a.pips}`)
+        .join(", ");
+      const items = kit.startingItems
+        .map((s) => {
+          const found = s.item.includes(".") ? game.items.get(s.item.split(".").pop() ?? "") : null;
+          const label = found?.name ?? s.item;
+          return s.fine ? `Fine ${label}` : label;
+        })
+        .filter(Boolean)
+        .join(", ");
       return `
         <label class="kit-choice-card">
           <input type="radio" name="kitIndex" value="${idx}" ${idx === 0 ? "checked" : ""} />
@@ -189,10 +181,7 @@ export async function openChooseClassSetupDialog(classItem: Item): Promise<Class
 export async function openChooseHeritagePowerDialog(
   heritageItem: Item,
 ): Promise<{ readonly powerRef: string | null; readonly cancelled: boolean }> {
-  const rawPowers = Array.isArray(heritageItem.system.startingPowers)
-    ? (heritageItem.system.startingPowers as unknown[])
-        .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-    : [];
+  const rawPowers = getHeritageSystem(heritageItem).startingPowers.filter((s) => s.trim().length > 0);
   if (rawPowers.length === 0) {
     return { powerRef: null, cancelled: false };
   }

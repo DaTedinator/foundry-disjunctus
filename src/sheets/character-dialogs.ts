@@ -6,23 +6,14 @@ import {
 } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
 import { escapeHtml } from "../logic/text.js";
+import {
+  getCharacterSystem,
+  getHeritageSystem,
+  type ArmorEntry,
+  type HarmEntry,
+} from "../types/system.js";
 
-/**
- * Harm entry shape stored on `CharacterData.harm.entries`.
- */
-export interface HarmEntry {
-  level: 1 | 2 | 3 | 4;
-  label: string;
-  toughedOut: boolean;
-}
-
-/**
- * Armor entry shape stored on `CharacterData.armor.entries`.
- */
-export interface ArmorEntry {
-  label: string;
-  used: boolean;
-}
+export type { ArmorEntry, HarmEntry };
 
 /**
  * Open the Edit Attribute dialog to configure name mode, custom label, bonus,
@@ -35,23 +26,14 @@ export async function openEditAttributeDialog(
   actor: DisjunctusActor,
   attrKey: AttributeKey,
 ): Promise<void> {
-  const rawAttrs = (actor.system.attributes ?? {}) as Record<
-    AttributeKey,
-    {
-      labelMode?: string;
-      customLabel?: string;
-      bonus?: number;
-      actions?: Record<string, { visible?: boolean }>;
-    }
-  >;
-  const attr = rawAttrs[attrKey];
-  const mode = attr?.labelMode ?? "heritage";
-  const customLabel = attr?.customLabel ?? "";
-  const bonus = attr?.bonus ?? 0;
+  const attr = getCharacterSystem(actor).attributes[attrKey];
+  const mode = attr.labelMode;
+  const customLabel = attr.customLabel;
+  const bonus = attr.bonus;
 
   const actionCheckboxes = ATTRIBUTE_ACTIONS[attrKey]
     .map((aKey) => {
-      const checked = attr?.actions?.[aKey]?.visible === true ? "checked" : "";
+      const checked = attr.actions[aKey]?.visible === true ? "checked" : "";
       const label = aKey.charAt(0).toUpperCase() + aKey.slice(1);
       return `<label><input type="checkbox" name="act_${aKey}" ${checked} /> ${label}</label>`;
     })
@@ -127,8 +109,7 @@ export async function openEditAttributeDialog(
  * @param actor - Target Character Actor.
  */
 export async function openAddTraumaDialog(actor: DisjunctusActor): Promise<void> {
-  const trauma = (actor.system.trauma ?? {}) as { conditions?: string[] };
-  const current = Array.isArray(trauma.conditions) ? trauma.conditions : [];
+  const current = getCharacterSystem(actor).trauma.conditions;
 
   const activeChipsHtml =
     current.length > 0
@@ -170,7 +151,7 @@ export async function openAddTraumaDialog(actor: DisjunctusActor): Promise<void>
         btn.addEventListener("click", async () => {
           const condition = btn.dataset.removeTrauma;
           if (!condition) return;
-          const latest = ((actor.system.trauma ?? {}) as { conditions?: string[] }).conditions ?? [];
+          const latest = getCharacterSystem(actor).trauma.conditions;
           const next = latest.filter((c) => c !== condition);
           await actor.update({ "system.trauma.value": next.length });
           await actor.updateLogged(
@@ -200,7 +181,7 @@ export async function openAddTraumaDialog(actor: DisjunctusActor): Promise<void>
   })) as string | null;
 
   if (!chosen || chosen === "cancel") return;
-  const latestTrauma = ((actor.system.trauma ?? {}) as { conditions?: string[] }).conditions ?? [];
+  const latestTrauma = getCharacterSystem(actor).trauma.conditions;
   if (latestTrauma.includes(chosen)) return;
 
   const next = [...latestTrauma, chosen];
@@ -277,8 +258,7 @@ async function promptHarmForm(
 export async function openAddHarmDialog(actor: DisjunctusActor): Promise<void> {
   const result = await promptHarmForm("Add Harm", "Add");
   if (!result) return;
-  const harmObj = (actor.system.harm ?? {}) as { entries?: HarmEntry[] };
-  const current = Array.isArray(harmObj.entries) ? harmObj.entries : [];
+  const current = getCharacterSystem(actor).harm.entries;
   await actor.updateLogged(
     "harm",
     `Added Harm (${result.level}): ${result.label}`,
@@ -294,8 +274,7 @@ export async function openAddHarmDialog(actor: DisjunctusActor): Promise<void> {
  * @param index - Index inside `system.harm.entries`.
  */
 export async function openEditHarmDialog(actor: DisjunctusActor, index: number): Promise<void> {
-  const harmObj = (actor.system.harm ?? {}) as { entries?: HarmEntry[] };
-  const current = Array.isArray(harmObj.entries) ? harmObj.entries : [];
+  const current = getCharacterSystem(actor).harm.entries;
   const existing = current[index];
   if (!existing) return;
 
@@ -334,8 +313,7 @@ export async function openAddArmorDialog(actor: DisjunctusActor): Promise<void> 
   })) as string | null;
 
   if (!label || label === "cancel") return;
-  const armorObj = (actor.system.armor ?? {}) as { entries?: ArmorEntry[] };
-  const current = Array.isArray(armorObj.entries) ? armorObj.entries : [];
+  const current = getCharacterSystem(actor).armor.entries;
   await actor.updateLogged("armor", `Added Armor: ${label}`, "system.armor.entries", [
     ...current,
     { label, used: false },
@@ -358,13 +336,10 @@ export async function openTenetDialog(
   const heritage = actor.items.contents.find((i) => i.type === "heritage");
   if (!heritage) return;
 
-  const tenets = Array.isArray(heritage.system.tenets)
-    ? (heritage.system.tenets as Array<{ original: string; current: string; status: string }>)
-    : [];
+  const { tenets, alignment } = getHeritageSystem(heritage);
   const tenet = tenets[tenetIndex];
   if (!tenet) return;
 
-  const alignment = typeof heritage.system.alignment === "string" ? heritage.system.alignment : "gray";
   const actionVerb =
     alignment === "light" ? "Reinterpret" : alignment === "dark" ? "Reject" : "Replace";
   const nextStatus =
@@ -448,7 +423,8 @@ export async function openTenetDialog(
   }
 
   const allActualized = nextTenets.length >= 3 && nextTenets.every((t) => t.status !== "intact");
-  if (allActualized && actor.system.actualized !== true) {
+  const actorSys = getCharacterSystem(actor);
+  if (allActualized && !actorSys.actualized) {
     const confirmActualize = await foundry.applications.api.DialogV2.confirm({
       window: { title: "Fully Actualize?" },
       content:
@@ -456,8 +432,7 @@ export async function openTenetDialog(
       rejectClose: false,
     });
     if (confirmActualize === true) {
-      const stressObj = (actor.system.stress ?? {}) as { max?: number };
-      const currentMax = typeof stressObj.max === "number" ? stressObj.max : 6;
+      const currentMax = actorSys.stress.max;
       await actor.update({
         "system.actualized": true,
         "system.tempted": false,

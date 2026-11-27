@@ -1,5 +1,6 @@
 import { ATTRIBUTE_ACTIONS, ATTRIBUTE_KEYS, type AttributeKey } from "../../data/constants.js";
 import { capitalizeLabel } from "../../logic/text.js";
+import { getClassSystem, type ClassKitEntry } from "../../types/system.js";
 import {
   addStringTag,
   removeArrayEntry,
@@ -7,12 +8,6 @@ import {
   updateArrayEntry,
 } from "../sheet-helpers.js";
 import { BaseDisjunctusItemSheet } from "./base-item-sheet.js";
-
-interface ClassKitEntry {
-  name: string;
-  actions: Array<{ action: string; pips: number }>;
-  startingItems: Array<{ item: string; fine: boolean }>;
-}
 
 /**
  * Item sheet for `class` Items (Playbooks) supporting Main tab action selection,
@@ -45,23 +40,8 @@ export class ClassSheet extends BaseDisjunctusItemSheet {
     },
   };
 
-  #getKits(): ClassKitEntry[] {
-    if (!Array.isArray(this.item.system.kits)) return [];
-    return (this.item.system.kits as Array<Record<string, unknown>>).map((kit) => ({
-      name: typeof kit.name === "string" ? kit.name : "Kit",
-      actions: Array.isArray(kit.actions)
-        ? (kit.actions as Array<{ action?: string; pips?: number }>).map((a) => ({
-            action: typeof a.action === "string" ? a.action : "",
-            pips: typeof a.pips === "number" ? a.pips : 0,
-          }))
-        : [],
-      startingItems: Array.isArray(kit.startingItems)
-        ? (kit.startingItems as Array<{ item?: string; fine?: boolean }>).map((s) => ({
-            item: typeof s.item === "string" ? s.item : "",
-            fine: s.fine === true,
-          }))
-        : [],
-    }));
+  #getKits(): readonly ClassKitEntry[] {
+    return getClassSystem(this.item).kits;
   }
 
   protected override getActiveKitIndex(): number | null {
@@ -79,14 +59,13 @@ export class ClassSheet extends BaseDisjunctusItemSheet {
   }
 
   #buildClassMainAttributes(): Array<Record<string, unknown>> {
+    const sys = getClassSystem(this.item);
     return ATTRIBUTE_KEYS.map((attrKey) => {
-      const list = Array.isArray(this.item.system[attrKey])
-        ? (this.item.system[attrKey] as Array<{ action?: string }>)
-        : [];
+      const list = sys[attrKey];
       const actions = ATTRIBUTE_ACTIONS[attrKey].map((actionKey) => ({
         key: actionKey,
         label: capitalizeLabel(actionKey),
-        included: list.some((e) => e.action?.trim().toLowerCase() === actionKey),
+        included: list.some((e) => e.action.trim().toLowerCase() === actionKey),
       }));
       return {
         key: attrKey,
@@ -97,12 +76,11 @@ export class ClassSheet extends BaseDisjunctusItemSheet {
   }
 
   #buildKitAttributes(kit: ClassKitEntry): Array<Record<string, unknown>> {
+    const sys = getClassSystem(this.item);
     return ATTRIBUTE_KEYS.map((attrKey) => {
-      const list = Array.isArray(this.item.system[attrKey])
-        ? (this.item.system[attrKey] as Array<{ action?: string }>)
-        : [];
+      const list = sys[attrKey];
       const actions = ATTRIBUTE_ACTIONS[attrKey]
-        .filter((actionKey) => list.some((e) => e.action?.trim().toLowerCase() === actionKey))
+        .filter((actionKey) => list.some((e) => e.action.trim().toLowerCase() === actionKey))
         .map((actionKey) => {
           const kitEntry = kit.actions.find((e) => e.action.trim().toLowerCase() === actionKey);
           const pips = kitEntry?.pips ?? 0;
@@ -122,10 +100,8 @@ export class ClassSheet extends BaseDisjunctusItemSheet {
   }
 
   override async _prepareContext(_options: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const natureArr = Array.isArray(this.item.system.nature)
-      ? (this.item.system.nature as string[])
-      : [];
-    const kits = this.#getKits();
+    const sys = getClassSystem(this.item);
+    const kits = sys.kits;
     const activeKitIdx = this.#resolveActiveKitIndex(kits);
     const activeKit = activeKitIdx !== null ? (kits[activeKitIdx] ?? null) : null;
     const activeKitView = activeKit
@@ -139,7 +115,7 @@ export class ClassSheet extends BaseDisjunctusItemSheet {
 
     return {
       ...this.prepareBaseContext(),
-      natureText: natureArr.join(" & "),
+      natureText: sys.nature.join(" & "),
       classMainAttributes: this.#buildClassMainAttributes(),
       activeClassTab: this.#activeClassTab,
       isClassMainTab: this.#activeClassTab === "main",
@@ -150,8 +126,8 @@ export class ClassSheet extends BaseDisjunctusItemSheet {
         active: this.#activeClassTab === `kit-${idx}`,
       })),
       activeKitView,
-      startingAbilities: await this.resolveChipList(this.item.system.startingAbilities),
-      startingItems: await this.resolveStartingItemChips(this.item.system.startingItems),
+      startingAbilities: await this.resolveChipList(sys.startingAbilities),
+      startingItems: await this.resolveStartingItemChips(sys.startingItems),
     };
   }
 
@@ -162,12 +138,11 @@ export class ClassSheet extends BaseDisjunctusItemSheet {
 
     const dropped = document as Item;
     if (dropped.uuid === this.item.uuid) return null;
+    const sys = getClassSystem(this.item);
 
     if (dropped.type === "ability") {
-      const chips = await this.resolveChipList(this.item.system.startingAbilities);
-      const current = Array.isArray(this.item.system.startingAbilities)
-        ? (this.item.system.startingAbilities as string[])
-        : [];
+      const chips = await this.resolveChipList(sys.startingAbilities);
+      const current = sys.startingAbilities;
       if (!chips.some((c) => c.raw === dropped.uuid || c.uuid === dropped.uuid)) {
         await this.item.update({ "system.startingAbilities": [...current, dropped.uuid] });
       }
@@ -175,7 +150,7 @@ export class ClassSheet extends BaseDisjunctusItemSheet {
     }
 
     if (dropped.type === "gear" || dropped.type === "skill") {
-      const kits = this.#getKits();
+      const kits = sys.kits;
       const kitIdx = this.#resolveActiveKitIndex(kits);
       if (kitIdx !== null && kits[kitIdx]) {
         const targetKit = kits[kitIdx];
@@ -189,10 +164,8 @@ export class ClassSheet extends BaseDisjunctusItemSheet {
           await this.item.update({ "system.kits": nextKits });
         }
       } else {
-        const chips = await this.resolveStartingItemChips(this.item.system.startingItems);
-        const current = Array.isArray(this.item.system.startingItems)
-          ? (this.item.system.startingItems as Array<{ item: string; fine: boolean }>)
-          : [];
+        const chips = await this.resolveStartingItemChips(sys.startingItems);
+        const current = sys.startingItems;
         if (!chips.some((c) => c.raw === dropped.uuid || c.uuid === dropped.uuid)) {
           await this.item.update({
             "system.startingItems": [...current, { item: dropped.uuid, fine: false }],
@@ -244,9 +217,7 @@ export class ClassSheet extends BaseDisjunctusItemSheet {
     const actionKey = target.dataset.actionKey;
     if (!attrKey || !actionKey || !ATTRIBUTE_KEYS.includes(attrKey)) return;
 
-    const current = Array.isArray(this.item.system[attrKey])
-      ? (this.item.system[attrKey] as Array<{ action: string; pips: number }>)
-      : [];
+    const current = getClassSystem(this.item)[attrKey];
     const exists = current.some((e) => e.action.trim().toLowerCase() === actionKey);
     const next = exists
       ? current.filter((e) => e.action.trim().toLowerCase() !== actionKey)

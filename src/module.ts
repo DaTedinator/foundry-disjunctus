@@ -49,6 +49,17 @@ import {
   SIDEBAR_TAB_ORDER,
   TAB_ALLOWED_TYPES,
 } from "./sheets/tabs-config.js";
+import {
+  getAdvancementSystem,
+  getCharacterSystem,
+  getClockSystem,
+  getCrewSystem,
+  getDisjunctusChatFlags,
+  getFactionSystem,
+  getGearSystem,
+  getNpcSystem,
+  getZoneSystem,
+} from "./types/system.js";
 
 /**
  * Reorder Foundry's `Sidebar.TABS` keys to match `SIDEBAR_TAB_ORDER`, placing any
@@ -403,30 +414,27 @@ function refreshActorSidebars(actor: Actor): void {
 function rerenderSheetsDependingOnActor(actor: Actor): void {
   rerenderOpenSheets((app) => {
     if (app instanceof CharacterSheet) {
+      const charSys = getCharacterSystem(app.actor);
       if (actor.type === "clock") {
-        const clocks = Array.isArray(app.actor.system.clocks) ? app.actor.system.clocks : [];
-        return clocks.some((c) => matchesActorRef(c, actor));
+        return charSys.clocks.some((c) => matchesActorRef(c, actor));
       }
       if (actor.type === "npc") {
-        const contacts = Array.isArray(app.actor.system.contacts)
-          ? (app.actor.system.contacts as Array<{ actorUuid?: string }>)
-          : [];
-        return contacts.some((c) => matchesActorRef(c.actorUuid, actor));
+        return charSys.contacts.some((c) => matchesActorRef(c.actorUuid, actor));
       }
       if (actor.type === "crew") {
-        return matchesActorRef(app.actor.system.crewUuid, actor);
+        return matchesActorRef(charSys.crewUuid, actor);
       }
       return false;
     }
 
     if (app instanceof ContactSheet) {
       if (actor.type === "character") return true;
+      const npcSys = getNpcSystem(app.actor);
       if (actor.type === "clock") {
-        const clocks = Array.isArray(app.actor.system.clocks) ? app.actor.system.clocks : [];
-        return clocks.some((c) => matchesActorRef(c, actor));
+        return npcSys.clocks.some((c) => matchesActorRef(c, actor));
       }
       if (actor.type === "faction") {
-        return matchesActorRef(app.actor.system.factionUuid, actor);
+        return matchesActorRef(npcSys.factionUuid, actor);
       }
       return false;
     }
@@ -434,56 +442,46 @@ function rerenderSheetsDependingOnActor(actor: Actor): void {
     if (app instanceof FactionSheet) {
       if (actor.type === "npc") return true;
       if (actor.type === "faction") return actor.uuid !== app.actor.uuid;
+      const fSys = getFactionSystem(app.actor);
       if (actor.type === "crew") {
-        const rels = Array.isArray(app.actor.system.relations)
-          ? (app.actor.system.relations as Array<{ actorUuid?: unknown }>)
-          : [];
-        return rels.some((r) => matchesActorRef(r.actorUuid, actor));
+        return fSys.relations.some((r) => matchesActorRef(r.actorUuid, actor));
       }
       if (actor.type === "clock") {
-        const clocks = Array.isArray(app.actor.system.clocks) ? app.actor.system.clocks : [];
-        return clocks.some((c) => matchesActorRef(c, actor));
+        return fSys.clocks.some((c) => matchesActorRef(c, actor));
       }
       return false;
     }
 
     if (app instanceof ZoneSheet) {
       if (actor.type === "crew") return true;
+      const zSys = getZoneSystem(app.actor);
       if (actor.type === "faction") {
-        const factions = Array.isArray(app.actor.system.factions) ? app.actor.system.factions : [];
-        return factions.some((f) => matchesActorRef(f, actor));
+        return zSys.factions.some((f) => matchesActorRef(f, actor));
       }
       if (actor.type === "npc") {
-        if (matchesActorRef(app.actor.system.pointOfContactUuid, actor)) return true;
-        const npcs = Array.isArray(app.actor.system.npcs)
-          ? (app.actor.system.npcs as Array<{ actorUuid?: unknown }>)
-          : [];
-        return npcs.some((n) => matchesActorRef(n.actorUuid, actor));
+        return (
+          matchesActorRef(zSys.pointOfContactUuid, actor) ||
+          zSys.npcs.some((n) => matchesActorRef(n.actorUuid, actor))
+        );
       }
       if (actor.type === "clock") {
-        const clocks = Array.isArray(app.actor.system.clocks) ? app.actor.system.clocks : [];
-        return clocks.some((c) => matchesActorRef(c, actor));
+        return zSys.clocks.some((c) => matchesActorRef(c, actor));
       }
       return false;
     }
 
     if (app instanceof CrewSheet) {
-      if (actor.type === "character") return true;
-      if (actor.type === "npc") return true;
+      if (actor.type === "character" || actor.type === "npc") return true;
+      const crewSys = getCrewSystem(app.actor);
       if (actor.type === "clock") {
-        if (actor.system.category === "supply") return true;
-        const clocks = Array.isArray(app.actor.system.clocks) ? app.actor.system.clocks : [];
-        return clocks.some((c) => matchesActorRef(c, actor));
+        if (getClockSystem(actor).category === "supply") return true;
+        return crewSys.clocks.some((c) => matchesActorRef(c, actor));
       }
       if (actor.type === "zone") {
-        const zones = Array.isArray(app.actor.system.zones) ? app.actor.system.zones : [];
-        return zones.some((z) => matchesActorRef(z, actor));
+        return crewSys.zones.some((z) => matchesActorRef(z, actor));
       }
       if (actor.type === "faction") {
-        const rels = Array.isArray(app.actor.system.relations)
-          ? (app.actor.system.relations as Array<{ actorUuid?: unknown }>)
-          : [];
-        return rels.some((r) => matchesActorRef(r.actorUuid, actor));
+        return crewSys.relations.some((r) => matchesActorRef(r.actorUuid, actor));
       }
       return false;
     }
@@ -499,7 +497,7 @@ function maybeUnlockForceSensitive(itemDoc: unknown, userId: unknown): void {
   if (
     item &&
     parent?.type === "character" &&
-    parent.system.forceSensitive !== true &&
+    !getCharacterSystem(parent).forceSensitive &&
     isForceUnlockingItem(item)
   ) {
     void parent.update({ "system.forceSensitive": true });
@@ -529,7 +527,7 @@ Hooks.on("createActor", (doc: unknown, _options: unknown, userId: unknown) => {
 
   if (actor.type === "character" && userId === game.user?.id && actor.items.contents.length === 0) {
     const universalGear = game.items
-      .filter((i) => i.type === "gear" && i.system.rarity === "universal")
+      .filter((i) => i.type === "gear" && getGearSystem(i).rarity === "universal")
       .map((i) => i.toObject());
     if (universalGear.length > 0) {
       void actor.createEmbeddedDocuments("Item", universalGear);
@@ -574,9 +572,10 @@ Hooks.on("deleteActor", (doc: unknown, _options: unknown, _userId: unknown) => {
       void owner.unlinkContact(actor.uuid);
     }
     for (const zone of game.actors.filter((a) => a.type === "zone")) {
-      const nextNpcs = removeZoneNpc(zone.system.npcs, actor);
-      const clearPoc = matchesActorRef(zone.system.pointOfContactUuid, actor);
-      if (clearPoc || nextNpcs.length !== (Array.isArray(zone.system.npcs) ? zone.system.npcs.length : 0)) {
+      const zSys = getZoneSystem(zone);
+      const nextNpcs = removeZoneNpc(zSys.npcs, actor);
+      const clearPoc = matchesActorRef(zSys.pointOfContactUuid, actor);
+      if (clearPoc || nextNpcs.length !== zSys.npcs.length) {
         void zone.update({
           "system.npcs": nextNpcs,
           ...(clearPoc ? { "system.pointOfContactUuid": "" } : {}),
@@ -591,26 +590,28 @@ Hooks.on("deleteActor", (doc: unknown, _options: unknown, _userId: unknown) => {
     }
   } else if (actor.type === "faction") {
     for (const otherFaction of game.actors.filter((a) => a.type === "faction")) {
-      if (matchesActorRef(otherFaction.system.parentUuid, actor)) {
+      if (matchesActorRef(getFactionSystem(otherFaction).parentUuid, actor)) {
         void otherFaction.update({ "system.parentUuid": "" });
       }
     }
     for (const npc of game.actors.filter(
-      (a) => a.type === "npc" && matchesActorRef(a.system.factionUuid, actor),
+      (a) => a.type === "npc" && matchesActorRef(getNpcSystem(a).factionUuid, actor),
     )) {
       void unlinkNpcFromFaction(npc);
     }
     for (const zone of game.actors.filter((a) => a.type === "zone")) {
-      const existing = Array.isArray(zone.system.factions)
-        ? zone.system.factions.filter((u): u is string => typeof u === "string")
-        : [];
+      const existing = getZoneSystem(zone).factions;
       const next = existing.filter((u) => !matchesActorRef(u, actor));
       if (next.length !== existing.length) {
         void zone.update({ "system.factions": next });
       }
     }
     for (const partner of game.actors.filter((a) => a.type === "faction" || a.type === "crew")) {
-      const res = removeFactionRelation(partner.system.relations, actor);
+      const rels =
+        partner.type === "faction"
+          ? getFactionSystem(partner).relations
+          : getCrewSystem(partner).relations;
+      const res = removeFactionRelation(rels, actor);
       if (res.changed) {
         void partner.update({ "system.relations": res.relations });
       }
@@ -621,12 +622,16 @@ Hooks.on("deleteActor", (doc: unknown, _options: unknown, _userId: unknown) => {
     }
   } else if (actor.type === "crew") {
     for (const pc of game.actors.filter(
-      (a) => a.type === "character" && matchesActorRef(a.system.crewUuid, actor),
+      (a) => a.type === "character" && matchesActorRef(getCharacterSystem(a).crewUuid, actor),
     )) {
       void pc.update({ "system.crewUuid": "" });
     }
     for (const partner of game.actors.filter((a) => a.type === "faction" || a.type === "crew")) {
-      const res = removeFactionRelation(partner.system.relations, actor);
+      const rels =
+        partner.type === "faction"
+          ? getFactionSystem(partner).relations
+          : getCrewSystem(partner).relations;
+      const res = removeFactionRelation(rels, actor);
       if (res.changed) {
         void partner.update({ "system.relations": res.relations });
       }
@@ -760,8 +765,8 @@ Hooks.on("renderChatMessageHTML", (message: unknown, html: unknown) => {
 
   const desperateXpBtn = html.querySelector<HTMLButtonElement>('[data-action="grant-desperate-xp"]');
   if (desperateXpBtn) {
-    const sysFlags = msg?.flags?.[SYSTEM_ID] as { desperateXpClaimed?: boolean } | undefined;
-    if (sysFlags?.desperateXpClaimed) {
+    const sysFlags = getDisjunctusChatFlags(msg);
+    if (sysFlags.desperateXpClaimed) {
       desperateXpBtn.disabled = true;
       desperateXpBtn.textContent = "Desperate XP Granted";
     }
@@ -771,14 +776,13 @@ Hooks.on("renderChatMessageHTML", (message: unknown, html: unknown) => {
       if (!uuid) return;
       const actor = (await fromUuid(uuid)) as DisjunctusActor | null;
       if (!actor?.isOwner) return;
-      const currentFlags = msg?.flags?.[SYSTEM_ID] as { desperateXpClaimed?: boolean } | undefined;
-      if (currentFlags?.desperateXpClaimed) {
+      const currentFlags = getDisjunctusChatFlags(msg);
+      if (currentFlags.desperateXpClaimed) {
         desperateXpBtn.disabled = true;
         desperateXpBtn.textContent = "Desperate XP Granted";
         return;
       }
-      const levelUpObj = (actor.system.levelUp ?? {}) as { xp?: number };
-      const currentXp = typeof levelUpObj.xp === "number" ? levelUpObj.xp : 0;
+      const currentXp = getAdvancementSystem(actor).xp;
       const nextXp = currentXp + 1;
       desperateXpBtn.disabled = true;
       await actor.updateLogged(

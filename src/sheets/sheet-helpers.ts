@@ -7,11 +7,10 @@ import {
 import { toClockViewData, type ClockViewData } from "../logic/clocks.js";
 import { escapeHtml } from "../logic/text.js";
 import {
-  clampUpgradeBoxes,
   getActiveUpgradeEffect,
   isUpgradeUnlocked,
-  type UpgradeOption,
 } from "../logic/upgrades.js";
+import { getUpgradeSystem } from "../types/system.js";
 
 /**
  * Prompt the user for a single trimmed text string via DialogV2.
@@ -411,34 +410,13 @@ export interface UpgradeView {
  * @returns Normalized display view model with active option effect override resolved.
  */
 export function buildUpgradeView(item: Item): UpgradeView {
-  const scope = item.system.scope === "zone" ? "zone" : "ship";
-  const upgradeType =
-    typeof item.system.upgradeType === "string" ? item.system.upgradeType : "upgrade";
-  const { boxes, filledBoxes } = clampUpgradeBoxes(
-    Number(item.system.boxes ?? 1),
-    Number(item.system.filledBoxes ?? 0),
-  );
+  const sys = getUpgradeSystem(item);
+  const { scope, upgradeType, boxes, filledBoxes, options, selectedOption, effects } = sys;
   const installBoxes = Array.from({ length: boxes }, (_, i) => ({
     value: i + 1,
     filled: i < filledBoxes,
   }));
-  const rawOptions: UpgradeOption[] = Array.isArray(item.system.options)
-    ? item.system.options.map((entry) => {
-        const rec = (typeof entry === "object" && entry !== null ? entry : {}) as {
-          label?: unknown;
-          effect?: unknown;
-        };
-        return {
-          label: typeof rec.label === "string" ? rec.label : "",
-          effect: typeof rec.effect === "string" ? rec.effect : "",
-        };
-      })
-    : [];
-  const rawSel = Number(item.system.selectedOption ?? -1);
-  const selectedOption =
-    Number.isFinite(rawSel) && rawSel >= 0 && rawSel < rawOptions.length ? Math.trunc(rawSel) : -1;
-  const selectedOptionLabel = selectedOption >= 0 ? rawOptions[selectedOption]?.label ?? "" : "";
-  const effects = typeof item.system.effects === "string" ? item.system.effects : "";
+  const selectedOptionLabel = selectedOption >= 0 ? options[selectedOption]?.label ?? "" : "";
   return {
     id: item.id,
     name: item.name,
@@ -448,9 +426,9 @@ export function buildUpgradeView(item: Item): UpgradeView {
     filledBoxes,
     installBoxes,
     unlocked: isUpgradeUnlocked(boxes, filledBoxes),
-    fine: item.system.fine === true,
-    summary: typeof item.system.summary === "string" ? item.system.summary : "",
-    activeEffect: getActiveUpgradeEffect({ effects, options: rawOptions, selectedOption }),
+    fine: sys.fine,
+    summary: sys.summary,
+    activeEffect: getActiveUpgradeEffect({ effects, options, selectedOption }),
     selectedOptionLabel,
   };
 }
@@ -472,11 +450,8 @@ export async function toggleEmbeddedUpgradePip(
   if (!owner.isOwner || !itemId || !clickedVal) return;
   const item = owner.items.get(itemId);
   if (!item || item.type !== "upgrade") return;
-  const { boxes, filledBoxes } = clampUpgradeBoxes(
-    Number(item.system.boxes ?? 1),
-    Number(item.system.filledBoxes ?? 0),
-  );
+  const { boxes, filledBoxes } = getUpgradeSystem(item);
   const nextFilled = clickedVal === filledBoxes ? filledBoxes - 1 : clickedVal;
-  const clamped = clampUpgradeBoxes(boxes, nextFilled);
-  await item.update({ "system.filledBoxes": clamped.filledBoxes });
+  const clampedFilled = Math.max(0, Math.min(boxes, nextFilled));
+  await item.update({ "system.filledBoxes": clampedFilled });
 }

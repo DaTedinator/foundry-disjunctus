@@ -9,7 +9,6 @@ import {
   ZONE_MAX_WANTED,
   matchesActorRef,
   normalizeClockCategory,
-  normalizeFactionCategory,
   type Standing,
 } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
@@ -37,6 +36,15 @@ import {
   groupShipUpgradesByType,
   partitionZoneUpgrades,
 } from "../logic/relations.js";
+import {
+  getAbilitySystem,
+  getCharacterSystem,
+  getCrewSystem,
+  getFactionSystem,
+  getNpcSystem,
+  getUpgradeSystem,
+  getZoneSystem,
+} from "../types/system.js";
 import {
   handleAddXpEvent,
   handleApplyXp,
@@ -184,11 +192,10 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   }
 
   override async _prepareContext(_options: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const sys = this.actor.system;
-    const reputation = typeof sys.reputation === "string" ? sys.reputation : "";
+    const sys = getCrewSystem(this.actor);
+    const reputation = sys.reputation;
     const reputationPhrase = formatReputationPhrase(reputation);
-    const rawTier = Number(sys.tier ?? 0);
-    const tier = Number.isFinite(rawTier) ? Math.max(0, Math.min(5, Math.trunc(rawTier))) : 0;
+    const tier = sys.tier;
     const tierOptions = [0, 1, 2, 3, 4, 5].map((n) => ({
       value: n,
       label: `Tier ${n}`,
@@ -196,26 +203,23 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     }));
 
     const crewAbilities = this.actor.items
-      .filter((i) => i.type === "ability" && i.system.crewAbility === true)
+      .filter((i) => i.type === "ability" && getAbilitySystem(i).crewAbility)
       .map((item) => ({
         id: item.id,
         name: item.name,
-        summary: typeof item.system.summary === "string" ? item.system.summary : "",
+        summary: getAbilitySystem(item).summary,
       }));
 
     const shipUpgradeViews = this.actor.items
-      .filter((i) => i.type === "upgrade" && i.system.scope !== "zone")
+      .filter((i) => i.type === "upgrade" && getUpgradeSystem(i).scope !== "zone")
       .map(buildUpgradeView);
     const shipUpgradeGroups = groupShipUpgradesByType(shipUpgradeViews);
 
-    const coin = Math.max(0, Math.min(CREW_MAX_COIN, Math.trunc(Number(sys.coin ?? 0) || 0)));
-    const cred = Math.max(0, Math.min(CREW_MAX_CRED, Math.trunc(Number(sys.cred ?? 0) || 0)));
-    const vault = Math.max(0, Math.trunc(Number(sys.vault ?? 0) || 0));
-    const bank = Math.max(0, Math.trunc(Number(sys.bank ?? 0) || 0));
+    const { coin, cred, vault, bank } = sys;
 
     // Resolve Crew Member PCs from their canonical crewUuid link.
     const pcMembers = game.actors.filter(
-      (a) => a.type === "character" && matchesActorRef(a.system.crewUuid, this.actor),
+      (a) => a.type === "character" && matchesActorRef(getCharacterSystem(a).crewUuid, this.actor),
     );
     const crewMembers = pcMembers.map((pc) => {
       const cls = pc.items.contents.find((i) => i.type === "class")?.name;
@@ -230,24 +234,16 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     });
 
     // Resolve linked Zones and their Track/Upgrade/PoC controls.
-    const rawZoneUuids = Array.isArray(sys.zones)
-      ? sys.zones.filter((u): u is string => typeof u === "string" && u.trim().length > 0)
-      : [];
     const linkedZones: CrewZoneView[] = [];
-    for (const zUuid of rawZoneUuids) {
+    for (const zUuid of sys.zones) {
+      if (!zUuid.trim()) continue;
       const zoneDoc = await fromUuid(zUuid.trim());
       if (!zoneDoc || !("items" in zoneDoc) || zoneDoc.type !== "zone") continue;
-      const zSys = zoneDoc.system;
-      const heat = Math.max(0, Math.min(ZONE_MAX_HEAT, Math.trunc(Number(zSys.heat ?? 0) || 0)));
-      const wanted = Math.max(0, Math.min(ZONE_MAX_WANTED, Math.trunc(Number(zSys.wanted ?? 0) || 0)));
-      const rep = Math.max(0, Math.min(ZONE_MAX_REP, Math.trunc(Number(zSys.rep ?? 0) || 0)));
+      const zSys = getZoneSystem(zoneDoc);
+      const { heat, wanted, rep } = zSys;
 
-      const zNpcs = Array.isArray(zSys.npcs)
-        ? (zSys.npcs as Array<{ actorUuid?: unknown }>)
-        : [];
       const zoneNpcOptions: Array<{ value: string; label: string; selected: boolean }> = [];
-      const pocUuid =
-        typeof zSys.pointOfContactUuid === "string" ? zSys.pointOfContactUuid.trim() : "";
+      const pocUuid = zSys.pointOfContactUuid.trim();
       const pocDoc = pocUuid ? await fromUuid(pocUuid) : null;
       const pointOfContact =
         pocDoc && "items" in pocDoc && pocDoc.type === "npc"
@@ -255,14 +251,18 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
           : null;
 
       zoneNpcOptions.push({ value: "", label: "— None —", selected: !pointOfContact });
-      for (const nEntry of zNpcs) {
-        if (typeof nEntry.actorUuid !== "string" || !nEntry.actorUuid.trim()) continue;
-        const npcDoc = await fromUuid(nEntry.actorUuid.trim());
+      for (const nEntry of zSys.npcs) {
+        const npcDoc = await fromUuid(nEntry.actorUuid);
         if (!npcDoc || !("items" in npcDoc) || npcDoc.type !== "npc") continue;
         zoneNpcOptions.push({
           value: npcDoc.uuid,
           label: npcDoc.name,
-          selected: pointOfContact ? matchesActorRef(npcDoc.uuid, { uuid: pointOfContact.uuid, id: pointOfContact.uuid.split(".").pop() ?? "" }) : false,
+          selected: pointOfContact
+            ? matchesActorRef(npcDoc.uuid, {
+                uuid: pointOfContact.uuid,
+                id: pointOfContact.uuid.split(".").pop() ?? "",
+              })
+            : false,
         });
       }
       if (pointOfContact && !zoneNpcOptions.some((o) => o.selected)) {
@@ -274,7 +274,7 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       }
 
       const zUpgrades = zoneDoc.items
-        .filter((i) => i.type === "upgrade" && i.system.scope === "zone")
+        .filter((i) => i.type === "upgrade" && getUpgradeSystem(i).scope === "zone")
         .map(buildUpgradeView);
       const { unlocked: unlockedUpgrades, locked: lockedUpgrades } =
         partitionZoneUpgrades(zUpgrades);
@@ -282,7 +282,7 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       linkedZones.push({
         uuid: zoneDoc.uuid,
         name: zoneDoc.name,
-        location: typeof zSys.location === "string" ? zSys.location : "",
+        location: zSys.location,
         heat,
         wanted,
         rep,
@@ -319,7 +319,7 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       .map((c) => ({ ...c, isCrewOwned: true }));
 
     for (const pc of pcMembers) {
-      const pcClocks = await resolveLinkedClocks(pc.system.clocks);
+      const pcClocks = await resolveLinkedClocks(getCharacterSystem(pc).clocks);
       for (const clk of pcClocks) {
         if (clk.category !== "supply") continue;
         if (supplyClocks.some((existing) => existing.uuid === clk.uuid)) continue;
@@ -332,42 +332,32 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     }
 
     // Partition sys.contacts into Cohorts (isCohort === true) and Contacts (isCohort !== true).
-    const rawContacts = Array.isArray(sys.contacts) ? sys.contacts : [];
     const cohorts: Array<Record<string, unknown>> = [];
     const contacts: Array<Record<string, unknown>> = [];
-    for (const entry of rawContacts) {
-      const rec =
-        typeof entry === "string"
-          ? { actorUuid: entry, standing: 0 }
-          : typeof entry === "object" && entry !== null
-            ? (entry as { actorUuid?: unknown; standing?: unknown })
-            : null;
-      if (!rec || typeof rec.actorUuid !== "string" || !rec.actorUuid.trim()) continue;
-      const npc = await fromUuid(rec.actorUuid.trim());
+    for (const entry of sys.contacts) {
+      const npc = await fromUuid(entry.actorUuid);
       if (!npc || !("items" in npc) || npc.type !== "npc") continue;
-      if (npc.system.isCohort === true) {
-        const rawHarm = Number(npc.system.cohortHarm ?? 0);
-        const harm = Number.isFinite(rawHarm) ? Math.max(0, Math.min(2, Math.trunc(rawHarm))) : 0;
+      const npcSys = getNpcSystem(npc);
+      if (npcSys.isCohort) {
+        const harm = npcSys.cohortHarm;
         cohorts.push({
           uuid: npc.uuid,
           name: npc.name,
           img: npc.img,
-          kindLabel: npc.system.cohortKind === "expert" ? "Expert" : "Gang",
-          cohortType: typeof npc.system.cohortType === "string" ? npc.system.cohortType : "",
+          kindLabel: npcSys.cohortKind === "expert" ? "Expert" : "Gang",
+          cohortType: npcSys.cohortType,
           harmBoxes: [1, 2].map((value) => ({ value, filled: value <= harm })),
-          cohortArmor: npc.system.cohortArmor === true,
+          cohortArmor: npcSys.cohortArmor,
           cohortGmOffline: getClientCrossActorEditState(npc) === "gm-offline",
         });
       } else {
-        const rawSt = Number(rec.standing ?? 0);
-        const standing: Standing = rawSt === 1 ? 1 : rawSt === -1 ? -1 : 0;
-        const { symbol, cssClass } = getStandingDisplay(standing);
+        const { symbol, cssClass } = getStandingDisplay(entry.standing);
         contacts.push({
           uuid: npc.uuid,
           name: npc.name,
           img: npc.img,
-          slug: typeof npc.system.slug === "string" ? npc.system.slug : "",
-          standing,
+          slug: npcSys.slug,
+          standing: entry.standing,
           standingSymbol: symbol,
           standingClass: cssClass,
         });
@@ -375,20 +365,15 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     }
 
     // Resolve symmetric Faction relations.
-    const rawRelations = Array.isArray(sys.relations)
-      ? (sys.relations as Array<{ actorUuid?: unknown; status?: unknown }>)
-      : [];
     const factionRelations: Array<Record<string, unknown>> = [];
-    for (const rel of rawRelations) {
-      if (typeof rel.actorUuid !== "string" || !rel.actorUuid.trim()) continue;
-      const partner = await fromUuid(rel.actorUuid.trim());
+    for (const rel of sys.relations) {
+      const partner = await fromUuid(rel.actorUuid);
       if (!partner || !("items" in partner)) continue;
       if (partner.type !== "faction" && partner.type !== "crew") continue;
-      const status = clampRelationStatus(rel.status);
-      const pTier = typeof partner.system.tier === "number" ? partner.system.tier : 1;
+      const status = rel.status;
       const meta =
         partner.type === "faction"
-          ? `Tier ${pTier} · ${FACTION_CATEGORY_LABELS[normalizeFactionCategory(partner.system.category)]}`
+          ? `Tier ${getFactionSystem(partner).tier} · ${FACTION_CATEGORY_LABELS[getFactionSystem(partner).category]}`
           : "Crew";
       factionRelations.push({
         uuid: partner.uuid,
@@ -402,21 +387,16 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       });
     }
 
-    const lvlObj = (sys.levelUp ?? {}) as {
-      level?: number;
-      xp?: number;
-      triggers?: Array<{ label: string; events: string[] }>;
-    };
-    const level = typeof lvlObj.level === "number" ? lvlObj.level : 1;
-    const xp = typeof lvlObj.xp === "number" ? lvlObj.xp : 0;
+    const level = sys.levelUp.level;
+    const xp = sys.levelUp.xp;
     const rawTriggers =
-      Array.isArray(lvlObj.triggers) && lvlObj.triggers.length > 0
-        ? lvlObj.triggers
+      sys.levelUp.triggers.length > 0
+        ? sys.levelUp.triggers
         : DEFAULT_CREW_XP_TRIGGERS.map((label) => ({ label, events: [] as string[] }));
     const triggers = rawTriggers.map((t, index) => ({
       index,
       label: t.label,
-      events: Array.isArray(t.events) ? t.events : [],
+      events: t.events,
     }));
     const hasPendingXpEvents = computeAdvancementXp(triggers) > 0;
 
@@ -562,11 +542,11 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     if (!this.isEditable) return null;
     if (item.parent?.id === this.actor.id) return null;
 
-    if (item.type === "ability" && item.system.crewAbility === true) {
+    if (item.type === "ability" && getAbilitySystem(item).crewAbility) {
       await this.actor.createEmbeddedDocuments("Item", [item.toObject()]);
       return item;
     }
-    if (item.type === "upgrade" && item.system.scope !== "zone") {
+    if (item.type === "upgrade" && getUpgradeSystem(item).scope !== "zone") {
       await this.actor.createEmbeddedDocuments("Item", [item.toObject()]);
       return item;
     }
@@ -634,10 +614,7 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   async _onToggleCoin(_event: Event, target: HTMLElement): Promise<void> {
     if (!this.isEditable) return;
     const input = target as HTMLInputElement;
-    const current = Math.max(
-      0,
-      Math.min(CREW_MAX_COIN, Math.trunc(Number(this.actor.system.coin ?? 0) || 0)),
-    );
+    const current = getCrewSystem(this.actor).coin;
     const next = Math.max(0, Math.min(CREW_MAX_COIN, input.checked ? current + 1 : current - 1));
     await this.actor.update({ "system.coin": next });
   }
@@ -645,10 +622,7 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   async _onToggleCred(_event: Event, target: HTMLElement): Promise<void> {
     if (!this.isEditable) return;
     const input = target as HTMLInputElement;
-    const current = Math.max(
-      0,
-      Math.min(CREW_MAX_CRED, Math.trunc(Number(this.actor.system.cred ?? 0) || 0)),
-    );
+    const current = getCrewSystem(this.actor).cred;
     const next = Math.max(0, Math.min(CREW_MAX_CRED, input.checked ? current + 1 : current - 1));
     await this.actor.update({ "system.cred": next });
   }
@@ -673,10 +647,7 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const zoneDoc = await fromUuid(zoneUuid);
     if (!zoneDoc || !("items" in zoneDoc) || zoneDoc.type !== "zone") return;
     const maxVal = ZONE_TRACK_MAX[field];
-    const current = Math.max(
-      0,
-      Math.min(maxVal, Math.trunc(Number(zoneDoc.system[field] ?? 0) || 0)),
-    );
+    const current = getZoneSystem(zoneDoc)[field];
     const next = clickedVal === current ? current - 1 : clickedVal;
     await requestZoneStateUpdate(this.actor, zoneDoc, field, Math.max(0, Math.min(maxVal, next)));
   }
@@ -753,8 +724,7 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     if (!npcUuid || !clickedVal) return;
     const npc = await fromUuid(npcUuid);
     if (!npc || !("items" in npc) || npc.type !== "npc") return;
-    const rawCurrent = Number(npc.system.cohortHarm ?? 0);
-    const current = Number.isFinite(rawCurrent) ? Math.max(0, Math.min(2, Math.trunc(rawCurrent))) : 0;
+    const current = getNpcSystem(npc).cohortHarm;
     const next = clickedVal === current ? current - 1 : clickedVal;
     await requestCohortStatusUpdate(this.actor, npc, {
       cohortHarm: Math.max(0, Math.min(2, next)),
@@ -773,7 +743,7 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const npc = await fromUuid(npcUuid);
     if (!npc || !("items" in npc) || npc.type !== "npc") return;
     await requestCohortStatusUpdate(this.actor, npc, {
-      cohortArmor: npc.system.cohortArmor !== true,
+      cohortArmor: !getNpcSystem(npc).cohortArmor,
     });
   }
 

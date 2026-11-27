@@ -1,5 +1,10 @@
 import { transformItemSubmitData } from "../../logic/sheet-submit.js";
 import { capitalizeLabel } from "../../logic/text.js";
+import {
+  getClassSystem,
+  getHeritageSystem,
+  type StartingItemEntry,
+} from "../../types/system.js";
 import { removeArrayEntry, resolveWorldItem, updateArrayEntry } from "../sheet-helpers.js";
 
 const { HandlebarsApplicationMixin } = foundry.applications.api;
@@ -109,13 +114,10 @@ export abstract class BaseDisjunctusItemSheet extends HandlebarsApplicationMixin
   /**
    * Resolve an array of string UUIDs/names into linked Item chip view models.
    */
-  protected async resolveChipList(rawList: unknown): Promise<LinkedItemChip[]> {
-    const arr = Array.isArray(rawList)
-      ? rawList.filter((v): v is string => typeof v === "string")
-      : [];
+  protected async resolveChipList(rawList: readonly string[]): Promise<LinkedItemChip[]> {
     const chips: LinkedItemChip[] = [];
-    for (let i = 0; i < arr.length; i++) {
-      const link = await this.resolveSingleLink(arr[i]);
+    for (let i = 0; i < rawList.length; i++) {
+      const link = await this.resolveSingleLink(rawList[i]);
       if (!link) continue;
       chips.push({ index: i, ...link });
     }
@@ -125,21 +127,15 @@ export abstract class BaseDisjunctusItemSheet extends HandlebarsApplicationMixin
   /**
    * Resolve an array of `{ item, fine }` (or legacy string) starting item entries into chips.
    */
-  protected async resolveStartingItemChips(rawList: unknown): Promise<LinkedItemChip[]> {
-    if (!Array.isArray(rawList)) return [];
+  protected async resolveStartingItemChips(
+    rawList: ReadonlyArray<string | StartingItemEntry>,
+  ): Promise<LinkedItemChip[]> {
     const chips: LinkedItemChip[] = [];
     for (let i = 0; i < rawList.length; i++) {
       const entry = rawList[i];
-      const itemRef =
-        typeof entry === "string"
-          ? entry
-          : typeof entry === "object" &&
-              entry !== null &&
-              typeof (entry as { item?: unknown }).item === "string"
-            ? (entry as { item: string }).item
-            : "";
-      const fine =
-        typeof entry === "object" && entry !== null && (entry as { fine?: unknown }).fine === true;
+      if (!entry) continue;
+      const itemRef = typeof entry === "string" ? entry : entry.item;
+      const fine = typeof entry !== "string" && entry.fine;
       const link = await this.resolveSingleLink(itemRef, ["gear", "skill"]);
       if (!link) continue;
       chips.push({ index: i, ...link, fine });
@@ -151,9 +147,10 @@ export abstract class BaseDisjunctusItemSheet extends HandlebarsApplicationMixin
    * Toggle the `fine` boolean flag on `system.startingItems[index]`.
    */
   protected async toggleStartingItemFineAt(index: number): Promise<void> {
-    const current = Array.isArray(this.item.system.startingItems)
-      ? (this.item.system.startingItems as Array<{ item: string; fine: boolean }>)
-      : [];
+    const current =
+      this.item.type === "class"
+        ? getClassSystem(this.item).startingItems
+        : getHeritageSystem(this.item).startingItems;
     const next = updateArrayEntry(current, index, (entry) => ({ ...entry, fine: !entry.fine }));
     if (next) await this.item.update({ "system.startingItems": next });
   }
@@ -162,9 +159,8 @@ export abstract class BaseDisjunctusItemSheet extends HandlebarsApplicationMixin
    * Remove an entry at `index` from array field `system[field]`.
    */
   protected async removeLinkedItemAt(field: string, index: number): Promise<void> {
-    const current = Array.isArray(this.item.system[field])
-      ? (this.item.system[field] as unknown[])
-      : [];
+    const raw = this.item.system[field];
+    const current: readonly unknown[] = Array.isArray(raw) ? raw : [];
     const next = removeArrayEntry(current, index);
     if (next) await this.item.update({ [`system.${field}`]: next });
   }

@@ -1,5 +1,6 @@
 import { SYSTEM_ID } from "../data/constants.js";
 import { escapeHtml } from "../logic/text.js";
+import { getDisjunctusChatFlags } from "../types/system.js";
 import { isLogCategoryEnabled, type LogCategory } from "./settings.js";
 
 /**
@@ -154,7 +155,7 @@ function coalesceLabel(prevLabel: string, nextLabel: string): string {
 async function appendEntryToChangeLog(newEntry: ChangeLogEntry): Promise<void> {
   const userId = game.user?.id ?? "";
   const lastMsg = game.messages?.contents.at(-1);
-  const lastFlags = (lastMsg?.flags?.[SYSTEM_ID] as { changeLog?: ChangeLogFlag } | undefined)?.changeLog;
+  const lastFlags = getDisjunctusChatFlags(lastMsg).changeLog;
 
   if (lastMsg && lastFlags?.isChangeLog === true && lastFlags.authorId === userId) {
     const entries = [...lastFlags.entries];
@@ -287,7 +288,7 @@ export async function recordLogNote(
  * @param html - Rendered HTMLElement of the chat message.
  */
 export function wireChangeLogMessage(message: ChatMessageDocument, html: HTMLElement): void {
-  const flag = (message.flags?.[SYSTEM_ID] as { changeLog?: ChangeLogFlag } | undefined)?.changeLog;
+  const flag = getDisjunctusChatFlags(message).changeLog;
   if (!flag?.isChangeLog) return;
 
   const buttons = html.querySelectorAll<HTMLButtonElement>("[data-log-action]");
@@ -297,7 +298,7 @@ export function wireChangeLogMessage(message: ChatMessageDocument, html: HTMLEle
       const entryId = btn.dataset.entryId;
       if (!action || !entryId) return;
 
-      const latestFlag = (message.flags?.[SYSTEM_ID] as { changeLog?: ChangeLogFlag } | undefined)?.changeLog;
+      const latestFlag = getDisjunctusChatFlags(message).changeLog;
       if (!latestFlag) return;
 
       const entry = latestFlag.entries.find((e) => e.id === entryId);
@@ -348,7 +349,7 @@ export function wireChangeLogMessage(message: ChatMessageDocument, html: HTMLEle
  * @param message - ChatMessage being deleted.
  */
 export async function handleDeleteChangeLogMessage(message: ChatMessageDocument): Promise<void> {
-  const flag = (message.flags?.[SYSTEM_ID] as { changeLog?: ChangeLogFlag } | undefined)?.changeLog;
+  const flag = getDisjunctusChatFlags(message).changeLog;
   if (!flag?.isChangeLog) return;
 
   const activeEntries = flag.entries.filter((e) => !e.undone && e.noteOnly !== true);

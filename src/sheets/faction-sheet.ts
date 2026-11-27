@@ -2,7 +2,6 @@ import {
   FACTION_CATEGORIES,
   FACTION_CATEGORY_LABELS,
   matchesActorRef,
-  normalizeFactionCategory,
 } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
 import { createCategorizedClock } from "../documents/clock.js";
@@ -17,6 +16,7 @@ import {
 import { getWorldBooleanSetting } from "../logging/settings.js";
 import { CLOCK_STYLE_CONFIG } from "../logic/clocks.js";
 import { clampRelationStatus, formatRelationStatus } from "../logic/relations.js";
+import { getFactionSystem, getNpcSystem } from "../types/system.js";
 import {
   bindAutoSizeInputs,
   bindInlineClickEdits,
@@ -107,10 +107,8 @@ export class FactionSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   }
 
   override async _prepareContext(_options: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const sys = this.actor.system;
-    const category = normalizeFactionCategory(sys.category);
-    const rawTier = Number(sys.tier ?? 1);
-    const tier = Number.isFinite(rawTier) ? Math.max(1, Math.min(5, Math.trunc(rawTier))) : 1;
+    const sys = getFactionSystem(this.actor);
+    const { category, tier } = sys;
 
     const categoryOptions = FACTION_CATEGORIES.map((val) => ({
       value: val,
@@ -124,7 +122,7 @@ export class FactionSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       selected: n === tier,
     }));
 
-    const rawParentUuid = typeof sys.parentUuid === "string" ? sys.parentUuid.trim() : "";
+    const rawParentUuid = sys.parentUuid.trim();
     const parentDoc = rawParentUuid ? await fromUuid(rawParentUuid) : null;
     const parentFaction =
       parentDoc && "items" in parentDoc && parentDoc.type === "faction"
@@ -132,36 +130,35 @@ export class FactionSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
         : null;
 
     const childFactions = game.actors
-      .filter((a) => a.type === "faction" && matchesActorRef(a.system.parentUuid, this.actor))
+      .filter((a) => a.type === "faction" && matchesActorRef(getFactionSystem(a).parentUuid, this.actor))
       .map((a) => ({
         uuid: a.uuid,
         name: a.name,
         img: a.img,
-        tier: typeof a.system.tier === "number" ? a.system.tier : 1,
+        tier: getFactionSystem(a).tier,
         canEditChild: a.isOwner,
       }));
 
     const members: FactionMemberView[] = game.actors
-      .filter((a) => a.type === "npc" && matchesActorRef(a.system.factionUuid, this.actor))
-      .map((a) => ({
-        uuid: a.uuid,
-        name: a.name,
-        img: a.img,
-        slug: typeof a.system.slug === "string" ? a.system.slug : "",
-        factionRole: typeof a.system.factionRole === "string" ? a.system.factionRole : "",
-        canEditNpc: this.isEditable && a.isOwner,
-      }));
+      .filter((a) => a.type === "npc" && matchesActorRef(getNpcSystem(a).factionUuid, this.actor))
+      .map((a) => {
+        const npcSys = getNpcSystem(a);
+        return {
+          uuid: a.uuid,
+          name: a.name,
+          img: a.img,
+          slug: npcSys.slug,
+          factionRole: npcSys.factionRole,
+          canEditNpc: this.isEditable && a.isOwner,
+        };
+      });
 
-    const rawRelations = Array.isArray(sys.relations)
-      ? (sys.relations as Array<{ actorUuid?: unknown; status?: unknown }>)
-      : [];
     const relations: FactionRelationView[] = [];
-    for (const rel of rawRelations) {
-      if (typeof rel.actorUuid !== "string" || !rel.actorUuid.trim()) continue;
-      const partner = await fromUuid(rel.actorUuid.trim());
+    for (const rel of sys.relations) {
+      const partner = await fromUuid(rel.actorUuid);
       if (!partner || !("items" in partner)) continue;
       if (partner.type !== "faction" && partner.type !== "crew") continue;
-      const status = clampRelationStatus(rel.status);
+      const status = rel.status;
       const statusClass =
         status > 0 ? "status-pos" : status < 0 ? "status-neg" : "status-neutral";
       relations.push({

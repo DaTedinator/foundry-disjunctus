@@ -4,6 +4,7 @@ import {
   normalizeAbilityCategory,
 } from "../../data/constants.js";
 import { capitalizeLabel } from "../../logic/text.js";
+import { getAbilitySystem } from "../../types/system.js";
 import { BaseDisjunctusItemSheet, type SelectOptionView } from "./base-item-sheet.js";
 
 type AbilityScope = "character" | "force" | "crew";
@@ -56,13 +57,13 @@ export class AbilitySheet extends BaseDisjunctusItemSheet {
   };
 
   override get prettyType(): string {
-    if (this.item.system.crewAbility === true) return "Crew Ability";
-    if (this.item.system.forcePower === true) return "Force Power";
+    const sys = getAbilitySystem(this.item);
+    if (sys.crewAbility) return "Crew Ability";
+    if (sys.forcePower) return "Force Power";
     return "Ability";
   }
 
-  #buildCategoryOptions(isForcePower: boolean): SelectOptionView[] {
-    const rawCat = typeof this.item.system.category === "string" ? this.item.system.category : "";
+  #buildCategoryOptions(isForcePower: boolean, rawCat: string): SelectOptionView[] {
     const normalized = isForcePower ? rawCat.trim() : normalizeAbilityCategory(rawCat);
     const base = isForcePower ? FORCE_POWER_CATEGORIES : ABILITY_CATEGORIES;
     return buildSelectOptionsWithFallback(
@@ -73,15 +74,12 @@ export class AbilitySheet extends BaseDisjunctusItemSheet {
     );
   }
 
-  #buildAbilityTypeOptions(isForcePower: boolean): SelectOptionView[] {
-    const current =
-      typeof this.item.system.abilityType === "string" ? this.item.system.abilityType : "base";
+  #buildAbilityTypeOptions(isForcePower: boolean, current: string): SelectOptionView[] {
     const base = isForcePower ? ABILITY_TYPES_FORCE : ABILITY_TYPES_STANDARD;
     return buildSelectOptionsWithFallback(base, current, capitalizeLabel(current));
   }
 
-  #buildAbilityRarityOptions(isForcePower: boolean): SelectOptionView[] {
-    const current = typeof this.item.system.rarity === "string" ? this.item.system.rarity : "common";
+  #buildAbilityRarityOptions(isForcePower: boolean, current: string): SelectOptionView[] {
     const base = isForcePower ? FORCE_RARITIES : STANDARD_RARITIES;
     return buildSelectOptionsWithFallback(
       base.map((rarity) => ({ value: rarity, label: capitalizeLabel(rarity) })),
@@ -91,8 +89,9 @@ export class AbilitySheet extends BaseDisjunctusItemSheet {
   }
 
   override async _prepareContext(_options: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const isCrewAbility = this.item.system.crewAbility === true;
-    const isForce = !isCrewAbility && this.item.system.forcePower === true;
+    const sys = getAbilitySystem(this.item);
+    const isCrewAbility = sys.crewAbility;
+    const isForce = !isCrewAbility && sys.forcePower;
     const abilityScope: AbilityScope = isCrewAbility ? "crew" : isForce ? "force" : "character";
     return {
       ...this.prepareBaseContext(),
@@ -103,9 +102,9 @@ export class AbilitySheet extends BaseDisjunctusItemSheet {
         { value: "force", label: "Force Power", selected: abilityScope === "force" },
         { value: "crew", label: "Crew Ability", selected: abilityScope === "crew" },
       ],
-      categoryOptions: this.#buildCategoryOptions(isForce),
-      abilityTypeOptions: this.#buildAbilityTypeOptions(isForce),
-      abilityRarityOptions: this.#buildAbilityRarityOptions(isForce),
+      categoryOptions: this.#buildCategoryOptions(isForce, sys.category),
+      abilityTypeOptions: this.#buildAbilityTypeOptions(isForce, sys.abilityType),
+      abilityRarityOptions: this.#buildAbilityRarityOptions(isForce, sys.rarity),
     };
   }
 }

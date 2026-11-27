@@ -135,6 +135,23 @@ import {
 } from "../src/sheets/tabbed-directory.js";
 import { SIDEBAR_TAB_ORDER, TAB_ALLOWED_TYPES } from "../src/sheets/tabs-config.js";
 import { ZoneSheet } from "../src/sheets/zone-sheet.js";
+import {
+  getAbilitySystem,
+  getAdvancementSystem,
+  getCharacterSystem,
+  getClassSystem,
+  getClockSystem,
+  getCrewSystem,
+  getDisjunctusChatFlags,
+  getDisjunctusFolderFlags,
+  getFactionSystem,
+  getGearSystem,
+  getHeritageSystem,
+  getNpcSystem,
+  getSkillSystem,
+  getUpgradeSystem,
+  getZoneSystem,
+} from "../src/types/system.js";
 
 test.beforeEach(() => {
   mockState.reset();
@@ -1946,4 +1963,130 @@ test("non-GM auto-sort folder creation reuses existing paths and delegates missi
   } finally {
     g.fromUuid = prevFromUuid;
   }
+});
+
+test("src/types/system.ts boundary accessors normalize defaults, bounds, and partial docs safely", () => {
+  // Partial/empty Actor accessors preserve canonical semantic invariants
+  const emptyChar = getCharacterSystem({});
+  assert.equal(emptyChar.autoSortClocks, false);
+  assert.equal(emptyChar.autoSortContacts, false);
+  assert.equal(emptyChar.stress.max, 6);
+  assert.equal(emptyChar.trauma.max, 4);
+  assert.equal(emptyChar.load.discreetMax, 4);
+  assert.equal(emptyChar.load.conspicuousMax, 6);
+  assert.equal(emptyChar.levelUp.level, 1);
+  assert.deepEqual(emptyChar.levelUp.triggers, []);
+  assert.equal(emptyChar.attributes.insight.actions.slice?.pips, 0);
+  assert.equal(emptyChar.attributes.prowess.actions.pilot?.visible, false);
+  assert.equal(emptyChar.attributes.resolve.actions.rush?.forcePips, 0);
+
+  const populatedChar = getCharacterSystem({
+    system: {
+      forceSensitive: true,
+      attributes: {
+        insight: { labelMode: "custom", customLabel: "Sharp", bonus: 5, actions: { slice: { pips: 4, forcePips: 3, visible: true } } },
+      },
+      harm: { entries: [{ level: 9, label: "Burn", toughedOut: true }], healingValue: 7 },
+      contacts: ["Actor.c1", { actorUuid: "Actor.c2", standing: 1 }, { actorUuid: "" }],
+      levelUp: { level: 3, xp: 10, pendingDraws: 1, triggers: [{ label: "T1", events: ["Ev1"] }] },
+    },
+  });
+  assert.equal(populatedChar.attributes.insight.bonus, 2);
+  assert.equal(populatedChar.attributes.insight.actions.slice?.pips, 3);
+  assert.equal(populatedChar.attributes.insight.actions.slice?.forcePips, 2);
+  assert.equal(populatedChar.harm.entries[0]?.level, 4);
+  assert.equal(populatedChar.harm.healingValue, 4);
+  assert.deepEqual(populatedChar.contacts, [
+    { actorUuid: "Actor.c1", standing: 0 },
+    { actorUuid: "Actor.c2", standing: 1 },
+  ]);
+  assert.equal(getAdvancementSystem({ system: { levelUp: { level: 0, xp: -4 } } }).level, 1);
+  assert.equal(getAdvancementSystem({ system: { levelUp: { level: 0, xp: -4 } } }).xp, 0);
+
+  // NPC, Clock, Faction, Zone, Crew defaults & clamps
+  const emptyNpc = getNpcSystem({});
+  assert.equal(emptyNpc.isContact, true);
+  assert.equal(emptyNpc.showClocks, true);
+  assert.equal(emptyNpc.isCohort, false);
+  assert.equal(emptyNpc.cohortKind, "gang");
+  assert.equal(getNpcSystem({ system: { isContact: false, cohortKind: "expert", cohortHarm: 5 } }).cohortHarm, 2);
+
+  const clk = getClockSystem({ system: { value: -2, max: 99, count: 9, type: "track", category: "BAD" } });
+  assert.deepEqual(clk, {
+    description: "",
+    value: 0,
+    max: 12,
+    count: 4,
+    type: "track",
+    category: "other",
+  });
+
+  const fac = getFactionSystem({ system: { tier: 0, category: "ISB", relations: [{ actorUuid: "Actor.c1", status: -8 }] } });
+  assert.equal(fac.tier, 1);
+  assert.equal(fac.category, "isb");
+  assert.deepEqual(fac.relations, [{ actorUuid: "Actor.c1", status: -3 }]);
+
+  const zone = getZoneSystem({ system: { heat: 99, wanted: 10, rep: -5, npcs: [{ actorUuid: "Actor.n1", role: "Boss" }] } });
+  assert.equal(zone.heat, 8);
+  assert.equal(zone.wanted, 4);
+  assert.equal(zone.rep, 0);
+  assert.deepEqual(zone.npcs, [{ actorUuid: "Actor.n1", role: "Boss" }]);
+
+  const crew = getCrewSystem({ system: { tier: 9, coin: 12, cred: -1, vault: 5, bank: 3, contacts: ["Actor.n1"] } });
+  assert.equal(crew.tier, 5);
+  assert.equal(crew.coin, 4);
+  assert.equal(crew.cred, 0);
+  assert.equal(crew.vault, 5);
+  assert.deepEqual(crew.contacts, [{ actorUuid: "Actor.n1", standing: 0 }]);
+
+  // All 6 Item accessors
+  const cls = getClassSystem({
+    system: {
+      startingItems: ["Blaster", { item: "Knife", fine: true }],
+      kits: [{ name: "Kit 1", actions: [{ action: "pilot", pips: 9 }], startingItems: ["Medpac"] }],
+    },
+  });
+  assert.deepEqual(cls.startingItems, [
+    { item: "Blaster", fine: false },
+    { item: "Knife", fine: true },
+  ]);
+  assert.equal(cls.kits[0]?.actions[0]?.pips, 3);
+  assert.deepEqual(cls.kits[0]?.startingItems, [{ item: "Medpac", fine: false }]);
+
+  const her = getHeritageSystem({ system: { alignment: "invalid", tenets: [{ original: "O", current: "C", status: "rejected" }] } });
+  assert.equal(her.alignment, "gray");
+  assert.equal(her.tenets[0]?.status, "rejected");
+
+  const ab = getAbilitySystem({ system: { abilityType: "veteran", rarity: "unknown", forcePower: true } });
+  assert.equal(ab.abilityType, "veteran");
+  assert.equal(ab.rarity, "common");
+  assert.equal(ab.forcePower, true);
+
+  assert.equal(getGearSystem({}).load, 0);
+  assert.equal(getGearSystem({ system: { load: 2, carried: true } }).load, 2);
+  assert.equal(getSkillSystem({ system: { forceSkill: true, fine: true } }).forceSkill, true);
+
+  const upg = getUpgradeSystem({
+    system: {
+      scope: "zone",
+      upgradeType: "weapon",
+      boxes: 3,
+      filledBoxes: 9,
+      options: [{ label: "Opt", effect: "Eff" }],
+      selectedOption: 4,
+    },
+  });
+  assert.equal(upg.scope, "zone");
+  assert.equal(upg.upgradeType, "weapon");
+  assert.equal(upg.filledBoxes, 3);
+  assert.equal(upg.selectedOption, -1);
+
+  // Flags accessors
+  assert.deepEqual(getDisjunctusChatFlags({ flags: { disjunctus: { desperateXpClaimed: true } } }), {
+    desperateXpClaimed: true,
+  });
+  assert.deepEqual(getDisjunctusFolderFlags({ flags: { disjunctus: { tab: "clocks", subtab: "all" } } }), {
+    tab: "clocks",
+    subtab: "all",
+  });
 });

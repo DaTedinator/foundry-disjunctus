@@ -1,6 +1,7 @@
 import type { DisjunctusActor } from "../documents/actor.js";
 import { recordSheetChange } from "../logging/change-log.js";
 import { evaluateDarkSideAct } from "../logic/stress.js";
+import { getCharacterSystem } from "../types/system.js";
 
 const DARK_SIDE_QUESTIONS: readonly string[] = [
   "Did the action harm a sentient, living character?",
@@ -64,12 +65,12 @@ export async function promptDarkSideCheck(actor: DisjunctusActor): Promise<void>
     return;
   }
 
-  const actualized = actor.system.actualized === true;
-  if (actor.system.tempted === true) {
+  const sys = getCharacterSystem(actor);
+  const actualized = sys.actualized;
+  if (sys.tempted) {
     await actor.exitTemptationWithTrauma();
   } else if (severity.enterTemptation && !actualized) {
-    const stressObj = (actor.system.stress ?? {}) as { value?: number };
-    const prevStress = typeof stressObj.value === "number" ? stressObj.value : 0;
+    const prevStress = sys.stress.value;
     await actor.update({
       "system.tempted": true,
       "system.stress.value": severity.stressCost,

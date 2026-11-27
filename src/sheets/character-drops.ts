@@ -2,11 +2,19 @@ import {
   ATTRIBUTE_ACTIONS,
   ATTRIBUTE_KEYS,
   isForceUnlockingItem,
-  type Alignment,
   type AttributeKey,
 } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
 import { pickRandomContactsByTags } from "../logic/downtime.js";
+import {
+  getAbilitySystem,
+  getCharacterSystem,
+  getClassSystem,
+  getGearSystem,
+  getHeritageSystem,
+  getNpcSystem,
+  type StartingItemEntry,
+} from "../types/system.js";
 import { openChooseClassSetupDialog, openChooseHeritagePowerDialog } from "./playbook-dialogs.js";
 import { resolveWorldItem } from "./sheet-helpers.js";
 
@@ -43,10 +51,13 @@ async function collectItemWithDependencies(
   if (visitedKeys.has(key)) return;
   visitedKeys.add(key);
 
-  if (doc.type === "gear" && typeof doc.system.dependsOn === "string" && doc.system.dependsOn.trim()) {
-    const depDoc = await resolveWorldItem(doc.system.dependsOn, ["gear", "skill"]);
-    if (depDoc) {
-      await collectItemWithDependencies(actor, depDoc, false, pendingPayloads, visitedKeys);
+  if (doc.type === "gear") {
+    const depRef = getGearSystem(doc).dependsOn.trim();
+    if (depRef) {
+      const depDoc = await resolveWorldItem(depRef, ["gear", "skill"]);
+      if (depDoc) {
+        await collectItemWithDependencies(actor, depDoc, false, pendingPayloads, visitedKeys);
+      }
     }
   }
 
@@ -67,24 +78,14 @@ async function collectItemWithDependencies(
 
 async function collectLinkedItems(
   actor: DisjunctusActor,
-  rawList: unknown,
+  rawList: ReadonlyArray<string | StartingItemEntry>,
   allowedTypes: readonly string[],
   pendingPayloads: Record<string, unknown>[],
   visitedKeys: Set<string>,
 ): Promise<void> {
-  if (!Array.isArray(rawList)) return;
   for (const entry of rawList) {
-    let rawRef = "";
-    let fineOverride = false;
-    if (typeof entry === "string") {
-      rawRef = entry;
-    } else if (typeof entry === "object" && entry !== null) {
-      const rec = entry as { item?: unknown; fine?: unknown };
-      if (typeof rec.item === "string") {
-        rawRef = rec.item;
-        fineOverride = rec.fine === true;
-      }
-    }
+    const rawRef = typeof entry === "string" ? entry : entry.item;
+    const fineOverride = typeof entry !== "string" && entry.fine;
     if (!rawRef.trim()) continue;
     const doc = await resolveWorldItem(rawRef, allowedTypes);
     if (doc) {
@@ -102,20 +103,18 @@ async function handleHeritageDrop(
   const selection = await openChooseHeritagePowerDialog(heritageItem);
   if (selection.cancelled) return false;
 
-  if (actor.system.forceSensitive !== true) {
+  if (!getCharacterSystem(actor).forceSensitive) {
     await actor.update({ "system.forceSensitive": true });
   }
 
-  const alignment = heritageItem.system.alignment;
-  if (alignment === "light" || alignment === "dark" || alignment === "gray") {
-    await actor.applyHeritageAlignment(alignment as Alignment);
-  }
+  const heritageSys = getHeritageSystem(heritageItem);
+  await actor.applyHeritageAlignment(heritageSys.alignment);
   if (selection.powerRef) {
     await collectLinkedItems(actor, [selection.powerRef], ["ability"], pendingEmbeds, visited);
   }
   await collectLinkedItems(
     actor,
-    heritageItem.system.startingItems,
+    heritageSys.startingItems,
     ["gear", "skill"],
     pendingEmbeds,
     visited,
@@ -131,41 +130,31 @@ async function handleClassDrop(
   pendingEmbeds: Record<string, unknown>[],
   visited: Set<string>,
 ): Promise<boolean> {
-  const kits = Array.isArray(classItem.system.kits)
-    ? (classItem.system.kits as Array<{
-        name?: string;
-        actions?: Array<{ action?: string; pips?: number }>;
-        startingItems?: unknown[];
-      }>)
-    : [];
+  const classSys = getClassSystem(classItem);
+  const kits = classSys.kits;
   const selection = await openChooseClassSetupDialog(classItem);
   if (selection.cancelled) return false;
   const chosenKit = selection.kitIndex !== null ? kits[selection.kitIndex] : undefined;
 
   const updates: Record<string, unknown> = {};
-  const rawAttrs = (actor.system.attributes ?? {}) as Record<
-    string,
-    { actions?: Record<string, { pips?: number }> }
-  >;
+  const charSys = getCharacterSystem(actor);
 
   for (const attrKey of ATTRIBUTE_KEYS) {
-    const list = classItem.system[attrKey];
-    if (!Array.isArray(list)) continue;
-    for (const entry of list as Array<{ action?: string }>) {
-      const aKey = entry.action?.trim().toLowerCase();
+    for (const entry of classSys[attrKey]) {
+      const aKey = entry.action.trim().toLowerCase();
       if (!aKey) continue;
       updates[`system.attributes.${attrKey}.actions.${aKey}.visible`] = true;
     }
   }
 
-  if (chosenKit && Array.isArray(chosenKit.actions)) {
+  if (chosenKit) {
     for (const entry of chosenKit.actions) {
-      const aKey = entry.action?.trim().toLowerCase();
+      const aKey = entry.action.trim().toLowerCase();
       if (!aKey) continue;
       const attrKey = findAttributeForAction(aKey);
       if (!attrKey) continue;
-      const currentPips = rawAttrs[attrKey]?.actions?.[aKey]?.pips ?? 0;
-      const nextPips = Math.max(currentPips, entry.pips ?? 0);
+      const currentPips = charSys.attributes[attrKey].actions[aKey]?.pips ?? 0;
+      const nextPips = Math.max(currentPips, entry.pips);
       updates[`system.attributes.${attrKey}.actions.${aKey}.visible`] = true;
       updates[`system.attributes.${attrKey}.actions.${aKey}.pips`] = nextPips;
     }
@@ -176,7 +165,7 @@ async function handleClassDrop(
   }
   await collectLinkedItems(
     actor,
-    classItem.system.startingItems,
+    classSys.startingItems,
     ["gear", "skill"],
     pendingEmbeds,
     visited,
@@ -189,7 +178,7 @@ async function handleClassDrop(
   const unlocksForce = pendingEmbeds.some((obj) =>
     isForceUnlockingItem(obj as { type?: string; system?: Record<string, unknown> }),
   );
-  if (unlocksForce && actor.system.forceSensitive !== true) {
+  if (unlocksForce && !charSys.forceSensitive) {
     updates["system.forceSensitive"] = true;
   }
   if (Object.keys(updates).length > 0) {
@@ -197,23 +186,14 @@ async function handleClassDrop(
   }
   await actor.createEmbeddedDocuments("Item", pendingEmbeds);
 
-  const classContactTags = Array.isArray(classItem.system.contactTags)
-    ? classItem.system.contactTags.filter((t): t is string => typeof t === "string")
-    : [];
+  const classContactTags = classSys.contactTags;
   if (classContactTags.length > 0) {
-    const existingContacts = Array.isArray(actor.system.contacts)
-      ? (actor.system.contacts as Array<{ actorUuid?: string }>)
-      : [];
-    const alreadyLinked = new Set(
-      existingContacts.map((c) => c.actorUuid).filter((u): u is string => typeof u === "string"),
-    );
+    const alreadyLinked = new Set(charSys.contacts.map((c) => c.actorUuid));
     const worldNpcs = game.actors
       .filter((a) => a.type === "npc")
       .map((npc) => ({
         uuid: npc.uuid,
-        contactTags: Array.isArray(npc.system.contactTags)
-          ? npc.system.contactTags.filter((t): t is string => typeof t === "string")
-          : [],
+        contactTags: [...getNpcSystem(npc).contactTags],
       }));
     const pickedUuids = pickRandomContactsByTags(classContactTags, worldNpcs, alreadyLinked);
     for (const npcUuid of pickedUuids) {
@@ -266,7 +246,7 @@ export async function handleCharacterItemDrop(
     ui.notifications.warn("Upgrades belong on a Crew or Zone sheet, not on a Character sheet.");
     return null;
   }
-  if (droppedItem.type === "ability" && droppedItem.system.crewAbility === true) {
+  if (droppedItem.type === "ability" && getAbilitySystem(droppedItem).crewAbility) {
     ui.notifications.warn("Crew Abilities belong on a Crew sheet, not on a Character sheet.");
     return null;
   }
@@ -290,7 +270,7 @@ export async function handleCharacterItemDrop(
     pendingEmbeds.some((obj) =>
       isForceUnlockingItem(obj as { type?: string; system?: Record<string, unknown> }),
     );
-  if (unlocksForce && actor.system.forceSensitive !== true) {
+  if (unlocksForce && !getCharacterSystem(actor).forceSensitive) {
     await actor.update({ "system.forceSensitive": true });
   }
   if (pendingEmbeds.length > 0) {

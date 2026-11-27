@@ -1,3 +1,4 @@
+import { getSkillSystem } from "../../types/system.js";
 import { addStringTag, removeStringTag } from "../sheet-helpers.js";
 import { BaseDisjunctusItemSheet } from "./base-item-sheet.js";
 
@@ -21,7 +22,7 @@ export class SkillSheet extends BaseDisjunctusItemSheet {
   };
 
   override get prettyType(): string {
-    return this.item.system.forceSkill === true ? "Force Skill" : "Skill";
+    return getSkillSystem(this.item).forceSkill ? "Force Skill" : "Skill";
   }
 
   override async _prepareContext(_options: Record<string, unknown>): Promise<Record<string, unknown>> {

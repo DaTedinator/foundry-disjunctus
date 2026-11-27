@@ -5,11 +5,10 @@ import {
   UPGRADE_SCOPES,
 } from "../../data/constants.js";
 import {
-  clampUpgradeBoxes,
   getActiveUpgradeEffect,
   isUpgradeUnlocked,
-  type UpgradeOption,
 } from "../../logic/upgrades.js";
+import { getUpgradeSystem } from "../../types/system.js";
 import { removeArrayEntry } from "../sheet-helpers.js";
 import { BaseDisjunctusItemSheet, type SelectOptionView } from "./base-item-sheet.js";
 
@@ -36,41 +35,25 @@ export class UpgradeSheet extends BaseDisjunctusItemSheet {
   };
 
   override get prettyType(): string {
-    return this.item.system.scope === "zone" ? "Zone Upgrade" : "Ship Upgrade";
+    return getUpgradeSystem(this.item).scope === "zone" ? "Zone Upgrade" : "Ship Upgrade";
   }
 
   override async _prepareContext(_options: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const scope = this.item.system.scope === "zone" ? "zone" : "ship";
+    const sys = getUpgradeSystem(this.item);
+    const {
+      scope,
+      upgradeType,
+      boxes,
+      filledBoxes,
+      options: rawOptions,
+      selectedOption,
+      effects: baseEffects,
+    } = sys;
     const isShip = scope === "ship";
-    const upgradeType =
-      typeof this.item.system.upgradeType === "string" ? this.item.system.upgradeType : "upgrade";
-    const { boxes, filledBoxes } = clampUpgradeBoxes(
-      Number(this.item.system.boxes ?? 1),
-      Number(this.item.system.filledBoxes ?? 0),
-    );
     const installBoxes = Array.from({ length: boxes }, (_, i) => ({
       value: i + 1,
       filled: i < filledBoxes,
     }));
-
-    const rawOptions: UpgradeOption[] = Array.isArray(this.item.system.options)
-      ? this.item.system.options.map((entry) => {
-          const rec = (typeof entry === "object" && entry !== null ? entry : {}) as {
-            label?: unknown;
-            effect?: unknown;
-          };
-          return {
-            label: typeof rec.label === "string" ? rec.label : "",
-            effect: typeof rec.effect === "string" ? rec.effect : "",
-          };
-        })
-      : [];
-
-    const rawSelected = Number(this.item.system.selectedOption ?? -1);
-    const selectedOption =
-      Number.isFinite(rawSelected) && rawSelected >= 0 && rawSelected < rawOptions.length
-        ? Math.trunc(rawSelected)
-        : -1;
 
     const scopeOptions: SelectOptionView[] = UPGRADE_SCOPES.map((val) => ({
       value: val,
@@ -97,7 +80,6 @@ export class UpgradeSheet extends BaseDisjunctusItemSheet {
       selected: selectedOption === index,
     }));
 
-    const baseEffects = typeof this.item.system.effects === "string" ? this.item.system.effects : "";
     return {
       ...this.prepareBaseContext(),
       scope,
@@ -125,20 +107,15 @@ export class UpgradeSheet extends BaseDisjunctusItemSheet {
     if (!this.isEditable) return;
     const clickedVal = Number(target.dataset.value ?? 0);
     if (!clickedVal) return;
-    const { boxes, filledBoxes } = clampUpgradeBoxes(
-      Number(this.item.system.boxes ?? 1),
-      Number(this.item.system.filledBoxes ?? 0),
-    );
+    const { boxes, filledBoxes } = getUpgradeSystem(this.item);
     const nextFilled = clickedVal === filledBoxes ? filledBoxes - 1 : clickedVal;
-    const clamped = clampUpgradeBoxes(boxes, nextFilled);
-    await this.item.update({ "system.filledBoxes": clamped.filledBoxes });
+    const clampedFilled = Math.max(0, Math.min(boxes, nextFilled));
+    await this.item.update({ "system.filledBoxes": clampedFilled });
   }
 
   async _onAddUpgradeOption(): Promise<void> {
     if (!this.isEditable) return;
-    const current = Array.isArray(this.item.system.options)
-      ? (this.item.system.options as UpgradeOption[])
-      : [];
+    const current = getUpgradeSystem(this.item).options;
     await this.item.update({
       "system.options": [...current, { label: "", effect: "" }],
     });
@@ -147,13 +124,9 @@ export class UpgradeSheet extends BaseDisjunctusItemSheet {
   async _onRemoveUpgradeOption(_event: Event, target: HTMLElement): Promise<void> {
     if (!this.isEditable) return;
     const idx = Number(target.dataset.index ?? -1);
-    const current = Array.isArray(this.item.system.options)
-      ? (this.item.system.options as UpgradeOption[])
-      : [];
+    const { options: current, selectedOption: currentSel } = getUpgradeSystem(this.item);
     const next = removeArrayEntry(current, idx);
     if (!next) return;
-    const rawSel = Number(this.item.system.selectedOption ?? -1);
-    const currentSel = Number.isFinite(rawSel) ? Math.trunc(rawSel) : -1;
     let nextSel = currentSel;
     if (currentSel === idx) {
       nextSel = -1;

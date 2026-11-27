@@ -1,11 +1,11 @@
 import {
   CLOCK_CATEGORY_META,
   type ClockCategory,
-  type ClockCount,
 } from "../data/constants.js";
 import { getWorldBooleanSetting, getWorldStringSetting } from "../logging/settings.js";
-import { advanceClockValue, clampClockSegments } from "../logic/clocks.js";
+import { advanceClockValue } from "../logic/clocks.js";
 import { resolveFolderSegments } from "../logic/folders.js";
+import { getClockSystem } from "../types/system.js";
 import type { DisjunctusActor } from "./actor.js";
 import { ensureAutoSortFolderForActor } from "./folders.js";
 
@@ -18,11 +18,7 @@ import { ensureAutoSortFolderForActor } from "./folders.js";
 export async function advanceWorldClock(clockActor: Actor, delta: number): Promise<void> {
   if (clockActor.type !== "clock") return;
 
-  const value = typeof clockActor.system.value === "number" ? clockActor.system.value : 0;
-  const max = clampClockSegments(typeof clockActor.system.max === "number" ? clockActor.system.max : 4);
-  const rawCount = typeof clockActor.system.count === "number" ? clockActor.system.count : 1;
-  const count = ([1, 2, 3, 4].includes(rawCount) ? rawCount : 1) as ClockCount;
-
+  const { value, max, count } = getClockSystem(clockActor);
   const nextValue = advanceClockValue({ value, max, count }, delta);
   await clockActor.update({ "system.value": nextValue });
 }

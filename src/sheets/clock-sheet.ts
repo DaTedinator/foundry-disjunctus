@@ -2,6 +2,7 @@ import { CLOCK_CATEGORY_META } from "../data/constants.js";
 import { advanceWorldClock } from "../documents/clock.js";
 import { CLOCK_STYLE_CONFIG, toClockViewData } from "../logic/clocks.js";
 import { transformClockSubmitData } from "../logic/sheet-submit.js";
+import { getClockSystem } from "../types/system.js";
 
 const { HandlebarsApplicationMixin } = foundry.applications.api;
 const { ActorSheetV2 } = foundry.applications.sheets;
@@ -34,7 +35,7 @@ export class ClockSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const categories = Object.values(CLOCK_CATEGORY_META);
     return {
       actor: this.actor,
-      system: this.actor.system,
+      system: getClockSystem(this.actor),
       isTrack: view.isTrack,
       totalMax: view.totalMax,
       subClocks: view.subClocks,

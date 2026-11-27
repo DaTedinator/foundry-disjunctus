@@ -1,9 +1,17 @@
 import {
   FACTION_CATEGORY_LABELS,
   SHIP_UPGRADE_TYPE_LABELS,
-  normalizeFactionCategory,
-  type ShipUpgradeType,
 } from "../data/constants.js";
+import {
+  getAbilitySystem,
+  getCrewSystem,
+  getFactionSystem,
+  getGearSystem,
+  getNpcSystem,
+  getSkillSystem,
+  getUpgradeSystem,
+  getZoneSystem,
+} from "../types/system.js";
 
 /**
  * Isolated helper for subtle, right-aligned metadata displayed in sidebar
@@ -21,45 +29,44 @@ export function getDirectoryEntryMeta(doc: Actor | Item): string {
       return [cls, her].filter(Boolean).join(" / ");
     }
     if (doc.type === "npc") {
-      return typeof doc.system.slug === "string" ? doc.system.slug : "";
+      return getNpcSystem(doc).slug;
     }
     if (doc.type === "zone") {
-      const location = typeof doc.system.location === "string" ? doc.system.location.trim() : "";
-      const slug = typeof doc.system.slug === "string" ? doc.system.slug.trim() : "";
-      return location || slug;
+      const zSys = getZoneSystem(doc);
+      return zSys.location.trim() || zSys.slug.trim();
     }
     if (doc.type === "faction") {
-      const tier = typeof doc.system.tier === "number" ? doc.system.tier : 1;
-      const cat = FACTION_CATEGORY_LABELS[normalizeFactionCategory(doc.system.category)];
-      return `Tier ${tier} · ${cat}`;
+      const fSys = getFactionSystem(doc);
+      return `Tier ${fSys.tier} · ${FACTION_CATEGORY_LABELS[fSys.category]}`;
     }
     if (doc.type === "crew") {
-      const shipName = typeof doc.system.shipName === "string" ? doc.system.shipName.trim() : "";
-      const tier = typeof doc.system.tier === "number" ? doc.system.tier : 0;
-      return shipName || `Tier ${tier}`;
+      const cSys = getCrewSystem(doc);
+      return cSys.shipName.trim() || `Tier ${cSys.tier}`;
     }
     return "";
   }
 
-  if (doc.type === "ability" || doc.type === "skill") {
-    return typeof doc.system.rarity === "string" ? doc.system.rarity : "";
+  if (doc.type === "ability") {
+    return getAbilitySystem(doc).rarity;
+  }
+
+  if (doc.type === "skill") {
+    return getSkillSystem(doc).rarity;
   }
 
   if (doc.type === "upgrade") {
-    const boxes = typeof doc.system.boxes === "number" ? doc.system.boxes : 1;
-    const boxText = boxes === 1 ? "1 box" : `${boxes} boxes`;
-    if (doc.system.scope === "zone") {
+    const upSys = getUpgradeSystem(doc);
+    const boxText = upSys.boxes === 1 ? "1 box" : `${upSys.boxes} boxes`;
+    if (upSys.scope === "zone") {
       return `Zone · ${boxText}`;
     }
-    const rawType = typeof doc.system.upgradeType === "string" ? doc.system.upgradeType : "upgrade";
-    const typeLabel = SHIP_UPGRADE_TYPE_LABELS[rawType as ShipUpgradeType] ?? "Upgrade";
-    return `${typeLabel} · ${boxText}`;
+    return `${SHIP_UPGRADE_TYPE_LABELS[upSys.upgradeType]} · ${boxText}`;
   }
 
   if (doc.type === "gear") {
-    const load = typeof doc.system.load === "number" ? doc.system.load : 1;
-    const rarity = typeof doc.system.rarity === "string" ? doc.system.rarity : "";
-    return rarity ? `Load ${load} · ${rarity}` : `Load ${load}`;
+    const gSys = getGearSystem(doc);
+    const load = typeof doc.system.load === "number" ? gSys.load : 1;
+    return gSys.rarity ? `Load ${load} · ${gSys.rarity}` : `Load ${load}`;
   }
 
   return "";

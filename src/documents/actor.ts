@@ -7,17 +7,17 @@ import {
 } from "../data/constants.js";
 import { recordSheetChange } from "../logging/change-log.js";
 import type { LogCategory } from "../logging/settings.js";
-import { GRANT_CONTACT_OBSERVER_QUERY } from "./actor-links.js";
 import {
   computeAttributeRating,
   getActionCaps,
   getAttributeDisplayName,
   mapTraditionAttributes,
   type ActionPipCaps,
-  type AttributeState,
 } from "../logic/attributes.js";
 import { computeCarriedLoad, computeLifestyleRating } from "../logic/rolls.js";
 import { computeStressChange } from "../logic/stress.js";
+import { getCharacterSystem, getCrewSystem } from "../types/system.js";
+import { GRANT_CONTACT_OBSERVER_QUERY } from "./actor-links.js";
 
 /**
  * Derived data computed on `character` Actors during `prepareDerivedData()`.
@@ -36,16 +36,6 @@ export interface CharacterDerivedData {
 }
 
 /**
- * Type guard checking whether an unknown value is a plain record.
- *
- * @param val - Candidate value.
- * @returns `true` if `val` is a non-null object.
- */
-function isRecord(val: unknown): val is Record<string, unknown> {
-  return typeof val === "object" && val !== null;
-}
-
-/**
  * Custom Actor document class for Disjunctus.
  *
  * Isolates Foundry `Document.update()` side effects while delegating
@@ -58,31 +48,18 @@ export class DisjunctusActor extends Actor {
     super.prepareDerivedData();
     if (this.type !== "character") return;
 
-    const sys = this.system;
-    const forceSensitive = sys.forceSensitive === true;
-    const actualized = sys.actualized === true;
-    const actionCaps = getActionCaps(forceSensitive, actualized);
+    const sys = getCharacterSystem(this);
+    const actionCaps = getActionCaps(sys.forceSensitive, sys.actualized);
     const carriedLoad = computeCarriedLoad(this.items.contents);
-    const stash = typeof sys.stash === "number" ? sys.stash : 0;
-    const lifestyle = computeLifestyleRating(stash);
+    const lifestyle = computeLifestyleRating(sys.stash);
 
-    const rawAttrs = isRecord(sys.attributes) ? sys.attributes : {};
     const derivedAttrs = {} as Record<AttributeKey, { rating: number; displayName: string }>;
-
     for (const key of ATTRIBUTE_KEYS) {
-      const attr = rawAttrs[key] as AttributeState | undefined;
-      if (attr && isRecord(attr.actions)) {
-        const bonus = typeof attr.bonus === "number" ? attr.bonus : 0;
-        derivedAttrs[key] = {
-          rating: computeAttributeRating(attr.actions, bonus),
-          displayName: getAttributeDisplayName(attr),
-        };
-      } else {
-        derivedAttrs[key] = {
-          rating: 0,
-          displayName: key.charAt(0).toUpperCase() + key.slice(1),
-        };
-      }
+      const attr = sys.attributes[key];
+      derivedAttrs[key] = {
+        rating: computeAttributeRating(attr.actions, attr.bonus),
+        displayName: getAttributeDisplayName(attr),
+      };
     }
 
     this.derived = {
@@ -124,14 +101,12 @@ export class DisjunctusActor extends Actor {
    */
   async adjustStress(delta: number): Promise<void> {
     if (this.type !== "character") return;
-    const stress = isRecord(this.system.stress) ? this.system.stress : {};
-    const currentVal = typeof stress.value === "number" ? stress.value : 0;
-    const maxVal = typeof stress.max === "number" ? stress.max : 6;
-    const tempted = this.system.tempted === true;
-    const actualized = this.system.actualized === true;
+    const sys = getCharacterSystem(this);
+    const currentVal = sys.stress.value;
+    const maxVal = sys.stress.max;
 
     const result = computeStressChange(
-      { value: currentVal, max: maxVal, tempted, actualized },
+      { value: currentVal, max: maxVal, tempted: sys.tempted, actualized: sys.actualized },
       delta,
     );
 
@@ -170,10 +145,9 @@ export class DisjunctusActor extends Actor {
    */
   async setStressValue(targetValue: number): Promise<void> {
     if (this.type !== "character") return;
-    const stress = isRecord(this.system.stress) ? this.system.stress : {};
-    const currentVal = typeof stress.value === "number" ? stress.value : 0;
-    const maxVal = typeof stress.max === "number" ? stress.max : 6;
-    const clamped = Math.max(0, Math.min(maxVal, Math.round(targetValue)));
+    const sys = getCharacterSystem(this);
+    const currentVal = sys.stress.value;
+    const clamped = Math.max(0, Math.min(sys.stress.max, Math.round(targetValue)));
 
     await this.updateLogged(
       "stress",
@@ -188,10 +162,9 @@ export class DisjunctusActor extends Actor {
    */
   async exitTemptationWithTrauma(): Promise<void> {
     if (this.type !== "character") return;
-    const trauma = isRecord(this.system.trauma) ? this.system.trauma : {};
-    const currentTrauma = typeof trauma.value === "number" ? trauma.value : 0;
-    const maxTrauma = typeof trauma.max === "number" ? trauma.max : 4;
-    const nextTrauma = Math.min(maxTrauma, currentTrauma + 1);
+    const sys = getCharacterSystem(this);
+    const currentTrauma = sys.trauma.value;
+    const nextTrauma = Math.min(sys.trauma.max, currentTrauma + 1);
 
     await this.update({
       "system.tempted": false,
@@ -279,9 +252,7 @@ export class DisjunctusActor extends Actor {
   async linkContact(actorUuid: string): Promise<void> {
     if (this.type !== "character" && this.type !== "crew") return;
     const targetRef = { uuid: actorUuid, id: actorUuid.split(".").pop() ?? actorUuid };
-    const existing = Array.isArray(this.system.contacts)
-      ? (this.system.contacts as Array<{ actorUuid: string; standing: Standing }>)
-      : [];
+    const existing = this.type === "crew" ? getCrewSystem(this).contacts : getCharacterSystem(this).contacts;
     if (!existing.some((c) => matchesActorRef(c.actorUuid, targetRef))) {
       const next = [...existing, { actorUuid, standing: 0 as Standing }];
       if (this.type === "character") {
@@ -316,9 +287,7 @@ export class DisjunctusActor extends Actor {
   async unlinkContact(actorUuid: string): Promise<void> {
     if (this.type !== "character" && this.type !== "crew") return;
     const targetRef = { uuid: actorUuid, id: actorUuid.split(".").pop() ?? actorUuid };
-    const existing = Array.isArray(this.system.contacts)
-      ? (this.system.contacts as Array<{ actorUuid: string; standing: Standing }>)
-      : [];
+    const existing = this.type === "crew" ? getCrewSystem(this).contacts : getCharacterSystem(this).contacts;
     const next = existing.filter((c) => !matchesActorRef(c.actorUuid, targetRef));
     if (this.type === "character") {
       await this.updateLogged("contacts", "Unlinked Contact", "system.contacts", next);
@@ -336,9 +305,7 @@ export class DisjunctusActor extends Actor {
   async setContactStanding(actorUuid: string, standing: Standing): Promise<void> {
     if (this.type !== "character" && this.type !== "crew") return;
     const targetRef = { uuid: actorUuid, id: actorUuid.split(".").pop() ?? actorUuid };
-    const existing = Array.isArray(this.system.contacts)
-      ? (this.system.contacts as Array<{ actorUuid: string; standing: Standing }>)
-      : [];
+    const existing = this.type === "crew" ? getCrewSystem(this).contacts : getCharacterSystem(this).contacts;
     const next = existing.map((c) =>
       matchesActorRef(c.actorUuid, targetRef) ? { ...c, standing } : c,
     );
@@ -354,10 +321,7 @@ export class DisjunctusActor extends Actor {
    */
   async clearEdge(): Promise<void> {
     if (this.type !== "character") return;
-    const current =
-      isRecord(this.system.edge) && typeof this.system.edge.value === "number"
-        ? this.system.edge.value
-        : 0;
+    const current = getCharacterSystem(this).edge.value;
     await this.updateLogged("edge", `Edge cleared (${current} → 0)`, "system.edge.value", 0);
   }
 
@@ -367,11 +331,11 @@ export class DisjunctusActor extends Actor {
    */
   async syncDisplayName(): Promise<void> {
     if (this.type !== "character") return;
-    const useAlias = this.system.useAliasAsName === true;
-    const alias = typeof this.system.alias === "string" ? this.system.alias.trim() : "";
-    const trueName = typeof this.system.trueName === "string" ? this.system.trueName.trim() : "";
+    const sys = getCharacterSystem(this);
+    const alias = sys.alias.trim();
+    const trueName = sys.trueName.trim();
 
-    if (useAlias) {
+    if (sys.useAliasAsName) {
       const updates: Record<string, unknown> = {};
       if (!trueName && this.name && this.name !== alias) {
         updates["system.trueName"] = this.name;

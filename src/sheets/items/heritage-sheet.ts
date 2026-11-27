@@ -1,3 +1,4 @@
+import { getHeritageSystem } from "../../types/system.js";
 import { BaseDisjunctusItemSheet } from "./base-item-sheet.js";
 
 /**
@@ -21,11 +22,12 @@ export class HeritageSheet extends BaseDisjunctusItemSheet {
   };
 
   override async _prepareContext(_options: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sys = getHeritageSystem(this.item);
     return {
       ...this.prepareBaseContext(),
-      startingPowers: await this.resolveChipList(this.item.system.startingPowers),
-      startingItems: await this.resolveStartingItemChips(this.item.system.startingItems),
-      fulfilmentLink: await this.resolveSingleLink(this.item.system.fulfilmentAbility, ["ability"]),
+      startingPowers: await this.resolveChipList(sys.startingPowers),
+      startingItems: await this.resolveStartingItemChips(sys.startingItems),
+      fulfilmentLink: await this.resolveSingleLink(sys.fulfilmentAbility, ["ability"]),
     };
   }
 
@@ -36,6 +38,7 @@ export class HeritageSheet extends BaseDisjunctusItemSheet {
 
     const dropped = document as Item;
     if (dropped.uuid === this.item.uuid) return null;
+    const sys = getHeritageSystem(this.item);
 
     const dropTarget = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-drop-zone]");
     const zone = dropTarget?.dataset.dropZone ?? "";
@@ -46,10 +49,8 @@ export class HeritageSheet extends BaseDisjunctusItemSheet {
     }
 
     if (dropped.type === "ability") {
-      const chips = await this.resolveChipList(this.item.system.startingPowers);
-      const current = Array.isArray(this.item.system.startingPowers)
-        ? (this.item.system.startingPowers as string[])
-        : [];
+      const chips = await this.resolveChipList(sys.startingPowers);
+      const current = sys.startingPowers;
       if (!chips.some((c) => c.raw === dropped.uuid || c.uuid === dropped.uuid)) {
         await this.item.update({ "system.startingPowers": [...current, dropped.uuid] });
       }
@@ -57,10 +58,8 @@ export class HeritageSheet extends BaseDisjunctusItemSheet {
     }
 
     if (dropped.type === "gear" || dropped.type === "skill") {
-      const current = await this.resolveStartingItemChips(this.item.system.startingItems);
-      const rawArr = Array.isArray(this.item.system.startingItems)
-        ? (this.item.system.startingItems as Array<{ item: string; fine: boolean }>)
-        : [];
+      const current = await this.resolveStartingItemChips(sys.startingItems);
+      const rawArr = sys.startingItems;
       if (!current.some((c) => c.raw === dropped.uuid || c.uuid === dropped.uuid)) {
         await this.item.update({
           "system.startingItems": [...rawArr, { item: dropped.uuid, fine: false }],

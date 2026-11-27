@@ -5,6 +5,10 @@ import {
   wouldCreateParentCycle,
 } from "../logic/relations.js";
 import {
+  getCrewSystem,
+  getFactionSystem,
+} from "../types/system.js";
+import {
   SYNC_FACTION_RELATION_QUERY,
   dispatchGmQuery,
   warnGmRequired,
@@ -116,8 +120,7 @@ export async function setFactionParent(child: Actor, parent: Actor | null): Prom
 
   const parentLookup = new Map<string, string>();
   for (const faction of game.actors.filter((a) => a.type === "faction")) {
-    const pUuid =
-      typeof faction.system.parentUuid === "string" ? faction.system.parentUuid.trim() : "";
+    const pUuid = getFactionSystem(faction).parentUuid.trim();
     if (pUuid) parentLookup.set(faction.uuid, pUuid);
   }
 
@@ -167,9 +170,7 @@ export async function unlinkNpcFromFaction(npc: Actor): Promise<void> {
 export async function linkZoneToCrew(crew: Actor, zoneUuid: string): Promise<void> {
   if (crew.type !== "crew") return;
   const targetRef = { uuid: zoneUuid, id: zoneUuid.split(".").pop() ?? zoneUuid };
-  const existing = Array.isArray(crew.system.zones)
-    ? crew.system.zones.filter((u): u is string => typeof u === "string")
-    : [];
+  const existing = getCrewSystem(crew).zones;
   if (existing.some((u) => matchesActorRef(u, targetRef))) return;
   await crew.update({ "system.zones": [...existing, zoneUuid] });
 }
@@ -183,9 +184,7 @@ export async function linkZoneToCrew(crew: Actor, zoneUuid: string): Promise<voi
 export async function unlinkZoneFromCrew(crew: Actor, zoneUuid: string): Promise<void> {
   if (crew.type !== "crew") return;
   const targetRef = { uuid: zoneUuid, id: zoneUuid.split(".").pop() ?? zoneUuid };
-  const existing = Array.isArray(crew.system.zones)
-    ? crew.system.zones.filter((u): u is string => typeof u === "string")
-    : [];
+  const existing = getCrewSystem(crew).zones;
   const next = existing.filter((u) => !matchesActorRef(u, targetRef));
   if (next.length !== existing.length) {
     await crew.update({ "system.zones": next });

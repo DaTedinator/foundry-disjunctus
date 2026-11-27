@@ -18,6 +18,14 @@ import {
 } from "../logic/relations.js";
 import { toggleEmbeddedUpgradePip } from "../sheets/sheet-helpers.js";
 import {
+  getCharacterSystem,
+  getCrewSystem,
+  getFactionSystem,
+  getNpcSystem,
+  getUpgradeSystem,
+  getZoneSystem,
+} from "../types/system.js";
+import {
   GRANT_CONTACT_OBSERVER_QUERY,
   handleGrantContactObserverQuery,
 } from "./actor-links.js";
@@ -176,19 +184,10 @@ export async function handleUpdateCohortStatusQuery(
 
   const [crew, npc] = await Promise.all([fromUuid(crewUuid), fromUuid(npcUuid)]);
   if (!crew || !npc || !("items" in crew) || !("items" in npc)) return false;
-  if (crew.type !== "crew" || npc.type !== "npc" || npc.system.isCohort !== true) return false;
+  if (crew.type !== "crew" || npc.type !== "npc" || !getNpcSystem(npc).isCohort) return false;
   if (!callerOwnsActor(crew, context?.user)) return false;
 
-  const contacts = Array.isArray(crew.system.contacts) ? crew.system.contacts : [];
-  const isLinked = contacts.some((c) => {
-    const uuid =
-      typeof c === "string"
-        ? c
-        : isRecord(c) && typeof c.actorUuid === "string"
-          ? c.actorUuid
-          : "";
-    return matchesActorRef(uuid, npc);
-  });
+  const isLinked = getCrewSystem(crew).contacts.some((c) => matchesActorRef(c.actorUuid, npc));
   if (!isLinked) return false;
 
   const updates: Record<string, unknown> = {};
@@ -235,8 +234,7 @@ export async function handleUpdateZoneStateQuery(
   if (crew.type !== "crew" || zone.type !== "zone") return false;
   if (!callerOwnsActor(crew, context?.user)) return false;
 
-  const zones = Array.isArray(crew.system.zones) ? crew.system.zones : [];
-  if (!zones.some((z) => matchesActorRef(z, zone))) return false;
+  if (!getCrewSystem(crew).zones.some((z) => matchesActorRef(z, zone))) return false;
 
   if (field === "pointOfContactUuid") {
     if (typeof payload.value !== "string") return false;
@@ -278,11 +276,10 @@ export async function handleToggleZoneUpgradePipQuery(
   if (crew.type !== "crew" || zone.type !== "zone") return false;
   if (!callerOwnsActor(crew, context?.user)) return false;
 
-  const zones = Array.isArray(crew.system.zones) ? crew.system.zones : [];
-  if (!zones.some((z) => matchesActorRef(z, zone))) return false;
+  if (!getCrewSystem(crew).zones.some((z) => matchesActorRef(z, zone))) return false;
 
   const item = zone.items.get(itemId);
-  if (!item || item.type !== "upgrade" || item.system.scope !== "zone") return false;
+  if (!item || item.type !== "upgrade" || getUpgradeSystem(item).scope !== "zone") return false;
 
   await toggleEmbeddedUpgradePip(zone, itemId, clickedVal);
   return true;
@@ -309,14 +306,21 @@ export async function handleAdvanceClockQuery(
 
   const caller = context?.user;
   const directOwner = callerOwnsActor(clock, caller);
+  const getLinkedClocks = (doc: Actor): readonly string[] => {
+    if (doc.type === "character") return getCharacterSystem(doc).clocks;
+    if (doc.type === "crew") return getCrewSystem(doc).clocks;
+    if (doc.type === "faction") return getFactionSystem(doc).clocks;
+    if (doc.type === "zone") return getZoneSystem(doc).clocks;
+    if (doc.type === "npc") return getNpcSystem(doc).clocks;
+    return [];
+  };
   const linkedOwner =
     directOwner ||
     game.actors.contents.some(
       (owner) =>
         (OWNER_ACTOR_TYPES as readonly string[]).includes(owner.type) &&
         callerOwnsActor(owner, caller) &&
-        Array.isArray(owner.system.clocks) &&
-        owner.system.clocks.some((c: unknown) => matchesActorRef(c, clock)),
+        getLinkedClocks(owner).some((c) => matchesActorRef(c, clock)),
     );
 
   if (!linkedOwner) return false;
@@ -347,12 +351,22 @@ export async function handleEnsureAutoSortFolderQuery(
 
   if (kind === "clock") {
     if (!(OWNER_ACTOR_TYPES as readonly string[]).includes(owner.type)) return null;
-    if (owner.system.autoSortClocks !== true) return null;
+    const autoSort =
+      owner.type === "character"
+        ? getCharacterSystem(owner).autoSortClocks
+        : owner.type === "crew"
+          ? getCrewSystem(owner).autoSortClocks
+          : owner.type === "faction"
+            ? getFactionSystem(owner).autoSortClocks
+            : owner.type === "zone"
+              ? getZoneSystem(owner).autoSortClocks
+              : getNpcSystem(owner).autoSortClocks;
+    if (!autoSort) return null;
     const category = normalizeClockCategory(payload.category);
     return resolveAutoClockFolder(category, owner);
   }
 
-  if (owner.type !== "character" || owner.system.autoSortContacts !== true) return null;
+  if (owner.type !== "character" || !getCharacterSystem(owner).autoSortContacts) return null;
   return resolveAutoContactFolder(owner);
 }
 

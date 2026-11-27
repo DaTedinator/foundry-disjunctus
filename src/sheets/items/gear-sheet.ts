@@ -1,3 +1,4 @@
+import { getGearSystem } from "../../types/system.js";
 import { addStringTag, removeStringTag } from "../sheet-helpers.js";
 import { BaseDisjunctusItemSheet } from "./base-item-sheet.js";
 
@@ -25,7 +26,7 @@ export class GearSheet extends BaseDisjunctusItemSheet {
     return {
       ...this.prepareBaseContext(),
       isCompactHeader: true,
-      dependsOnLink: await this.resolveSingleLink(this.item.system.dependsOn, ["gear", "skill"]),
+      dependsOnLink: await this.resolveSingleLink(getGearSystem(this.item).dependsOn, ["gear", "skill"]),
     };
   }
 

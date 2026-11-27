@@ -1,4 +1,4 @@
-import { ATTRIBUTE_KEYS, SYSTEM_ID, type AttributeKey } from "../data/constants.js";
+import { ATTRIBUTE_KEYS, SYSTEM_ID } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
 import {
   computeThreatDicePool,
@@ -8,6 +8,7 @@ import {
   type RollOutcome,
 } from "../logic/rolls.js";
 import { escapeHtml } from "../logic/text.js";
+import { getCharacterSystem } from "../types/system.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -70,18 +71,12 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
 
   #buildStatOptions(): RollStatOption[] {
     const options: RollStatOption[] = [];
-    const rawAttrs = (this.#actor.system.attributes ?? {}) as Record<
-      AttributeKey,
-      {
-        pushBonus?: number;
-        actions?: Record<string, { pips?: number; forcePips?: number }>;
-      }
-    >;
+    const sys = getCharacterSystem(this.#actor);
 
     for (const attrKey of ATTRIBUTE_KEYS) {
       const displayName = this.#actor.derived?.attributes[attrKey]?.displayName ?? attrKey;
       const rating = this.#actor.derived?.attributes[attrKey]?.rating ?? 0;
-      const pushBonus = rawAttrs[attrKey]?.pushBonus ?? 0;
+      const pushBonus = sys.attributes[attrKey].pushBonus;
       options.push({
         value: `attr:${attrKey}`,
         label: `${displayName} (${rating}d${pushBonus > 0 ? ` +${pushBonus} push` : ""})`,
@@ -92,12 +87,12 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
       });
     }
 
-    const isForceSensitive = this.#actor.system.forceSensitive === true;
+    const isForceSensitive = sys.forceSensitive;
     for (const attrKey of ATTRIBUTE_KEYS) {
-      const actions = rawAttrs[attrKey]?.actions ?? {};
+      const actions = sys.attributes[attrKey].actions;
       for (const [actionKey, state] of Object.entries(actions)) {
-        const pips = state.pips ?? 0;
-        const forcePips = isForceSensitive ? (state.forcePips ?? 0) : 0;
+        const pips = state.pips;
+        const forcePips = isForceSensitive ? state.forcePips : 0;
         const label = actionKey.charAt(0).toUpperCase() + actionKey.slice(1);
         options.push({
           value: `action:${attrKey}:${actionKey}`,
@@ -127,7 +122,7 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
     const statOptions = this.#buildStatOptions();
     const currentOpt = statOptions.find((o) => o.value === this.#selectedStat) ?? statOptions[0];
     const hasForcePips = (currentOpt?.forcePips ?? 0) > 0;
-    const tempted = this.#actor.system.tempted === true;
+    const tempted = getCharacterSystem(this.#actor).tempted;
 
     const extraDiceOptions = Array.from({ length: 11 }, (_, idx) => {
       const val = idx - 5;
@@ -292,7 +287,7 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
       this.#extraThreats,
     );
 
-    const tempted = this.#actor.system.tempted === true;
+    const tempted = getCharacterSystem(this.#actor).tempted;
     if (tempted && pool.effectiveForcePips > 0) {
       const confirmed = await foundry.applications.api.DialogV2.confirm({
         window: { title: "Temptation Warning" },
