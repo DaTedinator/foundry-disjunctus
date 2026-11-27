@@ -91,10 +91,16 @@ export async function createCategorizedClock(
 
   const defaultMax = category === "project" ? 8 : 4;
 
+  const inheritOwnership =
+    (ownerActor?.type === "character" || ownerActor?.type === "crew") && ownerActor.ownership
+      ? { ownership: { ...ownerActor.ownership } }
+      : {};
+
   const created = await Actor.create({
     name: defaultName,
     type: "clock",
     ...(folderId ? { folder: folderId } : {}),
+    ...inheritOwnership,
     system: {
       value: 0,
       max: defaultMax,

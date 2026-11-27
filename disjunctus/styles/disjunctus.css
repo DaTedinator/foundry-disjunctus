@@ -801,6 +801,12 @@
     }
   }
 
+  :is(button, select, .interactive-clock, .pip-dot).gm-offline,
+  .gm-offline {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
   /* 3. Character Sheet
      ------------------------------------------------------------------------ */
   .header-name-box,

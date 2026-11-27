@@ -12,11 +12,8 @@ import { HeritageData } from "./data/item/heritage.js";
 import { SkillData } from "./data/item/skill.js";
 import { UpgradeData } from "./data/item/upgrade.js";
 import { DisjunctusActor } from "./documents/actor.js";
-import {
-  GRANT_CONTACT_OBSERVER_QUERY,
-  ensureLinkedActorTokens,
-  handleGrantContactObserverQuery,
-} from "./documents/actor-links.js";
+import { ensureLinkedActorTokens } from "./documents/actor-links.js";
+import { registerGmQueries } from "./documents/gm-queries.js";
 import {
   unlinkNpcFromFaction,
   unlinkZoneFromCrew,
@@ -32,6 +29,7 @@ import { ClockSheet } from "./sheets/clock-sheet.js";
 import { ClocksSidebarTab } from "./sheets/clocks-tab.js";
 import { ContactSheet } from "./sheets/contact-sheet.js";
 import { CrewSheet } from "./sheets/crew-sheet.js";
+import { shouldRefreshDirectoriesOnUpdate } from "./sheets/directory-meta.js";
 import { FactionSheet } from "./sheets/faction-sheet.js";
 import { ZoneSheet } from "./sheets/zone-sheet.js";
 import { AbilitySheet } from "./sheets/items/ability-sheet.js";
@@ -123,8 +121,7 @@ Hooks.once("init", () => {
 
   registerSystemSettings();
 
-  CONFIG.queries = CONFIG.queries ?? {};
-  CONFIG.queries[GRANT_CONTACT_OBSERVER_QUERY] = handleGrantContactObserverQuery;
+  registerGmQueries();
 
   void foundry.applications.handlebars.loadTemplates({
     "disjunctus-clock-graphic": "systems/disjunctus/templates/partials/clock-graphic.hbs",
@@ -547,10 +544,14 @@ Hooks.on("createActor", (doc: unknown, _options: unknown, userId: unknown) => {
  * Refresh sidebars and dependent sheets when an Actor updates.
  * Note: Foundry `updateActor` passes 4 arguments `(doc, changed, options, userId)`.
  */
-Hooks.on("updateActor", (doc: unknown, _changed: unknown, _options: unknown, _userId: unknown) => {
+Hooks.on("updateActor", (doc: unknown, changed: unknown, _options: unknown, _userId: unknown) => {
   const actor = doc as Actor | undefined;
   if (!actor) return;
-  refreshActorSidebars(actor);
+  if (actor.type === "clock") {
+    ClocksSidebarTab.refreshAll();
+  } else if (shouldRefreshDirectoriesOnUpdate(actor, changed)) {
+    refreshAllDirectories();
+  }
   rerenderSheetsDependingOnActor(actor);
 });
 
@@ -642,15 +643,32 @@ Hooks.on("createItem", (doc: unknown, _options: unknown, userId: unknown) => {
 /**
  * Note: Foundry `updateItem` passes 4 arguments `(doc, changed, options, userId)`.
  */
-Hooks.on("updateItem", (doc: unknown, _changed: unknown, _options: unknown, userId: unknown) => {
+Hooks.on("updateItem", (doc: unknown, changed: unknown, _options: unknown, userId: unknown) => {
   maybeUnlockForceSensitive(doc, userId);
   rerenderSheetsDependingOnItem(doc);
-  refreshAllSidebarTabs();
+  const item = doc as Item | undefined;
+  if (item && shouldRefreshDirectoriesOnUpdate(item, changed)) {
+    refreshAllDirectories();
+  }
 });
 
 Hooks.on("deleteItem", (doc: unknown) => {
   rerenderSheetsDependingOnItem(doc);
   refreshAllSidebarTabs();
+});
+
+/**
+ * Flip `.gm-offline` controls live on open Actor sheets when a GM connects or disconnects.
+ */
+Hooks.on("userConnected", () => {
+  rerenderOpenSheets(
+    (app) =>
+      app instanceof CharacterSheet ||
+      app instanceof ContactSheet ||
+      app instanceof FactionSheet ||
+      app instanceof ZoneSheet ||
+      app instanceof CrewSheet,
+  );
 });
 
 for (const hookName of ["createFolder", "updateFolder", "deleteFolder"] as const) {

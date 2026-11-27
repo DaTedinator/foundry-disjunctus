@@ -4,10 +4,16 @@ import {
   upsertFactionRelation,
   wouldCreateParentCycle,
 } from "../logic/relations.js";
+import {
+  SYNC_FACTION_RELATION_QUERY,
+  dispatchGmQuery,
+  warnGmRequired,
+} from "./gm-queries.js";
 
 /**
  * Set or update a symmetric relation status (`-3..+3`) between two Actors
- * (`faction` or `crew`), persisting the matching status on both Actors when owned.
+ * (`faction` or `crew`), persisting the matching status on both Actors directly
+ * when owned or atomically via GM query when the target is not owned.
  *
  * @param source - Initiating `faction` or `crew` Actor.
  * @param target - Target `faction` or `crew` Actor.
@@ -23,22 +29,33 @@ export async function setSymmetricFactionRelation(
     return;
   }
 
-  const sourceRes = upsertFactionRelation(source.system.relations, target, status);
-  if (sourceRes.changed) {
-    await source.update({ "system.relations": sourceRes.relations });
-  }
-
-  if (target.isOwner) {
+  if (source.isOwner && target.isOwner) {
+    const sourceRes = upsertFactionRelation(source.system.relations, target, status);
+    if (sourceRes.changed) {
+      await source.update({ "system.relations": sourceRes.relations });
+    }
     const targetRes = upsertFactionRelation(target.system.relations, source, status);
     if (targetRes.changed) {
       await target.update({ "system.relations": targetRes.relations });
     }
+    return;
   }
+
+  if (source.isOwner) {
+    await dispatchGmQuery(SYNC_FACTION_RELATION_QUERY, {
+      sourceUuid: source.uuid,
+      targetUuid: target.uuid,
+      status,
+    });
+    return;
+  }
+
+  warnGmRequired();
 }
 
 /**
- * Remove a symmetric relation between `source` and `targetUuid`, removing the
- * reciprocal link from `target` as well when resolvable and owned.
+ * Remove a symmetric relation between `source` and `targetUuid`, updating directly
+ * when both Actors are owned or delegating atomically to the active GM otherwise.
  *
  * @param source - `faction` or `crew` Actor removing the link.
  * @param targetUuid - UUID of the partner `faction` or `crew` Actor.
@@ -48,21 +65,35 @@ export async function removeSymmetricFactionRelation(
   targetUuid: string,
 ): Promise<void> {
   const targetRef = { uuid: targetUuid, id: targetUuid.split(".").pop() ?? targetUuid };
-  const sourceRes = removeFactionRelation(source.system.relations, targetRef);
-  if (sourceRes.changed) {
-    await source.update({ "system.relations": sourceRes.relations });
+  const target = await fromUuid(targetUuid);
+  const validTarget =
+    target && "items" in target && (target.type === "faction" || target.type === "crew")
+      ? target
+      : null;
+
+  if (validTarget && !validTarget.isOwner) {
+    if (source.isOwner) {
+      await dispatchGmQuery(SYNC_FACTION_RELATION_QUERY, {
+        sourceUuid: source.uuid,
+        targetUuid: validTarget.uuid,
+        status: null,
+      });
+    } else {
+      warnGmRequired();
+    }
+    return;
   }
 
-  const target = await fromUuid(targetUuid);
-  if (
-    target &&
-    "items" in target &&
-    (target.type === "faction" || target.type === "crew") &&
-    target.isOwner
-  ) {
-    const targetRes = removeFactionRelation(target.system.relations, source);
+  if (source.isOwner) {
+    const sourceRes = removeFactionRelation(source.system.relations, targetRef);
+    if (sourceRes.changed) {
+      await source.update({ "system.relations": sourceRes.relations });
+    }
+  }
+  if (validTarget && validTarget.isOwner) {
+    const targetRes = removeFactionRelation(validTarget.system.relations, source);
     if (targetRes.changed) {
-      await target.update({ "system.relations": targetRes.relations });
+      await validTarget.update({ "system.relations": targetRes.relations });
     }
   }
 }

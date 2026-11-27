@@ -1,5 +1,9 @@
 import type { DisjunctusActor } from "../documents/actor.js";
-import { advanceWorldClock } from "../documents/clock.js";
+import {
+  getClientCrossActorEditState,
+  requestAdvanceClock,
+  warnGmRequired,
+} from "../documents/gm-queries.js";
 import { toClockViewData, type ClockViewData } from "../logic/clocks.js";
 import { escapeHtml } from "../logic/text.js";
 import {
@@ -56,20 +60,32 @@ export function updateArrayEntry<T>(
 }
 
 /**
- * Resolve an array of `clock` Actor UUIDs into normalized `ClockViewData` entries.
+ * Clock view model enriched with whether editing currently requires an offline GM.
+ */
+export interface LinkedClockView extends ClockViewData {
+  readonly gmOffline: boolean;
+}
+
+/**
+ * Resolve an array of `clock` Actor UUIDs into normalized `LinkedClockView` entries,
+ * silently ignoring dangling/missing clock UUIDs.
  *
  * @param clockUuids - Candidate `system.clocks` UUID array.
- * @returns Array of resolved `ClockViewData` objects.
+ * @returns Array of resolved `LinkedClockView` objects.
  */
-export async function resolveLinkedClocks(clockUuids: unknown): Promise<ClockViewData[]> {
+export async function resolveLinkedClocks(clockUuids: unknown): Promise<LinkedClockView[]> {
   const uuids = Array.isArray(clockUuids)
     ? clockUuids.filter((u): u is string => typeof u === "string")
     : [];
-  const resolved: ClockViewData[] = [];
+  const resolved: LinkedClockView[] = [];
   for (const uuid of uuids) {
     const doc = await fromUuid(uuid);
     if (doc?.type === "clock") {
-      resolved.push(toClockViewData(doc as Actor));
+      const clockActor = doc as Actor;
+      resolved.push({
+        ...toClockViewData(clockActor),
+        gmOffline: getClientCrossActorEditState(clockActor) === "gm-offline",
+      });
     }
   }
   return resolved;
@@ -77,7 +93,8 @@ export async function resolveLinkedClocks(clockUuids: unknown): Promise<ClockVie
 
 /**
  * Bind left-click (`+1`) and right-click (`-1`) handlers on all `.interactive-clock[data-clock-uuid]`
- * elements inside a sheet container.
+ * elements inside a sheet container, delegating non-owned clocks via GM query when online
+ * or showing an explainer toast when GM is offline.
  *
  * @param root - Container HTMLElement containing clock graphics.
  */
@@ -87,7 +104,7 @@ export function bindInteractiveClockClicks(root: HTMLElement): void {
       const uuid = el.dataset.clockUuid;
       const doc = uuid ? await fromUuid(uuid) : null;
       if (doc?.type === "clock") {
-        await advanceWorldClock(doc as Actor, 1);
+        await requestAdvanceClock(doc as Actor, 1);
       }
     });
     el.addEventListener("contextmenu", async (ev) => {
@@ -95,7 +112,31 @@ export function bindInteractiveClockClicks(root: HTMLElement): void {
       const uuid = el.dataset.clockUuid;
       const doc = uuid ? await fromUuid(uuid) : null;
       if (doc?.type === "clock") {
-        await advanceWorldClock(doc as Actor, -1);
+        await requestAdvanceClock(doc as Actor, -1);
+      }
+    });
+  });
+}
+
+/**
+ * Prevent `<select class="gm-offline">` controls from opening their menu when clicked
+ * or activated via keyboard, displaying the active-GM explainer toast instead.
+ *
+ * @param root - Rendered sheet root element.
+ */
+export function bindGmOfflineSelectGuards(root: HTMLElement): void {
+  root.querySelectorAll<HTMLSelectElement>("select.gm-offline").forEach((selectEl) => {
+    if (selectEl.dataset.gmOfflineBound === "true") return;
+    selectEl.dataset.gmOfflineBound = "true";
+    const blockWithToast = (ev: Event): void => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      warnGmRequired();
+    };
+    selectEl.addEventListener("mousedown", blockWithToast);
+    selectEl.addEventListener("keydown", (ev: KeyboardEvent) => {
+      if (ev.key === "Enter" || ev.key === " " || ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+        blockWithToast(ev);
       }
     });
   });

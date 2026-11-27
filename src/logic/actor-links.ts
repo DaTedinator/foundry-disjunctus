@@ -91,5 +91,37 @@ export function mergeContactLinks(
     }
   }
 
-  return { merged, changed };
+  return {
+    merged,
+    changed,
+  };
+}
+
+/**
+ * Resolution mode for a cross-Actor control rendered on a sheet.
+ * - `"direct"`: Current user owns the target Actor and can update it directly.
+ * - `"gm-query"`: Current user lacks ownership, but an active GM is online for `CONFIG.queries`.
+ * - `"gm-offline"`: Current user lacks ownership and no active GM (or query permission) is available.
+ */
+export type CrossActorEditState = "direct" | "gm-query" | "gm-offline";
+
+export const GM_REQUIRED_MESSAGE = "An active GM must be logged in to edit this.";
+export const GM_OFFLINE_TITLE = "Requires an active GM online";
+
+/**
+ * Determine whether a control mutating `targetActor` should execute directly,
+ * delegate to the active GM via `CONFIG.queries`, or present as GM-offline.
+ *
+ * @param isTargetOwner - Whether the current user has Owner permission on the target Actor.
+ * @param hasActiveGm - Whether `game.users?.activeGM` is currently connected.
+ * @param canQueryUsers - Whether the current user holds Foundry's `QUERY_USER` permission.
+ * @returns Edit mode (`"direct" | "gm-query" | "gm-offline"`).
+ */
+export function getCrossActorEditState(
+  isTargetOwner: boolean,
+  hasActiveGm: boolean,
+  canQueryUsers = true,
+): CrossActorEditState {
+  if (isTargetOwner) return "direct";
+  return hasActiveGm && canQueryUsers ? "gm-query" : "gm-offline";
 }

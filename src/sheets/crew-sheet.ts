@@ -15,13 +15,20 @@ import {
 import type { DisjunctusActor } from "../documents/actor.js";
 import { createCategorizedClock } from "../documents/clock.js";
 import {
+  getClientCrossActorEditState,
+  requestCohortStatusUpdate,
+  requestZoneStateUpdate,
+  requestZoneUpgradePip,
+  warnGmRequired,
+} from "../documents/gm-queries.js";
+import {
   linkZoneToCrew,
   removeSymmetricFactionRelation,
   setSymmetricFactionRelation,
   unlinkZoneFromCrew,
 } from "../documents/relationships.js";
 import { getWorldBooleanSetting } from "../logging/settings.js";
-import { CLOCK_STYLE_CONFIG, type ClockViewData } from "../logic/clocks.js";
+import { CLOCK_STYLE_CONFIG } from "../logic/clocks.js";
 import { computeAdvancementXp } from "../logic/downtime.js";
 import {
   clampRelationStatus,
@@ -39,6 +46,7 @@ import {
 import { getStandingDisplay } from "./contact-sheet.js";
 import {
   bindAutoSizeInputs,
+  bindGmOfflineSelectGuards,
   bindInlineClickEdits,
   bindInteractiveClockClicks,
   buildUpgradeView,
@@ -47,6 +55,7 @@ import {
   resolveLinkedClocks,
   toggleEmbeddedUpgradePip,
   unlinkLinkedClockFromTarget,
+  type LinkedClockView,
   type UpgradeView,
 } from "./sheet-helpers.js";
 
@@ -59,7 +68,7 @@ const ZONE_TRACK_MAX: Record<"heat" | "wanted" | "rep", number> = {
   rep: ZONE_MAX_REP,
 };
 
-interface CrewClockView extends ClockViewData {
+interface CrewClockView extends LinkedClockView {
   readonly isCrewOwned: boolean;
   readonly fromPcName?: string;
 }
@@ -78,7 +87,7 @@ interface CrewZoneView {
   readonly pocOptions: ReadonlyArray<{ readonly value: string; readonly label: string; readonly selected: boolean }>;
   readonly unlockedUpgrades: readonly UpgradeView[];
   readonly lockedUpgrades: readonly UpgradeView[];
-  readonly isOwner: boolean;
+  readonly zoneGmOffline: boolean;
 }
 
 /**
@@ -293,7 +302,7 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
         pocOptions: zoneNpcOptions,
         unlockedUpgrades,
         lockedUpgrades,
-        isOwner: zoneDoc.isOwner,
+        zoneGmOffline: getClientCrossActorEditState(zoneDoc) === "gm-offline",
       });
     }
 
@@ -347,7 +356,7 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
           cohortType: typeof npc.system.cohortType === "string" ? npc.system.cohortType : "",
           harmBoxes: [1, 2].map((value) => ({ value, filled: value <= harm })),
           cohortArmor: npc.system.cohortArmor === true,
-          isOwner: npc.isOwner,
+          cohortGmOffline: getClientCrossActorEditState(npc) === "gm-offline",
         });
       } else {
         const rawSt = Number(rec.standing ?? 0);
@@ -389,6 +398,7 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
         status,
         statusLabel: formatRelationStatus(status),
         statusClass: status > 0 ? "status-pos" : status < 0 ? "status-neg" : "status-neutral",
+        relationGmOffline: getClientCrossActorEditState(partner) === "gm-offline",
       });
     }
 
@@ -491,16 +501,22 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     if (!this.isEditable) return;
 
     bindInteractiveClockClicks(this.element);
+    bindGmOfflineSelectGuards(this.element);
 
     this.element.querySelectorAll<HTMLSelectElement>(".zone-poc-select").forEach((select) => {
       if (select.dataset.pocBound === "true") return;
       select.dataset.pocBound = "true";
       select.addEventListener("change", async () => {
+        if (select.classList.contains("gm-offline")) {
+          warnGmRequired();
+          void this.render({ parts: ["zones"] });
+          return;
+        }
         const zoneUuid = select.dataset.zoneUuid;
         if (!zoneUuid) return;
         const zoneDoc = await fromUuid(zoneUuid);
-        if (zoneDoc && "items" in zoneDoc && zoneDoc.type === "zone" && zoneDoc.isOwner) {
-          await zoneDoc.update({ "system.pointOfContactUuid": select.value });
+        if (zoneDoc && "items" in zoneDoc && zoneDoc.type === "zone") {
+          await requestZoneStateUpdate(this.actor, zoneDoc, "pointOfContactUuid", select.value);
         }
       });
     });
@@ -644,23 +660,33 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   }
 
   async _onSetZoneTrack(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    if (target.classList.contains("gm-offline")) {
+      warnGmRequired();
+      return;
+    }
     const zoneUuid =
       target.dataset.zoneUuid ?? target.closest<HTMLElement>("[data-zone-uuid]")?.dataset.zoneUuid;
     const field = target.dataset.field as "heat" | "wanted" | "rep" | undefined;
     const clickedVal = Number(target.dataset.value ?? 0);
     if (!zoneUuid || !field || !(field in ZONE_TRACK_MAX) || !clickedVal) return;
     const zoneDoc = await fromUuid(zoneUuid);
-    if (!zoneDoc || !("items" in zoneDoc) || zoneDoc.type !== "zone" || !zoneDoc.isOwner) return;
+    if (!zoneDoc || !("items" in zoneDoc) || zoneDoc.type !== "zone") return;
     const maxVal = ZONE_TRACK_MAX[field];
     const current = Math.max(
       0,
       Math.min(maxVal, Math.trunc(Number(zoneDoc.system[field] ?? 0) || 0)),
     );
     const next = clickedVal === current ? current - 1 : clickedVal;
-    await zoneDoc.update({ [`system.${field}`]: Math.max(0, Math.min(maxVal, next)) });
+    await requestZoneStateUpdate(this.actor, zoneDoc, field, Math.max(0, Math.min(maxVal, next)));
   }
 
   async _onSetZoneUpgradePip(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    if (target.classList.contains("gm-offline")) {
+      warnGmRequired();
+      return;
+    }
     const zoneUuid =
       target.dataset.zoneUuid ?? target.closest<HTMLElement>("[data-zone-uuid]")?.dataset.zoneUuid;
     const itemId =
@@ -670,7 +696,7 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     if (!zoneUuid || !itemId || !clickedVal) return;
     const zoneDoc = await fromUuid(zoneUuid);
     if (zoneDoc && "items" in zoneDoc && zoneDoc.type === "zone") {
-      await toggleEmbeddedUpgradePip(zoneDoc, itemId, clickedVal);
+      await requestZoneUpgradePip(this.actor, zoneDoc, itemId, clickedVal);
     }
   }
 
@@ -716,25 +742,39 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   }
 
   async _onSetCohortHarm(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    if (target.classList.contains("gm-offline")) {
+      warnGmRequired();
+      return;
+    }
     const npcUuid =
       target.dataset.npcUuid ?? target.closest<HTMLElement>("[data-actor-uuid]")?.dataset.actorUuid;
     const clickedVal = Number(target.dataset.value ?? 0);
     if (!npcUuid || !clickedVal) return;
     const npc = await fromUuid(npcUuid);
-    if (!npc || !("items" in npc) || npc.type !== "npc" || !npc.isOwner) return;
+    if (!npc || !("items" in npc) || npc.type !== "npc") return;
     const rawCurrent = Number(npc.system.cohortHarm ?? 0);
     const current = Number.isFinite(rawCurrent) ? Math.max(0, Math.min(2, Math.trunc(rawCurrent))) : 0;
     const next = clickedVal === current ? current - 1 : clickedVal;
-    await npc.update({ "system.cohortHarm": Math.max(0, Math.min(2, next)) });
+    await requestCohortStatusUpdate(this.actor, npc, {
+      cohortHarm: Math.max(0, Math.min(2, next)),
+    });
   }
 
   async _onToggleCohortArmor(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    if (target.classList.contains("gm-offline")) {
+      warnGmRequired();
+      return;
+    }
     const npcUuid =
       target.dataset.npcUuid ?? target.closest<HTMLElement>("[data-actor-uuid]")?.dataset.actorUuid;
     if (!npcUuid) return;
     const npc = await fromUuid(npcUuid);
-    if (!npc || !("items" in npc) || npc.type !== "npc" || !npc.isOwner) return;
-    await npc.update({ "system.cohortArmor": npc.system.cohortArmor !== true });
+    if (!npc || !("items" in npc) || npc.type !== "npc") return;
+    await requestCohortStatusUpdate(this.actor, npc, {
+      cohortArmor: npc.system.cohortArmor !== true,
+    });
   }
 
   async _onCycleContactStanding(_event: Event, target: HTMLElement): Promise<void> {
@@ -758,6 +798,10 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
   async _onAdjustRelationStatus(_event: Event, target: HTMLElement): Promise<void> {
     if (!this.isEditable) return;
+    if (target.classList.contains("gm-offline")) {
+      warnGmRequired();
+      return;
+    }
     const uuid = target.closest<HTMLElement>("[data-actor-uuid]")?.dataset.actorUuid;
     const delta = Number(target.dataset.delta ?? 0);
     if (!uuid || !delta) return;
@@ -772,6 +816,10 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
   async _onRemoveRelation(_event: Event, target: HTMLElement): Promise<void> {
     if (!this.isEditable) return;
+    if (target.classList.contains("gm-offline")) {
+      warnGmRequired();
+      return;
+    }
     const uuid = target.closest<HTMLElement>("[data-actor-uuid]")?.dataset.actorUuid;
     if (uuid) {
       await removeSymmetricFactionRelation(this.actor, uuid);

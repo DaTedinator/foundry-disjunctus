@@ -29,12 +29,29 @@ import {
 } from "../src/documents/actor-links.js";
 import { createCategorizedClock, resolveAutoClockFolder } from "../src/documents/clock.js";
 import {
+  callerOwnsActor,
+  dispatchGmQuery,
+  getClientCrossActorEditState,
+  handleAdvanceClockQuery,
+  handleSyncFactionRelationQuery,
+  handleToggleZoneUpgradePipQuery,
+  handleUpdateCohortStatusQuery,
+  handleUpdateZoneStateQuery,
+  requestAdvanceClock,
+  warnGmRequired,
+} from "../src/documents/gm-queries.js";
+import {
   removeSymmetricFactionRelation,
   setFactionParent,
   setSymmetricFactionRelation,
 } from "../src/documents/relationships.js";
 import { handleDeleteChangeLogMessage } from "../src/logging/change-log.js";
-import { mergeContactLinks, shouldEnforceActorLink } from "../src/logic/actor-links.js";
+import {
+  GM_REQUIRED_MESSAGE,
+  getCrossActorEditState,
+  mergeContactLinks,
+  shouldEnforceActorLink,
+} from "../src/logic/actor-links.js";
 import {
   computeAttributeRating,
   getActionCaps,
@@ -96,6 +113,7 @@ import { CharacterSheet } from "../src/sheets/character-sheet.js";
 import { ClocksSidebarTab } from "../src/sheets/clocks-tab.js";
 import { collectPcStandings } from "../src/sheets/contact-sheet.js";
 import { CrewSheet } from "../src/sheets/crew-sheet.js";
+import { shouldRefreshDirectoriesOnUpdate } from "../src/sheets/directory-meta.js";
 import { FactionSheet } from "../src/sheets/faction-sheet.js";
 import { AbilitySheet } from "../src/sheets/items/ability-sheet.js";
 import { ClassSheet } from "../src/sheets/items/class-sheet.js";
@@ -1343,5 +1361,434 @@ test("Milestones 3-5: ZoneData/CrewData migrateData, sheet PARTS/TABS, PC crew d
     assert.equal(fac1.system.parentUuid, "");
   } finally {
     g.fromUuid = prevFromUuid;
+  }
+});
+
+test("lang/en.json defines non-empty labels for every system.json Actor and Item type", () => {
+  const systemJson = JSON.parse(
+    fs.readFileSync(path.resolve("disjunctus/system.json"), "utf8"),
+  ) as {
+    documentTypes: { Actor: Record<string, unknown>; Item: Record<string, unknown> };
+  };
+  const enJson = JSON.parse(
+    fs.readFileSync(path.resolve("disjunctus/lang/en.json"), "utf8"),
+  ) as {
+    TYPES: { Actor: Record<string, string>; Item: Record<string, string> };
+  };
+
+  assert.deepEqual(
+    Object.keys(enJson.TYPES.Actor).sort(),
+    Object.keys(systemJson.documentTypes.Actor).sort(),
+  );
+  assert.deepEqual(
+    Object.keys(enJson.TYPES.Item).sort(),
+    Object.keys(systemJson.documentTypes.Item).sort(),
+  );
+  for (const label of [...Object.values(enJson.TYPES.Actor), ...Object.values(enJson.TYPES.Item)]) {
+    assert.equal(typeof label, "string");
+    assert.ok(label.trim().length > 0);
+  }
+});
+
+test("shouldRefreshDirectoriesOnUpdate ignores non-metadata document churn", () => {
+  const pc = {
+    id: "pc1",
+    documentName: "Actor",
+    type: "character",
+    items: new Map(),
+  } as unknown as Actor;
+  const faction = {
+    id: "fac1",
+    documentName: "Actor",
+    type: "faction",
+    items: new Map(),
+  } as unknown as Actor;
+  const clockActor = {
+    id: "clk1",
+    documentName: "Actor",
+    type: "clock",
+    items: new Map(),
+  } as unknown as Actor;
+  const worldGear = {
+    id: "g1",
+    documentName: "Item",
+    type: "gear",
+    parent: null,
+  } as unknown as Item;
+  const embeddedClass = {
+    id: "cls1",
+    documentName: "Item",
+    type: "class",
+    parent: { documentName: "Actor" },
+  } as unknown as Item;
+  const embeddedGear = {
+    id: "g2",
+    documentName: "Item",
+    type: "gear",
+    parent: { documentName: "Actor" },
+  } as unknown as Item;
+
+  assert.equal(shouldRefreshDirectoriesOnUpdate(pc, { name: "Kael Voss" }), true);
+  assert.equal(shouldRefreshDirectoriesOnUpdate(faction, { system: { tier: 3 } }), true);
+  assert.equal(shouldRefreshDirectoriesOnUpdate(faction, { "system.category": "isb" }), true);
+  assert.equal(shouldRefreshDirectoriesOnUpdate(pc, { system: { stress: 4 } }), false);
+  assert.equal(shouldRefreshDirectoriesOnUpdate(pc, { "system.notes": "Updated" }), false);
+  assert.equal(shouldRefreshDirectoriesOnUpdate(clockActor, { name: "Renamed Clock" }), false);
+
+  assert.equal(shouldRefreshDirectoriesOnUpdate(worldGear, { system: { rarity: 2 } }), true);
+  assert.equal(shouldRefreshDirectoriesOnUpdate(worldGear, { system: { summary: "Fine" } }), false);
+
+  assert.equal(shouldRefreshDirectoriesOnUpdate(embeddedClass, { name: "Pilot" }), true);
+  assert.equal(shouldRefreshDirectoriesOnUpdate(embeddedGear, { system: { carried: true } }), false);
+});
+
+test("cross-actor edit state and client GM query routing behave accurately", async () => {
+  assert.equal(getCrossActorEditState(true, false, false), "direct");
+  assert.equal(getCrossActorEditState(false, true, true), "gm-query");
+  assert.equal(getCrossActorEditState(false, false, true), "gm-offline");
+  assert.equal(getCrossActorEditState(false, true, false), "gm-offline");
+
+  const g = globalThis as unknown as {
+    game: {
+      user: {
+        id: string;
+        isGM: boolean;
+        isActiveGM?: boolean;
+        hasPermission?: (perm: string) => boolean;
+      };
+      users: {
+        activeGM: { id: string; query: (name: string, payload: unknown) => Promise<unknown> } | null;
+      };
+    };
+  };
+
+  const ownedTarget = { isOwner: true };
+  const unownedTarget = { isOwner: false };
+  const unownedClock = {
+    id: "clk1",
+    uuid: "Actor.clk1",
+    name: "Clock",
+    type: "clock",
+    isOwner: false,
+    system: { segments: 4, value: 0 },
+  } as unknown as Actor;
+
+  assert.equal(getClientCrossActorEditState(ownedTarget), "direct");
+  assert.equal(getClientCrossActorEditState(unownedTarget), "gm-offline");
+
+  warnGmRequired();
+  assert.deepEqual(mockState.warnMessages, [GM_REQUIRED_MESSAGE]);
+  mockState.warnMessages.length = 0;
+
+  // Offline dispatch warns user and does not throw
+  const offlineRes = await requestAdvanceClock(unownedClock, 1);
+  assert.equal(offlineRes, false);
+  assert.deepEqual(mockState.warnMessages, [GM_REQUIRED_MESSAGE]);
+  mockState.warnMessages.length = 0;
+
+  // Active GM online + QUERY_USER permission -> gm-query + sends payload
+  const sent: Array<{ name: string; payload: unknown }> = [];
+  g.game.users.activeGM = {
+    id: "gm-1",
+    query: async (name, payload) => {
+      sent.push({ name, payload });
+      return true;
+    },
+  };
+  g.game.user.hasPermission = (perm) => perm === "QUERY_USER";
+  assert.equal(getClientCrossActorEditState(unownedTarget), "gm-query");
+
+  const onlineRes = await dispatchGmQuery<boolean>("disjunctus.testQuery", { ok: true });
+  assert.equal(onlineRes, true);
+  assert.deepEqual(sent, [{ name: "disjunctus.testQuery", payload: { ok: true } }]);
+
+  // Lacking QUERY_USER permission falls back to gm-offline
+  g.game.user.hasPermission = () => false;
+  assert.equal(getClientCrossActorEditState(unownedTarget), "gm-offline");
+  const deniedRes = await dispatchGmQuery<boolean>("disjunctus.testQuery", { ok: true });
+  assert.equal(deniedRes, null);
+  assert.deepEqual(mockState.warnMessages, [GM_REQUIRED_MESSAGE]);
+});
+
+test("GM cross-actor query handlers validate activeGM, caller ownership, links, and bounds", async () => {
+  const g = globalThis as unknown as {
+    fromUuid: (uuid: string) => Promise<unknown>;
+    game: {
+      user: { id: string; isGM: boolean; isActiveGM?: boolean };
+      actors: { contents: Actor[] };
+    };
+  };
+  const prevFromUuid = g.fromUuid;
+
+  const setNested = (sys: Record<string, unknown>, data: Record<string, unknown>) => {
+    for (const [k, v] of Object.entries(data)) {
+      if (k.startsWith("system.")) sys[k.slice("system.".length)] = v;
+    }
+  };
+
+  const makeActor = (opts: {
+    id: string;
+    name: string;
+    type: Actor["type"];
+    system: Record<string, unknown>;
+    ownership?: Record<string, number>;
+    items?: Array<{ id: string; type: string; system: Record<string, unknown> }>;
+  }) => {
+    const itemMap = new Map<string, { id: string; type: string; system: Record<string, unknown>; update: (d: Record<string, unknown>) => Promise<void> }>();
+    for (const rawItem of opts.items ?? []) {
+      const item = {
+        ...rawItem,
+        update: async (d: Record<string, unknown>) => {
+          setNested(item.system, d);
+        },
+      };
+      itemMap.set(item.id, item);
+    }
+    const actor = {
+      id: opts.id,
+      uuid: `Actor.${opts.id}`,
+      name: opts.name,
+      type: opts.type,
+      system: opts.system,
+      ownership: opts.ownership ?? { default: 0 },
+      isOwner: true,
+      items: {
+        get: (id: string) => itemMap.get(id),
+      },
+      update: async (data: Record<string, unknown>) => {
+        setNested(actor.system, data);
+        return actor;
+      },
+    };
+    return actor;
+  };
+
+  const playerCaller = { id: "player-1", isGM: false };
+  const otherPlayer = { id: "player-2", isGM: false };
+
+  const crew = makeActor({
+    id: "crew1",
+    name: "The Disjoined",
+    type: "crew",
+    ownership: { "player-1": 3, default: 2 },
+    system: {
+      relations: [],
+      contacts: [{ actorUuid: "Actor.cohort1", standing: 0 }],
+      zones: ["Actor.zone1"],
+      clocks: ["Actor.clk1"],
+    },
+  });
+  const faction = makeActor({
+    id: "fac1",
+    name: "Syndicate",
+    type: "faction",
+    ownership: { default: 2 },
+    system: { relations: [] },
+  });
+  const cohort = makeActor({
+    id: "cohort1",
+    name: "Dockers",
+    type: "npc",
+    ownership: { default: 2 },
+    system: { isCohort: true, cohortHarm: 0, cohortArmor: false },
+  });
+  const unlinkedCohort = makeActor({
+    id: "cohort2",
+    name: "Outsiders",
+    type: "npc",
+    ownership: { default: 2 },
+    system: { isCohort: true, cohortHarm: 0, cohortArmor: false },
+  });
+  const pocNpc = makeActor({
+    id: "npc1",
+    name: "Reena",
+    type: "npc",
+    ownership: { default: 2 },
+    system: {},
+  });
+  const zone = makeActor({
+    id: "zone1",
+    name: "Nar Shaddaa",
+    type: "zone",
+    ownership: { default: 2 },
+    system: { heat: 1, wanted: 0, rep: 2, pointOfContactUuid: "" },
+    items: [
+      { id: "upZone", type: "upgrade", system: { scope: "zone", boxes: 2, filledBoxes: 0 } },
+      { id: "upShip", type: "upgrade", system: { scope: "ship", boxes: 2, filledBoxes: 0 } },
+    ],
+  });
+  const unlinkedZone = makeActor({
+    id: "zone2",
+    name: "Corellia",
+    type: "zone",
+    ownership: { default: 2 },
+    system: { heat: 0, wanted: 0, rep: 0, pointOfContactUuid: "" },
+    items: [{ id: "upZ2", type: "upgrade", system: { scope: "zone", boxes: 2, filledBoxes: 0 } }],
+  });
+  const linkedClock = makeActor({
+    id: "clk1",
+    name: "Project",
+    type: "clock",
+    ownership: { default: 2 },
+    system: { segments: 4, value: 1 },
+  });
+  const unlinkedClock = makeActor({
+    id: "clk2",
+    name: "Secret",
+    type: "clock",
+    ownership: { default: 2 },
+    system: { segments: 4, value: 0 },
+  });
+
+  // callerOwnsActor checks
+  assert.equal(callerOwnsActor(crew as unknown as Actor, undefined), false);
+  assert.equal(callerOwnsActor(crew as unknown as Actor, playerCaller), true);
+  assert.equal(callerOwnsActor(crew as unknown as Actor, otherPlayer), false);
+  assert.equal(callerOwnsActor(faction as unknown as Actor, { id: "gm-1", isGM: true }), true);
+
+  const byUuid = new Map<string, unknown>(
+    [crew, faction, cohort, unlinkedCohort, pocNpc, zone, unlinkedZone, linkedClock, unlinkedClock].map(
+      (doc) => [doc.uuid, doc],
+    ),
+  );
+  const prevContents = [...g.game.actors.contents];
+
+  try {
+    g.fromUuid = async (uuid: string) => byUuid.get(uuid) ?? null;
+    g.game.actors.contents.push(crew as unknown as Actor);
+
+    // Non-active-GM must reject all handlers
+    g.game.user.isActiveGM = false;
+    assert.equal(
+      await handleSyncFactionRelationQuery(
+        { sourceUuid: "Actor.crew1", targetUuid: "Actor.fac1", status: 2 },
+        { user: playerCaller },
+      ),
+      false,
+    );
+    g.game.user.isActiveGM = true;
+
+    // 1. Sync faction relation: unauthorized user rejected, authorized clamps & updates symmetrically
+    assert.equal(
+      await handleSyncFactionRelationQuery(
+        { sourceUuid: "Actor.crew1", targetUuid: "Actor.fac1", status: 2 },
+        { user: otherPlayer },
+      ),
+      false,
+    );
+    assert.equal(
+      await handleSyncFactionRelationQuery(
+        { sourceUuid: "Actor.crew1", targetUuid: "Actor.fac1", status: 99 },
+        { user: playerCaller },
+      ),
+      true,
+    );
+    assert.deepEqual(crew.system.relations, [{ actorUuid: "Actor.fac1", status: 3 }]);
+    assert.deepEqual(faction.system.relations, [{ actorUuid: "Actor.crew1", status: 3 }]);
+    assert.equal(
+      await handleSyncFactionRelationQuery(
+        { sourceUuid: "Actor.crew1", targetUuid: "Actor.fac1", status: null },
+        { user: playerCaller },
+      ),
+      true,
+    );
+    assert.deepEqual(crew.system.relations, []);
+    assert.deepEqual(faction.system.relations, []);
+
+    // 2. Cohort status: unlinked rejected, linked clamps harm & toggles armor
+    assert.equal(
+      await handleUpdateCohortStatusQuery(
+        { crewUuid: "Actor.crew1", npcUuid: "Actor.cohort2", cohortHarm: 1 },
+        { user: playerCaller },
+      ),
+      false,
+    );
+    assert.equal(
+      await handleUpdateCohortStatusQuery(
+        { crewUuid: "Actor.crew1", npcUuid: "Actor.cohort1", cohortHarm: 5, cohortArmor: true },
+        { user: playerCaller },
+      ),
+      true,
+    );
+    assert.equal(cohort.system.cohortHarm, 2);
+    assert.equal(cohort.system.cohortArmor, true);
+
+    // 3. Zone state: unlinked rejected, linked clamps tracks & validates PoC
+    assert.equal(
+      await handleUpdateZoneStateQuery(
+        { crewUuid: "Actor.crew1", zoneUuid: "Actor.zone2", field: "heat", value: 2 },
+        { user: playerCaller },
+      ),
+      false,
+    );
+    assert.equal(
+      await handleUpdateZoneStateQuery(
+        { crewUuid: "Actor.crew1", zoneUuid: "Actor.zone1", field: "heat", value: 20 },
+        { user: playerCaller },
+      ),
+      true,
+    );
+    assert.equal(zone.system.heat, 8);
+    assert.equal(
+      await handleUpdateZoneStateQuery(
+        {
+          crewUuid: "Actor.crew1",
+          zoneUuid: "Actor.zone1",
+          field: "pointOfContactUuid",
+          value: "Actor.fac1",
+        },
+        { user: playerCaller },
+      ),
+      false,
+    );
+    assert.equal(
+      await handleUpdateZoneStateQuery(
+        {
+          crewUuid: "Actor.crew1",
+          zoneUuid: "Actor.zone1",
+          field: "pointOfContactUuid",
+          value: "Actor.npc1",
+        },
+        { user: playerCaller },
+      ),
+      true,
+    );
+    assert.equal(zone.system.pointOfContactUuid, "Actor.npc1");
+
+    // 4. Zone upgrade pip: ship scope or unlinked zone rejected; linked zone upgrade toggles
+    assert.equal(
+      await handleToggleZoneUpgradePipQuery(
+        { crewUuid: "Actor.crew1", zoneUuid: "Actor.zone1", itemId: "upShip", clickedVal: 1 },
+        { user: playerCaller },
+      ),
+      false,
+    );
+    assert.equal(
+      await handleToggleZoneUpgradePipQuery(
+        { crewUuid: "Actor.crew1", zoneUuid: "Actor.zone1", itemId: "upZone", clickedVal: 2 },
+        { user: playerCaller },
+      ),
+      true,
+    );
+    assert.equal(zone.items.get("upZone")?.system.filledBoxes, 2);
+
+    // 5. Clock advance: linked through caller-owned Crew works, unlinked rejected
+    assert.equal(
+      await handleAdvanceClockQuery({ clockUuid: "Actor.clk2", delta: 1 }, { user: playerCaller }),
+      false,
+    );
+    assert.equal(
+      await handleAdvanceClockQuery({ clockUuid: "Actor.clk1", delta: 1 }, { user: otherPlayer }),
+      false,
+    );
+    assert.equal(
+      await handleAdvanceClockQuery({ clockUuid: "Actor.clk1", delta: 2 }, { user: playerCaller }),
+      true,
+    );
+    assert.equal(linkedClock.system.value, 3);
+  } finally {
+    g.fromUuid = prevFromUuid;
+    g.game.actors.contents.length = 0;
+    g.game.actors.contents.push(...prevContents);
   }
 });

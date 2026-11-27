@@ -289,6 +289,7 @@ declare class Actor {
   };
   sheet?: { rendered?: boolean; render(force?: boolean): void };
   isOwner: boolean;
+  testUserPermission?(user: UserDocument, permission: string | number): boolean;
   update(data: Record<string, unknown>, options?: Record<string, unknown>): Promise<Actor | undefined>;
   updateSource?(data: Record<string, unknown>): void;
   delete(options?: Record<string, unknown>): Promise<Actor | undefined>;
@@ -403,8 +404,20 @@ declare const CONFIG: {
     dataModels: Record<string, typeof foundry.abstract.TypeDataModel>;
   };
   ui: Record<string, unknown>;
-  queries?: Record<string, (data: unknown) => unknown | Promise<unknown>>;
+  queries?: Record<
+    string,
+    (data: unknown, context?: { user?: UserDocument; timeout?: number }) => unknown | Promise<unknown>
+  >;
 };
+
+interface UserDocument {
+  id: string;
+  isGM: boolean;
+  isActiveGM?: boolean;
+  active?: boolean;
+  hasPermission?(permission: string): boolean;
+  query?(name: string, data?: Record<string, unknown>): Promise<unknown>;
+}
 
 declare const game: {
   actors: {
@@ -443,16 +456,9 @@ declare const game: {
     ): void;
     get(namespace: string, key: string): unknown;
   };
-  user?: {
-    id: string;
-    isGM: boolean;
-    isActiveGM?: boolean;
-  };
+  user?: UserDocument;
   users?: {
-    activeGM?: {
-      id: string;
-      query(name: string, data?: Record<string, unknown>): Promise<unknown>;
-    } | null;
+    activeGM?: UserDocument | null;
   };
   disjunctus?: {
     importVaultData: () => Promise<unknown>;

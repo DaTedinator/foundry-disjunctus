@@ -131,8 +131,10 @@ const sceneStore: Array<{
   tokens: { contents: MockToken[] };
 }> = [];
 const settingsStore = new Map<string, unknown>();
+const warnMessages: string[] = [];
 
 export const mockState = {
+  warnMessages,
   confirmCalls,
   actorCreatePayloads,
   folderCreatePayloads,
@@ -148,13 +150,26 @@ export const mockState = {
     folderStore.length = 0;
     sceneStore.length = 0;
     settingsStore.clear();
-    const user = (globalThis as Record<string, unknown>).game as
-      | { user?: { id: string; isGM: boolean; isActiveGM?: boolean } }
+    warnMessages.length = 0;
+    const gameMock = (globalThis as Record<string, unknown>).game as
+      | {
+          user?: {
+            id: string;
+            isGM: boolean;
+            isActiveGM?: boolean;
+            hasPermission?: (permission: string) => boolean;
+          };
+          users?: { activeGM: unknown };
+        }
       | undefined;
-    if (user?.user) {
-      user.user.id = "gm-1";
-      user.user.isGM = true;
-      user.user.isActiveGM = true;
+    if (gameMock?.user) {
+      gameMock.user.id = "gm-1";
+      gameMock.user.isGM = true;
+      gameMock.user.isActiveGM = true;
+      delete gameMock.user.hasPermission;
+    }
+    if (gameMock?.users) {
+      gameMock.users.activeGM = null;
     }
   },
 };
@@ -254,6 +269,7 @@ g.game = {
     get: (ns: string, key: string) => settingsStore.get(`${ns}.${key}`),
   },
   user: { id: "gm-1", isGM: true, isActiveGM: true },
+  users: { activeGM: null as unknown },
 };
 
 g.Actor = {
@@ -295,5 +311,14 @@ g.Folder = {
 };
 
 g.Item = { createDocuments: async () => [], updateDocuments: async () => [], deleteDocuments: async () => [] };
-g.ui = { notifications: { info: () => {}, warn: () => {}, error: () => {} }, sidebar: {} };
+g.ui = {
+  notifications: {
+    info: () => {},
+    warn: (msg: string) => {
+      warnMessages.push(msg);
+    },
+    error: () => {},
+  },
+  sidebar: {},
+};
 g.fromUuid = async () => null;

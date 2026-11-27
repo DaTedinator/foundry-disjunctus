@@ -6,6 +6,7 @@ import {
 } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
 import { createCategorizedClock } from "../documents/clock.js";
+import { getClientCrossActorEditState, warnGmRequired } from "../documents/gm-queries.js";
 import {
   linkNpcToFaction,
   removeSymmetricFactionRelation,
@@ -46,6 +47,7 @@ interface FactionRelationView {
   readonly status: number;
   readonly statusLabel: string;
   readonly statusClass: string;
+  readonly relationGmOffline: boolean;
 }
 
 /**
@@ -170,6 +172,7 @@ export class FactionSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
         status,
         statusLabel: formatRelationStatus(status),
         statusClass,
+        relationGmOffline: getClientCrossActorEditState(partner) === "gm-offline",
       });
     }
 
@@ -298,6 +301,10 @@ export class FactionSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
   async _onAdjustRelationStatus(_event: Event, target: HTMLElement): Promise<void> {
     if (!this.isEditable) return;
+    if (target.classList.contains("gm-offline")) {
+      warnGmRequired();
+      return;
+    }
     const uuid =
       target.closest<HTMLElement>("[data-actor-uuid]")?.dataset.actorUuid ?? target.dataset.uuid;
     const delta = Number(target.dataset.delta ?? 0);
@@ -313,6 +320,10 @@ export class FactionSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
   async _onRemoveRelation(_event: Event, target: HTMLElement): Promise<void> {
     if (!this.isEditable) return;
+    if (target.classList.contains("gm-offline")) {
+      warnGmRequired();
+      return;
+    }
     const uuid =
       target.closest<HTMLElement>("[data-actor-uuid]")?.dataset.actorUuid ?? target.dataset.uuid;
     if (!uuid) return;

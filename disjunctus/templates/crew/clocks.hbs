@@ -23,7 +23,7 @@
                   {{/if}}
                 </span>
               </div>
-              <div class="clock-visuals interactive-clock clock-cat-{{this.category}}" data-clock-uuid="{{this.uuid}}" title="{{this.categoryLabel}} | Left-click: +1 | Right-click: -1">
+              <div class="clock-visuals interactive-clock {{#if this.gmOffline}}gm-offline{{/if}} clock-cat-{{this.category}}" data-clock-uuid="{{this.uuid}}" title="{{this.categoryLabel}} | {{#if this.gmOffline}}Requires an active GM online{{else}}Left-click: +1 | Right-click: -1{{/if}}">
                 {{> disjunctus-clock-graphic}}
               </div>
             </li>
@@ -53,7 +53,7 @@
                   {{/if}}
                 </span>
               </div>
-              <div class="clock-visuals interactive-clock clock-cat-{{this.category}}" data-clock-uuid="{{this.uuid}}" title="{{this.categoryLabel}} | Left-click: +1 | Right-click: -1">
+              <div class="clock-visuals interactive-clock {{#if this.gmOffline}}gm-offline{{/if}} clock-cat-{{this.category}}" data-clock-uuid="{{this.uuid}}" title="{{this.categoryLabel}} | {{#if this.gmOffline}}Requires an active GM online{{else}}Left-click: +1 | Right-click: -1{{/if}}">
                 {{> disjunctus-clock-graphic}}
               </div>
             </li>
@@ -90,7 +90,7 @@
                 {{/if}}
               </span>
             </div>
-            <div class="clock-visuals interactive-clock clock-cat-{{this.category}}" data-clock-uuid="{{this.uuid}}" title="{{this.categoryLabel}} | Left-click: +1 | Right-click: -1">
+            <div class="clock-visuals interactive-clock {{#if this.gmOffline}}gm-offline{{/if}} clock-cat-{{this.category}}" data-clock-uuid="{{this.uuid}}" title="{{this.categoryLabel}} | {{#if this.gmOffline}}Requires an active GM online{{else}}Left-click: +1 | Right-click: -1{{/if}}">
               {{> disjunctus-clock-graphic}}
             </div>
           </li>

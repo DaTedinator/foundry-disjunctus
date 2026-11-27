@@ -12,7 +12,12 @@
 
         <div class="zone-poc-row">
           <span class="zone-track-label">Planetary Contact</span>
-          <select class="zone-poc-select" data-zone-uuid="{{this.uuid}}" {{#unless this.isOwner}}disabled{{/unless}} aria-label="Planetary Contact for {{this.name}}">
+          <select
+            class="zone-poc-select {{#if this.zoneGmOffline}}gm-offline{{/if}}"
+            data-zone-uuid="{{this.uuid}}"
+            {{#if this.zoneGmOffline}}aria-disabled="true" title="Requires an active GM online"{{/if}}
+            aria-label="Planetary Contact for {{this.name}}"
+          >
             {{#each this.pocOptions}}
               <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
             {{/each}}
@@ -34,12 +39,12 @@
               {{#each this.heatBoxes}}
                 <button
                   type="button"
-                  class="pip-dot heat-pip {{#if this.filled}}filled{{/if}}"
+                  class="pip-dot heat-pip {{#if this.filled}}filled{{/if}} {{#if ../zoneGmOffline}}gm-offline{{/if}}"
                   data-action="setZoneTrack"
                   data-zone-uuid="{{../uuid}}"
                   data-field="heat"
                   data-value="{{this.value}}"
-                  {{#unless ../isOwner}}disabled{{/unless}}
+                  {{#if ../zoneGmOffline}}aria-disabled="true" title="Requires an active GM online"{{/if}}
                 ></button>
               {{/each}}
             </div>
@@ -54,12 +59,12 @@
               {{#each this.wantedBoxes}}
                 <button
                   type="button"
-                  class="pip-dot wanted-pip {{#if this.filled}}filled{{/if}}"
+                  class="pip-dot wanted-pip {{#if this.filled}}filled{{/if}} {{#if ../zoneGmOffline}}gm-offline{{/if}}"
                   data-action="setZoneTrack"
                   data-zone-uuid="{{../uuid}}"
                   data-field="wanted"
                   data-value="{{this.value}}"
-                  {{#unless ../isOwner}}disabled{{/unless}}
+                  {{#if ../zoneGmOffline}}aria-disabled="true" title="Requires an active GM online"{{/if}}
                 ></button>
               {{/each}}
             </div>
@@ -75,12 +80,12 @@
             {{#each this.repBoxes}}
               <button
                 type="button"
-                class="pip-dot rep-pip {{#if this.filled}}filled{{/if}}"
+                class="pip-dot rep-pip {{#if this.filled}}filled{{/if}} {{#if ../zoneGmOffline}}gm-offline{{/if}}"
                 data-action="setZoneTrack"
                 data-zone-uuid="{{../uuid}}"
                 data-field="rep"
                 data-value="{{this.value}}"
-                {{#unless ../isOwner}}disabled{{/unless}}
+                {{#if ../zoneGmOffline}}aria-disabled="true" title="Requires an active GM online"{{/if}}
               ></button>
             {{/each}}
           </div>
@@ -97,12 +102,12 @@
                       {{#each this.installBoxes}}
                         <button
                           type="button"
-                          class="pip-dot {{#if this.filled}}filled{{/if}}"
+                          class="pip-dot {{#if this.filled}}filled{{/if}} {{#if ../../zoneGmOffline}}gm-offline{{/if}}"
                           data-action="setZoneUpgradePip"
                           data-zone-uuid="{{../../uuid}}"
                           data-item-id="{{../id}}"
                           data-value="{{this.value}}"
-                          {{#unless ../../isOwner}}disabled{{/unless}}
+                          {{#if ../../zoneGmOffline}}aria-disabled="true" title="Requires an active GM online"{{/if}}
                         ></button>
                       {{/each}}
                     </div>
@@ -134,12 +139,12 @@
                       {{#each this.installBoxes}}
                         <button
                           type="button"
-                          class="pip-dot {{#if this.filled}}filled{{/if}}"
+                          class="pip-dot {{#if this.filled}}filled{{/if}} {{#if ../../zoneGmOffline}}gm-offline{{/if}}"
                           data-action="setZoneUpgradePip"
                           data-zone-uuid="{{../../uuid}}"
                           data-item-id="{{../id}}"
                           data-value="{{this.value}}"
-                          {{#unless ../../isOwner}}disabled{{/unless}}
+                          {{#if ../../zoneGmOffline}}aria-disabled="true" title="Requires an active GM online"{{/if}}
                         ></button>
                       {{/each}}
                     </div>

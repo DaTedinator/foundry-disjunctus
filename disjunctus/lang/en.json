@@ -3,14 +3,18 @@
     "Actor": {
       "character": "PC",
       "npc": "Contact",
-      "clock": "Clock"
+      "clock": "Clock",
+      "faction": "Faction",
+      "crew": "Crew",
+      "zone": "Zone"
     },
     "Item": {
       "class": "Class",
       "heritage": "Heritage",
       "ability": "Ability",
       "gear": "Gear",
-      "skill": "Skill"
+      "skill": "Skill",
+      "upgrade": "Upgrade"
     }
   },
   "DISJUNCTUS": {
