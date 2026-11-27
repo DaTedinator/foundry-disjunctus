@@ -7,9 +7,15 @@
   />
   <div class="header-fields faction-identity">
     <input type="text" class="borderless-title" name="name" value="{{actor.name}}" placeholder="Faction Name" />
-    <span class="auto-size-input" data-value="{{#if system.slug}}{{system.slug}}{{else}}Faction Slug{{/if}}">
-      <input type="text" class="faction-slug-input" name="system.slug" value="{{system.slug}}" placeholder="Faction Slug" />
-    </span>
+    {{> disjunctus-inline-edit
+      editable=editable
+      name="system.slug"
+      value=system.slug
+      placeholder="Faction Slug"
+      title="Click to edit Faction Slug"
+      containerClass="faction-slug-edit"
+      displayClass="faction-slug-display"
+    }}
   </div>
   <div class="faction-header-meta">
     <div class="faction-cat-tier">

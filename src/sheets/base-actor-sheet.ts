@@ -25,6 +25,7 @@ export const DISJUNCTUS_PARTIAL_TEMPLATES = {
   "disjunctus-relation-row": "systems/disjunctus/templates/partials/relation-row.hbs",
   "disjunctus-zone-tracks": "systems/disjunctus/templates/partials/zone-tracks.hbs",
   "disjunctus-rich-text": "systems/disjunctus/templates/partials/rich-text.hbs",
+  "disjunctus-inline-edit": "systems/disjunctus/templates/partials/inline-edit.hbs",
 } as const;
 
 /**

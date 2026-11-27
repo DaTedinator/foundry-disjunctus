@@ -52,7 +52,20 @@
     </div>
 
     <div class="header-consequences-box">
-      <input type="text" class="vice-line" name="system.vice" value="{{system.vice}}" placeholder="Vice" />
+      {{#if (or editable system.vice)}}
+        <div class="header-vice-row">
+          <strong class="header-vice-label">Vice:</strong>
+          {{> disjunctus-inline-edit
+            editable=editable
+            name="system.vice"
+            value=system.vice
+            placeholder="Add vice..."
+            title="Click to edit Vice"
+            containerClass="header-vice-edit"
+            displayClass="header-vice-display"
+          }}
+        </div>
+      {{/if}}
       {{#if system.trauma.conditions.length}}
         <div class="pills">
           <label>Trauma</label>

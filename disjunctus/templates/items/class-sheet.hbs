@@ -10,7 +10,31 @@
     />
     <div class="header-fields">
       <input type="text" class="borderless-title" name="name" value="{{item.name}}" />
-      <input type="text" class="borderless-subtitle" name="natureText" value="{{natureText}}" placeholder="nature &amp; nature" />
+      {{#if (or editable hasAnyNature)}}
+        <div class="class-natures-line">
+          {{> disjunctus-inline-edit
+            editable=editable
+            name="nature0"
+            value=natureFirst
+            placeholder="Nature 1"
+            title="Click to edit first Nature"
+            containerClass="class-nature-edit"
+            displayClass="class-nature-display"
+          }}
+          {{#if (or editable (and natureFirst natureSecond))}}
+            <span class="class-nature-amp">&amp;</span>
+          {{/if}}
+          {{> disjunctus-inline-edit
+            editable=editable
+            name="nature1"
+            value=natureSecond
+            placeholder="Nature 2"
+            title="Click to edit second Nature"
+            containerClass="class-nature-edit"
+            displayClass="class-nature-display"
+          }}
+        </div>
+      {{/if}}
     </div>
     <span class="item-type-corner">{{prettyType}}</span>
   </header>

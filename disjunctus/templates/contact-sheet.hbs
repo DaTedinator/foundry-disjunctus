@@ -8,38 +8,64 @@
     />
     <div class="header-fields">
       <input type="text" class="borderless-title" name="name" value="{{actor.name}}" placeholder="Contact Name" />
-      <div class="npc-meta-line">
-        <span class="auto-size-input" data-value="{{#if system.species}}{{system.species}}{{else}}Species{{/if}}">
-          <input type="text" class="npc-inline-input npc-species-input" name="system.species" value="{{system.species}}" placeholder="Species" />
-        </span>
-        <span class="npc-meta-bullet">•</span>
-        <span class="auto-size-input" data-value="{{#if system.slug}}{{system.slug}}{{else}}Role / Slug{{/if}}">
-          <input type="text" class="npc-inline-input npc-slug-input" name="system.slug" value="{{system.slug}}" placeholder="Role / Slug" />
-        </span>
-      </div>
-      <div class="npc-faction-line">
-        <span class="auto-size-input" data-value="{{#if factionName}}{{factionName}}{{else}}Faction{{/if}}">
-          <input
-            type="text"
-            class="npc-inline-input npc-faction-input {{#if factionLocked}}locked{{/if}}"
-            name="system.factionName"
-            value="{{factionName}}"
-            placeholder="Faction"
-            {{#if factionLocked}}readonly title="Linked Faction (edit by unlinking Faction)"{{/if}}
-          />
-        </span>
-        {{#if factionRole}}
-          {{#if factionName}}<span class="npc-meta-bullet">•</span>{{/if}}
-          {{#if (or settingsOpen (not editable))}}
-            <span class="npc-faction-role">{{factionRole}}</span>
-          {{else}}
-            <span class="inline-click-edit npc-faction-role-edit" data-placeholder="Faction Role">
-              <span class="inline-click-display npc-faction-role" role="button" tabindex="0" title="Click to edit Faction Role">{{factionRole}}</span>
-              <input type="text" class="inline-click-input" name="system.factionRole" value="{{factionRole}}" placeholder="Faction Role" hidden />
-            </span>
+      {{#if (or editable system.species system.slug)}}
+        <div class="npc-meta-line">
+          {{> disjunctus-inline-edit
+            editable=editable
+            name="system.species"
+            value=system.species
+            placeholder="Species"
+            title="Click to edit Species"
+            containerClass="npc-species-edit"
+            displayClass="npc-meta-display"
+          }}
+          {{#if (or editable (and system.species system.slug))}}
+            <span class="npc-meta-bullet">•</span>
           {{/if}}
-        {{/if}}
-      </div>
+          {{> disjunctus-inline-edit
+            editable=editable
+            name="system.slug"
+            value=system.slug
+            placeholder="Role / Slug"
+            title="Click to edit Role / Slug"
+            containerClass="npc-slug-edit"
+            displayClass="npc-meta-display"
+          }}
+        </div>
+      {{/if}}
+      {{#if (or editable factionName factionRole)}}
+        <div class="npc-faction-line">
+          {{#if factionLocked}}
+            <a class="npc-faction-display linked" data-action="openActor" data-uuid="{{factionUuid}}" title="Open {{factionName}}">{{factionName}}</a>
+          {{else}}
+            {{> disjunctus-inline-edit
+              editable=editable
+              name="system.factionName"
+              value=factionName
+              placeholder="Faction"
+              title="Click to edit Faction"
+              containerClass="npc-faction-edit"
+              displayClass="npc-faction-display"
+            }}
+          {{/if}}
+          {{#if factionRole}}
+            {{#if (or editable factionName)}}<span class="npc-meta-bullet">•</span>{{/if}}
+            {{#if (or settingsOpen (not editable))}}
+              <span class="npc-faction-role">{{factionRole}}</span>
+            {{else}}
+              {{> disjunctus-inline-edit
+                editable=editable
+                name="system.factionRole"
+                value=factionRole
+                placeholder="Faction Role"
+                title="Click to edit Faction Role"
+                containerClass="npc-faction-role-edit"
+                displayClass="npc-faction-role"
+              }}
+            {{/if}}
+          {{/if}}
+        </div>
+      {{/if}}
     </div>
     {{#if editable}}
       <div class="npc-header-right">

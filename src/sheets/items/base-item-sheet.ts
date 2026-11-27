@@ -5,7 +5,12 @@ import {
   getHeritageSystem,
   type StartingItemEntry,
 } from "../../types/system.js";
-import { removeArrayEntry, resolveWorldItem, updateArrayEntry } from "../sheet-helpers.js";
+import {
+  bindInlineClickEdits,
+  removeArrayEntry,
+  resolveWorldItem,
+  updateArrayEntry,
+} from "../sheet-helpers.js";
 
 const { HandlebarsApplicationMixin } = foundry.applications.api;
 const { ItemSheetV2 } = foundry.applications.sheets;
@@ -171,6 +176,14 @@ export abstract class BaseDisjunctusItemSheet extends HandlebarsApplicationMixin
       return;
     }
     super._onChangeForm(formConfig, event);
+  }
+
+  override async _onRender(
+    context: Record<string, unknown>,
+    options: Record<string, unknown>,
+  ): Promise<void> {
+    await super._onRender(context, options);
+    bindInlineClickEdits(this.element, this.isEditable);
   }
 
   override _processFormData(

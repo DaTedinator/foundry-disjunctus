@@ -3209,3 +3209,107 @@ test("Phase 7: Observer sheets hide edit-only state, enrich rich text safely, an
     g.fromUuid = prevFromUuid;
   }
 });
+
+test("Inline click-edit: nature0/nature1 transforms, ClassSheet nature context, ContactSheet factionUuid & partial registration", async () => {
+  assert.equal(
+    DISJUNCTUS_PARTIAL_TEMPLATES["disjunctus-inline-edit"],
+    "systems/disjunctus/templates/partials/inline-edit.hbs",
+  );
+
+  // transformItemSubmitData handles nature0/nature1 + keeps natureText backward compatible
+  const classDoc = { type: "class", system: { nature: ["Bold", "Reckless"] } };
+  const bothPayload = transformItemSubmitData(
+    { name: "Ace", nature0: " Calm ", nature1: " Focused " },
+    classDoc,
+    null,
+  );
+  assert.equal("nature0" in bothPayload, false);
+  assert.equal("nature1" in bothPayload, false);
+  assert.deepEqual((bothPayload.system as { nature: string[] }).nature, ["Calm", "Focused"]);
+
+  const partialSecond = transformItemSubmitData({ nature1: "Sharp" }, classDoc, null);
+  assert.deepEqual((partialSecond.system as { nature: string[] }).nature, ["Bold", "Sharp"]);
+
+  const clearOne = transformItemSubmitData({ nature0: "   " }, classDoc, null);
+  assert.deepEqual((clearOne.system as { nature: string[] }).nature, ["Reckless"]);
+
+  const clearBoth = transformItemSubmitData({ nature0: "", nature1: " " }, classDoc, null);
+  assert.deepEqual((clearBoth.system as { nature: string[] }).nature, []);
+
+  const legacyNature = transformItemSubmitData({ natureText: "Brave & Loyal" }, classDoc, null);
+  assert.deepEqual((legacyNature.system as { nature: string[] }).nature, ["Brave", "Loyal"]);
+
+  // ClassSheet._prepareContext exposes natureFirst, natureSecond, and hasAnyNature cleanly
+  const clsNone = new ClassSheet({
+    document: { id: "c0", name: "Blank", type: "class", isOwner: true, system: { nature: [] } },
+  });
+  const ctxNone = await clsNone._prepareContext({});
+  assert.equal(ctxNone.natureFirst, "");
+  assert.equal(ctxNone.natureSecond, "");
+  assert.equal(ctxNone.hasAnyNature, false);
+
+  const clsOne = new ClassSheet({
+    document: { id: "c1", name: "Solo", type: "class", isOwner: true, system: { nature: ["Steady"] } },
+  });
+  const ctxOne = await clsOne._prepareContext({});
+  assert.equal(ctxOne.natureFirst, "Steady");
+  assert.equal(ctxOne.natureSecond, "");
+  assert.equal(ctxOne.hasAnyNature, true);
+
+  const clsTwo = new ClassSheet({
+    document: {
+      id: "c2",
+      name: "Pair",
+      type: "class",
+      isOwner: true,
+      system: { nature: ["Clever", "Resourceful"] },
+    },
+  });
+  const ctxTwo = await clsTwo._prepareContext({});
+  assert.equal(ctxTwo.natureFirst, "Clever");
+  assert.equal(ctxTwo.natureSecond, "Resourceful");
+  assert.equal(ctxTwo.hasAnyNature, true);
+
+  // ContactSheet._prepareContext returns factionUuid when linked and "" when unlinked
+  const g = globalThis as unknown as { fromUuid: (uuid: string) => Promise<unknown> };
+  const prevFromUuid = g.fromUuid;
+  const linkedFaction = { id: "facL", uuid: "Actor.facL", name: "Black Sun", type: "faction", system: {} };
+  mockState.actorStore.push(linkedFaction);
+  g.fromUuid = async (uuid: string) => mockState.actorStore.find((a) => a.uuid === uuid) ?? null;
+
+  try {
+    const unlinkedNpc = new ContactSheet({
+      document: {
+        id: "npcU",
+        uuid: "Actor.npcU",
+        name: "Tarn",
+        type: "npc",
+        isOwner: true,
+        items: makeMockItems([]),
+        system: { factionUuid: "", factionName: "Independent" },
+      },
+    });
+    const ctxUnlinked = await unlinkedNpc._prepareContext({});
+    assert.equal(ctxUnlinked.factionLocked, false);
+    assert.equal(ctxUnlinked.factionUuid, "");
+    assert.equal(ctxUnlinked.factionName, "Independent");
+
+    const linkedNpc = new ContactSheet({
+      document: {
+        id: "npcL",
+        uuid: "Actor.npcL",
+        name: "Sola",
+        type: "npc",
+        isOwner: true,
+        items: makeMockItems([]),
+        system: { factionUuid: "Actor.facL", factionName: "Old Name" },
+      },
+    });
+    const ctxLinked = await linkedNpc._prepareContext({});
+    assert.equal(ctxLinked.factionLocked, true);
+    assert.equal(ctxLinked.factionUuid, "Actor.facL");
+    assert.equal(ctxLinked.factionName, "Black Sun");
+  } finally {
+    g.fromUuid = prevFromUuid;
+  }
+});

@@ -42,65 +42,32 @@
       user-select: none;
     }
 
-    .auto-size-input {
-      display: inline-grid;
-      align-items: center;
-      max-width: 100%;
-
-      &::after {
-        content: attr(data-value) " ";
-        grid-area: 1 / 1;
-        visibility: hidden;
-        white-space: pre;
-        padding: 0.05rem 0.15rem;
-        min-width: 2.5rem;
-      }
-
-      > input.npc-inline-input {
-        grid-area: 1 / 1;
-        width: 100%;
-        min-width: 2.5rem;
-        height: auto;
-        min-height: unset;
-        margin: 0;
-        padding: 0.05rem 0.15rem;
-        border: none;
-        border-bottom: 1px solid transparent;
-        border-radius: 0;
-        background: transparent;
-        box-shadow: none;
-        outline: none;
-        color: var(--dj-text-muted);
-
-        &:hover,
-        &:focus {
-          border-bottom-color: var(--dj-border);
-          color: var(--dj-text);
-          box-shadow: none;
-        }
-      }
-    }
-
-    .auto-size-input:has(.npc-species-input),
-    .auto-size-input:has(.npc-slug-input),
-    .npc-species-input,
-    .npc-slug-input {
+    .npc-species-edit,
+    .npc-slug-edit,
+    .npc-meta-display {
       font-family: var(--dj-font-body);
       font-size: 0.9rem;
       font-style: italic;
+      color: var(--dj-text-muted);
     }
 
-    .auto-size-input:has(.npc-faction-input),
-    .npc-faction-input {
+    .npc-faction-edit,
+    .npc-faction-display {
       font-family: var(--dj-font-mono);
       font-size: 0.8rem;
       font-style: normal;
+      color: var(--dj-text-muted);
     }
 
-    .npc-faction-input.locked {
+    .npc-faction-display.linked {
       color: var(--dj-text);
-      border-bottom-color: var(--dj-accent);
-      cursor: default;
+      border-bottom: 1px solid var(--dj-accent);
+      padding: 0.05rem 0.15rem;
+      cursor: pointer;
+
+      &:hover {
+        color: var(--dj-link-hover);
+      }
     }
 
     .npc-faction-role {

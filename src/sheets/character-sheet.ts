@@ -420,7 +420,6 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
     await super._onRender(context, options);
 
     this.bindCommonEnhancements(this.element, {
-      bindInlineEdits: false,
       bindItemContextMenu: true,
     });
 

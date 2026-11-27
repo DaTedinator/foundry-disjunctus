@@ -21,6 +21,26 @@
     flex: 1;
     overflow: hidden;
 
+    .header-vice-row {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 0.25rem;
+      font-size: 0.92rem;
+
+      .header-vice-label {
+        font-weight: 700;
+        color: var(--dj-text);
+      }
+
+      .header-vice-edit,
+      .header-vice-display {
+        font-family: var(--dj-font-body);
+        font-size: 0.92rem;
+        color: var(--dj-text);
+      }
+    }
+
     .pills {
       label {
         font-family: var(--dj-font-display);

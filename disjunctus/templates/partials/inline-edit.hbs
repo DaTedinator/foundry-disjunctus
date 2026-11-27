@@ -1,0 +1,20 @@
+{{#if editable}}
+  <span class="inline-click-edit {{#if containerClass}}{{containerClass}}{{/if}}" data-placeholder="{{placeholder}}">
+    <span
+      class="inline-click-display {{#if displayClass}}{{displayClass}}{{/if}} {{#unless value}}muted{{/unless}}"
+      role="button"
+      tabindex="0"
+      title="{{#if title}}{{title}}{{else}}Click to edit{{/if}}"
+    >{{#if displayText}}{{displayText}}{{else if value}}{{value}}{{else}}{{placeholder}}{{/if}}</span>
+    <input
+      type="text"
+      class="inline-click-input {{#if inputClass}}{{inputClass}}{{/if}}"
+      name="{{name}}"
+      value="{{value}}"
+      placeholder="{{placeholder}}"
+      hidden
+    />
+  </span>
+{{else if (or displayText value)}}
+  <span class="{{#if displayClass}}{{displayClass}}{{/if}}">{{#if displayText}}{{displayText}}{{else}}{{value}}{{/if}}</span>
+{{/if}}

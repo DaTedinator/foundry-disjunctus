@@ -113,9 +113,16 @@ export class ClassSheet extends BaseDisjunctusItemSheet {
         }
       : null;
 
+    const natureFirst = sys.nature[0] ?? "";
+    const natureSecond = sys.nature[1] ?? "";
+    const hasAnyNature = Boolean(natureFirst.trim() || natureSecond.trim());
+
     return {
       ...this.prepareBaseContext(),
       natureText: sys.nature.join(" & "),
+      natureFirst,
+      natureSecond,
+      hasAnyNature,
       classMainAttributes: this.#buildClassMainAttributes(),
       activeClassTab: this.#activeClassTab,
       isClassMainTab: this.#activeClassTab === "main",

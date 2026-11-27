@@ -7,8 +7,14 @@
   />
   <div class="header-fields">
     <input type="text" class="borderless-title" name="name" value="{{actor.name}}" placeholder="Zone Name" />
-    <span class="auto-size-input" data-value="{{#if system.location}}{{system.location}}{{else}}Location{{/if}}">
-      <input type="text" class="zone-location-input" name="system.location" value="{{system.location}}" placeholder="Location (Sector / System)" />
-    </span>
+    {{> disjunctus-inline-edit
+      editable=editable
+      name="system.location"
+      value=system.location
+      placeholder="Location (Sector / System)"
+      title="Click to edit Location"
+      containerClass="zone-location-edit"
+      displayClass="zone-location-display"
+    }}
   </div>
 </header>

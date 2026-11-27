@@ -73,17 +73,12 @@
       gap: 0.15rem;
     }
 
-    .faction-slug-input {
+    .faction-slug-edit,
+    .faction-slug-display {
       font-family: var(--dj-font-body);
       font-size: 0.9rem;
       font-style: italic;
       color: var(--dj-text-muted);
-      border: none;
-      border-bottom: 1px solid transparent;
-      background: transparent;
-      padding: 0.05rem 0.15rem;
-      height: auto;
-      min-height: unset;
     }
 
     .faction-header-meta {
@@ -154,16 +149,11 @@
       gap: 0.15rem;
     }
 
-    .zone-location-input {
+    .zone-location-edit,
+    .zone-location-display {
       font-family: var(--dj-font-mono);
       font-size: 0.84rem;
       color: var(--dj-text-muted);
-      border: none;
-      border-bottom: 1px solid transparent;
-      background: transparent;
-      padding: 0.05rem 0.15rem;
-      height: auto;
-      min-height: unset;
     }
   }
 
@@ -213,6 +203,29 @@
       font-size: 0.72rem;
       text-transform: uppercase;
       letter-spacing: 0.04em;
+      color: var(--dj-text-muted);
+    }
+
+    .ship-name-edit,
+    .ship-name-display {
+      font-family: var(--dj-font-display);
+      font-size: 1.25rem;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      color: var(--dj-text);
+    }
+
+    .ship-class-edit,
+    .ship-class-display {
+      font-family: var(--dj-font-body);
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: var(--dj-text);
+    }
+
+    .ship-id-display.muted {
+      font-weight: 400;
+      font-style: italic;
       color: var(--dj-text-muted);
     }
   }

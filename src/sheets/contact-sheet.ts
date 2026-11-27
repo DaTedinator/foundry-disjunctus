@@ -94,6 +94,7 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
     const rawFactionUuid = sys.factionUuid.trim();
     const linkedFaction = rawFactionUuid ? await fromUuid(rawFactionUuid) : null;
     const factionLocked = Boolean(linkedFaction);
+    const factionUuid = linkedFaction ? linkedFaction.uuid : "";
     const factionName = linkedFaction ? linkedFaction.name : sys.factionName;
 
     const linkedClocks = await resolveLinkedClocks(sys.clocks);
@@ -110,6 +111,7 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
       descriptionField,
       notesField,
       factionName,
+      factionUuid,
       factionLocked,
       factionRole,
       isContact: sys.isContact,

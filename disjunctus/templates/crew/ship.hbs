@@ -1,15 +1,37 @@
 <section class="tab sheet-body {{#if tabs.ship.active}}active{{/if}}" data-group="primary" data-tab="ship">
   <section class="crew-ship-stack">
-    <div class="ship-identity-row">
-      <label class="ship-id-field">
-        <span class="ship-id-label">Ship Name</span>
-        <input type="text" class="borderless-subtitle" name="system.shipName" value="{{system.shipName}}" placeholder="Ship Name" />
-      </label>
-      <label class="ship-id-field">
-        <span class="ship-id-label">Ship Class</span>
-        <input type="text" class="borderless-subtitle" name="system.shipClass" value="{{system.shipClass}}" placeholder="Ship Class (e.g., Heavy Freighter)" />
-      </label>
-    </div>
+    {{#if (or editable system.shipName system.shipClass)}}
+      <div class="ship-identity-row">
+        {{#if (or editable system.shipName)}}
+          <div class="ship-id-field">
+            <span class="ship-id-label">Ship Name</span>
+            {{> disjunctus-inline-edit
+              editable=editable
+              name="system.shipName"
+              value=system.shipName
+              placeholder="Unnamed Ship"
+              title="Click to edit Ship Name"
+              containerClass="ship-id-edit ship-name-edit"
+              displayClass="ship-id-display ship-name-display"
+            }}
+          </div>
+        {{/if}}
+        {{#if (or editable system.shipClass)}}
+          <div class="ship-id-field">
+            <span class="ship-id-label">Ship Class</span>
+            {{> disjunctus-inline-edit
+              editable=editable
+              name="system.shipClass"
+              value=system.shipClass
+              placeholder="Ship Class (e.g., Heavy Freighter)"
+              title="Click to edit Ship Class"
+              containerClass="ship-id-edit ship-class-edit"
+              displayClass="ship-id-display ship-class-display"
+            }}
+          </div>
+        {{/if}}
+      </div>
+    {{/if}}
 
     <div class="ship-upgrades-grid">
       {{#each shipUpgradeGroups}}
