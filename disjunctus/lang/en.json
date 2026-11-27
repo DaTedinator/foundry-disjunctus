@@ -1,0 +1,45 @@
+{
+  "TYPES": {
+    "Actor": {
+      "character": "PC",
+      "npc": "Contact",
+      "clock": "Clock"
+    },
+    "Item": {
+      "class": "Class",
+      "heritage": "Heritage",
+      "ability": "Ability",
+      "gear": "Gear",
+      "skill": "Skill"
+    }
+  },
+  "DISJUNCTUS": {
+    "SystemTitle": "Disjunctus — Star Wars: Blades in the Dark (Deep Cuts)",
+    "Attributes": {
+      "insight": "Insight",
+      "prowess": "Prowess",
+      "resolve": "Resolve"
+    },
+    "Actions": {
+      "doctor": "Doctor",
+      "investigate": "Investigate",
+      "network": "Network",
+      "repair": "Repair",
+      "slice": "Slice",
+      "hunt": "Hunt",
+      "pilot": "Pilot",
+      "prowl": "Prowl",
+      "skirmish": "Skirmish",
+      "wreck": "Wreck",
+      "clash": "Clash",
+      "conceal": "Conceal",
+      "persuade": "Persuade",
+      "provoke": "Provoke",
+      "rush": "Rush"
+    },
+    "Tabs": {
+      "Clocks": "Clocks",
+      "Settings": "Settings"
+    }
+  }
+}

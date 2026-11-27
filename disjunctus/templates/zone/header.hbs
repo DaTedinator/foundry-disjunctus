@@ -1,0 +1,9 @@
+<header class="sheet-header zone-header">
+  <img class="portrait-2-3 clickable" src="{{actor.img}}" alt="{{actor.name}}" data-action="editImage" data-edit="img" title="Click to change Zone image" />
+  <div class="header-fields">
+    <input type="text" class="borderless-title" name="name" value="{{actor.name}}" placeholder="Zone Name" />
+    <span class="auto-size-input" data-value="{{#if system.location}}{{system.location}}{{else}}Location{{/if}}">
+      <input type="text" class="zone-location-input" name="system.location" value="{{system.location}}" placeholder="Location (Sector / System)" />
+    </span>
+  </div>
+</header>

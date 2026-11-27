@@ -1,0 +1,249 @@
+<section class="tab sheet-body {{#if tabs.main.active}}active{{/if}} {{#if system.tempted}}is-tempted{{/if}}" data-group="primary" data-tab="main">
+  <section class="attributes-grid">
+    {{#each attributes}}
+      <div class="attribute-column">
+        <header class="attribute-header">
+          <a data-action="rollAttribute" data-attribute="{{this.key}}">{{this.displayName}}</a>
+          <button type="button" class="icon-btn-subtle" data-action="editAttribute" data-attribute="{{this.key}}" title="Edit Attribute"><i class="fas fa-pen"></i></button>
+        </header>
+
+        <ul class="actions-list">
+          {{#each this.actions}}
+            <li class="action-row">
+              <a class="action-name" data-action="rollAction" data-attribute="{{../key}}" data-action-key="{{this.key}}">{{this.label}}</a>
+              <span class="pip-row">
+                {{#each this.normalBoxes}}
+                  <button type="button" class="pip-dot {{#if this.filled}}filled{{/if}}" data-action="setPip" data-attribute="{{../../key}}" data-action-key="{{../key}}" data-value="{{this.value}}"></button>
+                {{/each}}
+              </span>
+              {{#if ../../forceSensitive}}
+                <span class="pip-row force-pips">
+                  {{#each this.forceBoxes}}
+                    <button type="button" class="pip-dot force {{#if this.filled}}filled{{/if}}" data-action="setForcePip" data-attribute="{{../../key}}" data-action-key="{{../key}}" data-value="{{this.value}}"></button>
+                  {{/each}}
+                </span>
+              {{/if}}
+            </li>
+          {{/each}}
+
+          {{#each this.bonusRows}}
+            <li class="action-row bonus-row">
+              <span class="action-name">&nbsp;</span>
+              <span class="pip-row">
+                <span class="pip-dot filled"></span>
+                {{#unless @root.forceSensitive}}
+                  <span class="pip-dot spacer"></span>
+                  <span class="pip-dot spacer"></span>
+                {{else}}
+                  <span class="pip-dot spacer"></span>
+                {{/unless}}
+              </span>
+              {{#if @root.forceSensitive}}
+                <span class="pip-row force-pips">
+                  <span class="pip-dot spacer"></span>
+                  {{#if @root.system.actualized}}<span class="pip-dot spacer"></span>{{/if}}
+                </span>
+              {{/if}}
+            </li>
+          {{/each}}
+        </ul>
+      </div>
+    {{/each}}
+  </section>
+
+  <section class="stress-section">
+    <div class="stress-and-temptation">
+      <div class="stress-bar">
+        <span class="section-label">Stress</span>
+        {{#each stressBoxes}}
+          <button type="button" class="stress-pip {{#if this.filled}}filled{{/if}}" data-action="setStress" data-value="{{this.value}}"></button>
+        {{/each}}
+      </div>
+      {{#unless system.actualized}}
+        <label class="tempted-toggle">
+          <input type="checkbox" name="system.tempted" {{#if system.tempted}}checked{{/if}} />
+          Tempted
+        </label>
+      {{/unless}}
+    </div>
+    <div class="trauma">
+      <div class="trauma-bar">
+        <button type="button" class="section-label trauma-header-btn" data-action="addTraumaCondition" title="Add or Remove Trauma">Trauma</button>
+        {{#each traumaBoxes}}
+          <button type="button" class="trauma-pip {{#if this.filled}}filled{{/if}}" data-action="addTraumaCondition" title="Manage Trauma"></button>
+        {{/each}}
+      </div>
+      <div class="trauma-options-row">
+        {{#each traumaOptions}}
+          {{#if this.active}}
+            <button
+              type="button"
+              class="trauma-option active"
+              data-action="invokeTrauma"
+              data-condition="{{this.label}}"
+              title="Invoke Trauma (+1 XP)"
+            >{{this.label}}</button>
+          {{else}}
+            <span class="trauma-option">{{this.label}}</span>
+          {{/if}}
+        {{/each}}
+      </div>
+    </div>
+  </section>
+
+  <section class="harm-section">
+    <header class="section-bar-header">
+      <h3 class="section-bar-title">Harm</h3>
+      <button type="button" class="section-bar-btn" data-action="addHarm" title="Add Harm">New Harm</button>
+    </header>
+    {{#if harmEntries.length}}
+      <ul class="harm-list">
+        {{#each harmEntries}}
+          <li class="harm-row {{#if this.toughedOut}}toughed-out{{/if}}" data-harm-index="{{this.index}}" title="Right-click to edit">
+            <div class="harm-main-line">
+              <span class="harm-level">L{{this.level}}</span>
+              <span class="harm-label">{{this.label}}</span>
+              <button type="button" class="subtle-x" data-action="deleteHarm" data-index="{{this.index}}">×</button>
+            </div>
+            <div class="harm-sub-actions">
+              <button type="button" class="harm-sub-btn" data-action="invokeHarm" data-index="{{this.index}}" title="Invoke Harm (+1 XP)">Invoke</button>
+              <button type="button" class="harm-sub-btn {{#if this.toughedOut}}active{{/if}}" data-action="toggleHarmTough" data-index="{{this.index}}" title="Toggle Tough Out">{{#if this.toughedOut}}Toughed Out{{else}}Tough Out{{/if}}</button>
+            </div>
+          </li>
+        {{/each}}
+      </ul>
+    {{/if}}
+    <div class="healing-track-row">
+      <span class="muted">Healing</span>
+      <div class="clock-track healing-track">
+        {{#each healingTrack}}
+          <button type="button" class="track-segment {{#if this.filled}}filled{{/if}}" data-action="setHealing" data-value="{{this.value}}"></button>
+        {{/each}}
+      </div>
+    </div>
+  </section>
+
+  <section class="armor-section">
+    <span class="armor-heading">Armor</span>
+    <ul class="armor-inline-list">
+      {{#each armorEntries}}
+        <li class="armor-entry {{#if this.used}}used{{/if}}">
+          <button type="button" class="pip-dot armor-pip {{#if this.used}}filled{{/if}}" data-action="toggleArmor" data-index="{{this.index}}"></button>
+          <span class="armor-label">{{this.label}}</span>
+          <button type="button" class="subtle-x" data-action="deleteArmor" data-index="{{this.index}}" title="Remove Armor">×</button>
+        </li>
+      {{/each}}
+    </ul>
+    <button type="button" class="icon-btn-subtle add-armor-btn" data-action="addArmor" title="Add Armor"><i class="fas fa-plus"></i></button>
+  </section>
+
+  <div class="gear-wealth-container">
+    <div class="gear-wealth-layout">
+      <section class="gear-section">
+        <header class="section-bar-header">
+          <h3 class="section-bar-title">
+            Gear — Load: {{derived.carriedLoad}}{{#if maxLoad}} / {{maxLoad}}{{/if}}
+          </h3>
+          <button type="button" class="section-bar-btn" data-action="clearLoad">Clear Load</button>
+        </header>
+
+        {{#if skillAndMinorPowers.length}}
+          <div class="skills-block">
+            <h4 class="load-tier-header">Skills &amp; Force Skills</h4>
+            <button type="button" class="icon-btn-subtle add-gear-btn" data-action="createGear" data-skill="true">+ New Skill</button>
+            <ul class="skills-grid">
+              {{#each skillAndMinorPowers}}
+                <li data-item-id="{{this.id}}">
+                  <div class="gear-row">
+                    <span class="gear-name {{#if this.isForcePower}}force-serif{{/if}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.displayName}}</span>
+                    <button type="button" class="subtle-x" data-action="deleteItem">×</button>
+                  </div>
+                </li>
+              {{/each}}
+            </ul>
+          </div>
+        {{/if}}
+
+        <div class="gear-columns cols-2">
+          <div class="gear-group">
+            <h4 class="load-tier-header">
+              <label>
+                <input type="checkbox" data-action="selectLoad" data-load="discreet" {{#if isDiscreet}}checked{{/if}} />
+                Discreet
+              </label>
+              <input type="number" class="load-limit" name="system.load.discreetMax" value="{{discreetMax}}" min="0" />
+            </h4>
+            <button type="button" class="icon-btn-subtle add-gear-btn" data-action="createGear" data-load="1">+ New Light Item</button>
+            <ul class="gear-list">
+              {{#each discreetGear}}
+                <li data-item-id="{{this.id}}">
+                  <div class="gear-row">
+                    {{#if this.isZeroLoad}}
+                      <input type="checkbox" checked disabled data-tooltip="0-Load (Always available)" />
+                    {{else}}
+                      <input type="checkbox" data-action="toggleCarried" {{#if this.carried}}checked{{/if}} />
+                    {{/if}}
+                    <span class="gear-name {{#if this.isZeroLoad}}zero-load{{/if}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</span>
+                    <button type="button" class="subtle-x" data-action="deleteItem">×</button>
+                  </div>
+                </li>
+              {{/each}}
+            </ul>
+          </div>
+
+          <div class="gear-group {{#if isDiscreet}}load-dimmed{{/if}}">
+            <h4 class="load-tier-header">
+              <label>
+                <input type="checkbox" data-action="selectLoad" data-load="conspicuous" {{#if isConspicuous}}checked{{/if}} />
+                Conspicuous
+              </label>
+              <input type="number" class="load-limit" name="system.load.conspicuousMax" value="{{conspicuousMax}}" min="0" />
+            </h4>
+            <button type="button" class="icon-btn-subtle add-gear-btn" data-action="createGear" data-load="2">+ New Heavy Item</button>
+            <ul class="gear-list">
+              {{#each conspicuousGear}}
+                <li data-item-id="{{this.id}}" class="{{#if (and ../isDiscreet (not this.carried))}}dimmed-item{{/if}}">
+                  <div class="gear-row">
+                    <span class="double-check">
+                      <input type="checkbox" data-action="toggleCarried" {{#if this.carried}}checked{{/if}} />
+                      <input type="checkbox" data-action="toggleCarried" {{#if this.carried}}checked{{/if}} />
+                    </span>
+                    <span class="gear-name" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</span>
+                    <button type="button" class="subtle-x" data-action="deleteItem">×</button>
+                  </div>
+                </li>
+              {{/each}}
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="coin-stash-section">
+        <div class="coin-column">
+          <strong class="section-label">Coin</strong>
+          <div class="coin-boxes">
+            {{#each coinBoxes}}
+              <input type="checkbox" data-action="toggleCoin" {{#if this.checked}}checked{{/if}} />
+            {{/each}}
+          </div>
+        </div>
+
+        <div class="stash-column">
+          <strong class="stash-title section-label">Stash</strong>
+          <div class="stash-grid">
+            {{#each stashBoxes}}
+              <input
+                type="checkbox"
+                class="stash-box {{#if this.isLifestyleCol}}lifestyle-col{{/if}}"
+                data-action="setStash"
+                data-value="{{this.value}}"
+                {{#if this.checked}}checked{{/if}}
+              />
+            {{/each}}
+          </div>
+          <a class="lifestyle-header" data-action="rollLifestyle">Lifestyle ({{derived.lifestyle}}d)</a>
+        </div>
+      </section>
+    </div>
+  </div>
+</section>

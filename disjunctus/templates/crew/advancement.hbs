@@ -1,0 +1,44 @@
+<section class="tab sheet-body {{#if tabs.advancement.active}}active{{/if}}" data-group="primary" data-tab="advancement">
+  <section class="crew-advancement-stack">
+    <div class="dt-advancement-block">
+      <header class="section-bar-header">
+        <h3 class="section-bar-title">Advancement</h3>
+        <button type="button" class="section-bar-btn" data-action="applyXp" {{#unless hasPendingXpEvents}}disabled{{/unless}}>Apply XP</button>
+      </header>
+      <ul class="dt-triggers-list">
+        {{#each triggers}}
+          <li class="dt-trigger-item">
+            <div class="dt-trigger-head">
+              <span class="dt-trigger-label">{{this.label}}</span>
+              <button type="button" class="icon-btn-subtle dt-trigger-add" data-action="addXpEvent" data-index="{{this.index}}" title="Log Trigger Event">+</button>
+            </div>
+            {{#if this.events.length}}
+              <ul class="dt-trigger-events">
+                {{#each this.events}}
+                  <li>
+                    <span>{{this}}</span>
+                    <button type="button" class="subtle-x" data-action="removeXpEvent" data-trigger-index="{{../index}}" data-event-index="{{@index}}" title="Remove Event">×</button>
+                  </li>
+                {{/each}}
+              </ul>
+            {{/if}}
+          </li>
+        {{/each}}
+      </ul>
+    </div>
+
+    <div class="crew-level-bar">
+      <div class="dt-train-stats">
+        <span>Level: <strong>{{level}}</strong></span>
+        <span class="dt-work-sep">|</span>
+        <span>XP: <strong>{{xp}}/{{xpPerLevel}}</strong></span>
+      </div>
+      <button type="button" class="section-bar-btn" data-action="train" {{#unless readyToLevel}}disabled{{/unless}}>Level Up (-{{xpPerLevel}} XP)</button>
+    </div>
+
+    <div class="form-group">
+      <h3 class="section-bar-label">Notes</h3>
+      <prose-mirror class="content-sized" name="system.notes" value="{{system.notes}}" toggled>{{{system.notes}}}</prose-mirror>
+    </div>
+  </section>
+</section>

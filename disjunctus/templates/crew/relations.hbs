@@ -1,0 +1,110 @@
+<section class="tab sheet-body {{#if tabs.relations.active}}active{{/if}}" data-group="primary" data-tab="relations">
+  <div class="crew-relations-stack">
+    <div class="crew-relations-top-grid">
+      <div class="crew-rel-section">
+        <h3 class="section-bar-label">Crew Members</h3>
+        <ul class="actor-link-list">
+          {{#each crewMembers}}
+            <li class="actor-link-row" data-actor-uuid="{{this.uuid}}">
+              <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+              <div class="actor-link-info">
+                <a data-action="openActor"><strong>{{this.name}}</strong></a>
+                <small class="muted">{{this.playbookLabel}}</small>
+              </div>
+              {{#if this.canEditPc}}
+                <button type="button" class="icon-btn-subtle" data-action="unlinkCrewMember" title="Remove from Crew"><i class="fas fa-unlink"></i></button>
+              {{/if}}
+            </li>
+          {{else}}
+            <li class="muted">Drop Character Actors here (or drop Crew onto a Character sheet).</li>
+          {{/each}}
+        </ul>
+      </div>
+
+      <div class="crew-rel-section">
+        <h3 class="section-bar-label">Cohorts</h3>
+        <ul class="actor-link-list">
+          {{#each cohorts}}
+            <li class="actor-link-row cohort-rel-row" data-actor-uuid="{{this.uuid}}">
+              <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+              <div class="actor-link-info">
+                <a data-action="openActor"><strong>{{this.name}}</strong></a>
+                <small class="muted">{{this.kindLabel}}{{#if this.cohortType}} • {{this.cohortType}}{{/if}}</small>
+              </div>
+              <div class="cohort-pips-mini">
+                <span class="cohort-pips-label">Harm</span>
+                <span class="pip-row">
+                  {{#each this.harmBoxes}}
+                    <button
+                      type="button"
+                      class="pip-dot harm-pip {{#if this.filled}}filled{{/if}}"
+                      data-action="setCohortHarm"
+                      data-npc-uuid="{{../uuid}}"
+                      data-value="{{this.value}}"
+                      {{#unless ../isOwner}}disabled{{/unless}}
+                    ></button>
+                  {{/each}}
+                </span>
+                <span class="cohort-pips-label">Armor</span>
+                <span class="pip-row">
+                  <button
+                    type="button"
+                    class="pip-dot {{#if this.cohortArmor}}filled{{/if}}"
+                    data-action="toggleCohortArmor"
+                    data-npc-uuid="{{this.uuid}}"
+                    {{#unless this.isOwner}}disabled{{/unless}}
+                  ></button>
+                </span>
+              </div>
+              <button type="button" class="icon-btn-subtle" data-action="unlinkContact" title="Unlink Cohort"><i class="fas fa-unlink"></i></button>
+            </li>
+          {{else}}
+            <li class="muted">Drop NPC Actors marked as Cohort here.</li>
+          {{/each}}
+        </ul>
+      </div>
+    </div>
+
+    <div class="crew-rel-section">
+      <h3 class="section-bar-label">Contacts</h3>
+      <ul class="contacts-list">
+        {{#each contacts}}
+          <li class="contact-row" data-contact-uuid="{{this.uuid}}">
+            <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+            <div class="contact-identity">
+              <a data-action="openActor"><strong>{{this.name}}</strong></a>
+              <small class="muted contact-slug">{{this.slug}}</small>
+            </div>
+            <button type="button" class="standing-btn icon-btn-subtle {{this.standingClass}}" data-action="cycleContactStanding" data-standing="{{this.standing}}" title="Cycle Standing">{{this.standingSymbol}}</button>
+            <button type="button" class="icon-btn-subtle" data-action="unlinkContact" title="Unlink Contact"><i class="fas fa-unlink"></i></button>
+          </li>
+        {{else}}
+          <li class="muted">Drop Contact NPCs here.</li>
+        {{/each}}
+      </ul>
+    </div>
+
+    <div class="crew-rel-section">
+      <h3 class="section-bar-label">Factions</h3>
+      <ul class="actor-link-list">
+        {{#each factionRelations}}
+          <li class="actor-link-row" data-actor-uuid="{{this.uuid}}">
+            <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+            <div class="actor-link-info">
+              <a data-action="openActor"><strong>{{this.name}}</strong></a>
+              <small class="muted">{{this.meta}}</small>
+            </div>
+            <div class="relation-status-controls">
+              <button type="button" class="icon-btn-subtle" data-action="adjustRelationStatus" data-delta="-1" data-status="{{this.status}}" title="Decrease Status">-</button>
+              <span class="relation-status-badge {{this.statusClass}}">{{this.statusLabel}}</span>
+              <button type="button" class="icon-btn-subtle" data-action="adjustRelationStatus" data-delta="1" data-status="{{this.status}}" title="Increase Status">+</button>
+            </div>
+            <button type="button" class="icon-btn-subtle" data-action="removeRelation" title="Remove Relation"><i class="fas fa-unlink"></i></button>
+          </li>
+        {{else}}
+          <li class="muted">Drop Faction Actors here to track Crew Standing (-3 to +3).</li>
+        {{/each}}
+      </ul>
+    </div>
+  </div>
+</section>

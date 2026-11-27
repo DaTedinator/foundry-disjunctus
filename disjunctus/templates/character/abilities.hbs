@@ -1,0 +1,19 @@
+<section class="tab sheet-body {{#if tabs.abilities.active}}active{{/if}}" data-group="primary" data-tab="abilities">
+  <section class="abilities-stack">
+    <h3 class="section-bar-label">{{#if forceSensitive}}Abilities &amp; Force Powers{{else}}Abilities{{/if}}</h3>
+    <ul class="ability-list">
+      {{#each abilities}}
+        <li data-item-id="{{this.id}}">
+          <div class="ability-header">
+            <strong class="ability-title {{#if this.isForcePower}}force-serif{{/if}}">{{this.name}}</strong>
+            <span class="muted ability-meta">({{this.category}})</span>
+            <button type="button" class="subtle-x" data-action="deleteItem" title="Remove">×</button>
+          </div>
+          <div class="ability-summary">{{{this.summary}}}</div>
+        </li>
+      {{else}}
+        <li class="muted">No abilities yet.</li>
+      {{/each}}
+    </ul>
+  </section>
+</section>

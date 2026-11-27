@@ -1,0 +1,476 @@
+/**
+ * Narrow TypeScript declarations for Foundry VTT V14 globals used by Disjunctus.
+ * Keeps strict mode happy without resorting to `any`.
+ */
+
+declare namespace foundry {
+  namespace data {
+    namespace fields {
+      interface DataFieldOptions<T = unknown> {
+        required?: boolean;
+        nullable?: boolean;
+        initial?: T | (() => T);
+        label?: string;
+        hint?: string;
+        choices?: readonly unknown[] | Record<string, string>;
+        min?: number;
+        max?: number;
+        integer?: boolean;
+        positive?: boolean;
+        blank?: boolean;
+      }
+
+      class DataField<T = unknown> {
+        constructor(options?: DataFieldOptions<T>);
+      }
+
+      class StringField<T extends string = string> extends DataField<T> {
+        constructor(options?: DataFieldOptions<T>);
+      }
+
+      class HTMLField extends DataField<string> {
+        constructor(options?: DataFieldOptions<string>);
+      }
+
+      class NumberField<T extends number = number> extends DataField<T> {
+        constructor(options?: DataFieldOptions<T>);
+      }
+
+      class BooleanField extends DataField<boolean> {
+        constructor(options?: DataFieldOptions<boolean>);
+      }
+
+      class DocumentUUIDField extends DataField<string> {
+        constructor(options?: DataFieldOptions<string> & { type?: string });
+      }
+
+      class ArrayField<TElement extends DataField<unknown>> extends DataField<unknown[]> {
+        constructor(element: TElement, options?: DataFieldOptions<unknown[]>);
+      }
+
+      class SchemaField<TSchema extends Record<string, DataField<unknown>>> extends DataField<
+        Record<string, unknown>
+      > {
+        constructor(fields: TSchema, options?: DataFieldOptions<Record<string, unknown>>);
+      }
+    }
+  }
+
+  namespace abstract {
+    abstract class TypeDataModel<TSchema extends Record<string, unknown> = Record<string, unknown>> {
+      static defineSchema(): Record<string, foundry.data.fields.DataField<unknown>>;
+      static migrateData(source: Record<string, unknown>): Record<string, unknown>;
+      prepareBaseData(): void;
+      prepareDerivedData(): void;
+      readonly parent?: Actor | Item;
+    }
+  }
+
+  namespace utils {
+    function getProperty(object: unknown, key: string): unknown;
+    function duplicate<T>(original: T): T;
+    function randomID(length?: number): string;
+  }
+
+  namespace applications {
+    namespace api {
+      interface ApplicationTab {
+        readonly id: string;
+        readonly group: string;
+        readonly label?: string;
+        readonly active: boolean;
+        readonly cssClass?: string;
+      }
+
+      interface ApplicationTabsConfiguration {
+        readonly tabs: ReadonlyArray<{
+          readonly id: string;
+          readonly label?: string;
+          readonly cssClass?: string;
+        }>;
+        readonly initial?: string;
+        readonly labelPrefix?: string;
+      }
+
+      interface ApplicationConfiguration {
+        id?: string;
+        classes?: string[];
+        tag?: string;
+        window?: {
+          title?: string;
+          resizable?: boolean;
+        };
+        position?: {
+          width?: number | "auto";
+          height?: number | "auto";
+        };
+        form?: {
+          handler?: unknown;
+          submitOnChange?: boolean;
+          closeOnSubmit?: boolean;
+        };
+        actions?: Record<string, (this: unknown, event: Event, target: HTMLElement) => void | Promise<void>>;
+      }
+
+      class ApplicationV2 {
+        static TABS?: Record<string, ApplicationTabsConfiguration>;
+        constructor(options?: Record<string, unknown>);
+        readonly element: HTMLElement;
+        readonly rendered?: boolean;
+        readonly state?: number;
+        tabGroups?: Record<string, string>;
+        render(options?: Record<string, unknown> | boolean): Promise<this>;
+        close(options?: Record<string, unknown>): Promise<this>;
+        _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>>;
+        _prepareTabs(group: string): Record<string, ApplicationTab>;
+        _onRender(context: Record<string, unknown>, options: Record<string, unknown>): void | Promise<void>;
+        _onChangeForm(formConfig: unknown, event: Event): void;
+      }
+
+      class DocumentSheetV2 extends ApplicationV2 {
+        readonly document: Actor | Item;
+        readonly isEditable: boolean;
+        _processFormData(
+          event: Event | null,
+          form: HTMLFormElement,
+          formData: foundry.applications.ux.FormDataExtended,
+        ): Record<string, unknown>;
+        _processSubmitData(
+          event: Event | null,
+          form: HTMLFormElement,
+          submitData: Record<string, unknown>,
+          options?: Record<string, unknown>,
+        ): Promise<unknown>;
+      }
+
+      function HandlebarsApplicationMixin<TBase extends new (...args: never[]) => ApplicationV2>(
+        Base: TBase,
+      ): TBase & {
+        PARTS: Record<
+          string,
+          { template: string; scrollable?: string[]; classes?: string[]; id?: string }
+        >;
+      };
+
+      class DialogV2 {
+        static wait(config: {
+          window?: { title?: string };
+          content: string;
+          buttons: Array<{
+            action: string;
+            label: string;
+            default?: boolean;
+            callback?: (event: Event, button: HTMLButtonElement, dialog: { element: HTMLElement }) => unknown;
+          }>;
+          render?: (event: Event, dialog: { element: HTMLElement }) => void;
+          rejectClose?: boolean;
+        }): Promise<unknown>;
+
+        static confirm(config: {
+          window?: { title?: string };
+          content: string;
+          rejectClose?: boolean;
+        }): Promise<boolean | null>;
+      }
+    }
+
+    const instances: Map<string, api.ApplicationV2>;
+
+    namespace sheets {
+      class ActorSheetV2 extends api.DocumentSheetV2 {
+        override readonly document: Actor;
+        readonly actor: Actor;
+        _onDrop(event: DragEvent): Promise<unknown>;
+        _onDropActor(event: DragEvent, actor: Actor): Promise<Actor | null>;
+        _onDropItem(event: DragEvent, item: Item): Promise<Item | null>;
+      }
+
+      class ItemSheetV2 extends api.DocumentSheetV2 {
+        override readonly document: Item;
+        readonly item: Item;
+        _onDrop?(event: DragEvent): Promise<unknown>;
+        _onDropDocument?(event: DragEvent, document: Actor | Item): Promise<unknown>;
+      }
+    }
+
+    namespace sidebar {
+      class AbstractSidebarTab extends api.ApplicationV2 {
+        static tabName: string;
+        _canDragStart(selector: string): boolean;
+        _onDragStart(event: DragEvent): void;
+        _canCreateEntry(): boolean;
+      }
+
+      namespace tabs {
+        class ActorDirectory extends AbstractSidebarTab {
+          static DEFAULT_OPTIONS?: Record<string, unknown>;
+        }
+        class ItemDirectory extends AbstractSidebarTab {}
+      }
+
+      class Sidebar {
+        static TABS: Record<
+          string,
+          {
+            tooltip?: string;
+            icon?: string;
+            documentName?: string;
+          }
+        >;
+      }
+    }
+
+    namespace apps {
+      class FilePicker {
+        constructor(options: {
+          type?: string;
+          current?: string;
+          callback?: (path: string) => void | Promise<unknown>;
+        });
+        browse(): Promise<unknown>;
+        static implementation?: typeof FilePicker;
+      }
+    }
+
+    namespace handlebars {
+      function loadTemplates(paths: string[] | Record<string, string>): Promise<unknown>;
+    }
+
+    namespace ux {
+      interface FormDataExtended {
+        readonly object: Record<string, unknown>;
+      }
+
+      class TextEditor {
+        static implementation?: typeof TextEditor;
+        static getDragEventData(event: DragEvent): Record<string, unknown>;
+      }
+    }
+  }
+
+  namespace documents {
+    namespace collections {
+      class Actors {
+        static registerSheet(
+          scope: string,
+          sheetClass: unknown,
+          options: { types?: string[]; makeDefault?: boolean; label?: string },
+        ): void;
+      }
+
+      class Items {
+        static registerSheet(
+          scope: string,
+          sheetClass: unknown,
+          options: { types?: string[]; makeDefault?: boolean; label?: string },
+        ): void;
+      }
+    }
+  }
+}
+
+declare class Actor {
+  readonly documentName?: string;
+  id: string;
+  uuid: string;
+  name: string;
+  type: string;
+  img: string;
+  folder: Folder | null;
+  ownership?: Record<string, number>;
+  isToken?: boolean;
+  token?: TokenDocument | null;
+  prototypeToken?: { actorLink?: boolean };
+  system: Record<string, unknown>;
+  items: {
+    contents: Item[];
+    get(id: string): Item | undefined;
+    filter(fn: (item: Item) => boolean): Item[];
+  };
+  sheet?: { rendered?: boolean; render(force?: boolean): void };
+  isOwner: boolean;
+  update(data: Record<string, unknown>, options?: Record<string, unknown>): Promise<Actor | undefined>;
+  updateSource?(data: Record<string, unknown>): void;
+  delete(options?: Record<string, unknown>): Promise<Actor | undefined>;
+  toDragData?(): Record<string, unknown>;
+  createEmbeddedDocuments(embeddedName: "Item", data: Record<string, unknown>[]): Promise<Item[]>;
+  updateEmbeddedDocuments(embeddedName: "Item", updates: Record<string, unknown>[]): Promise<Item[]>;
+  deleteEmbeddedDocuments(embeddedName: "Item", ids: string[]): Promise<Item[]>;
+  prepareDerivedData(): void;
+  static create(data: Record<string, unknown>): Promise<Actor | undefined>;
+  static createDocuments(data: Record<string, unknown>[]): Promise<Actor[]>;
+  static updateDocuments(data: Record<string, unknown>[]): Promise<Actor[]>;
+  static deleteDocuments(ids: string[]): Promise<Actor[]>;
+}
+
+declare class Item {
+  readonly documentName?: string;
+  id: string;
+  uuid: string;
+  name: string;
+  type: string;
+  img: string;
+  folder: Folder | null;
+  ownership?: Record<string, number>;
+  system: Record<string, unknown>;
+  parent?: Actor;
+  sheet?: { rendered?: boolean; render(force?: boolean): void };
+  update(data: Record<string, unknown>, options?: Record<string, unknown>): Promise<Item | undefined>;
+  updateSource(data: Record<string, unknown>): void;
+  toObject(): Record<string, unknown>;
+  toDragData?(): Record<string, unknown>;
+  static createDocuments(data: Record<string, unknown>[]): Promise<Item[]>;
+  static updateDocuments(data: Record<string, unknown>[]): Promise<Item[]>;
+  static deleteDocuments(ids: string[]): Promise<Item[]>;
+}
+
+declare class Folder {
+  id: string;
+  name: string;
+  type: "Actor" | "Item";
+  folder: Folder | null;
+  flags: Record<string, unknown>;
+  update(data: Record<string, unknown>): Promise<Folder | undefined>;
+  updateSource(data: Record<string, unknown>): void;
+  toDragData?(): Record<string, unknown>;
+  static create(data: {
+    name: string;
+    type: "Actor" | "Item";
+    folder?: string | null;
+    flags?: Record<string, unknown>;
+  }): Promise<Folder | undefined>;
+  static deleteDocuments(ids: string[]): Promise<Folder[]>;
+}
+
+interface TokenDocument {
+  id: string;
+  actorId: string | null;
+  actorLink: boolean;
+  actor?: Actor | null;
+  update(data: Record<string, unknown>): Promise<TokenDocument | undefined>;
+  updateSource(data: Record<string, unknown>): void;
+}
+
+interface Scene {
+  id: string;
+  tokens: {
+    contents: TokenDocument[];
+  };
+}
+
+interface ChatMessageDocument {
+  id: string;
+  content: string;
+  author?: { id: string } | null;
+  speaker?: { actor?: string | null };
+  flags: Record<string, unknown>;
+  update(data: Record<string, unknown>): Promise<ChatMessageDocument | undefined>;
+  delete(): Promise<ChatMessageDocument | undefined>;
+}
+
+interface RollTermResult {
+  result: number;
+  active?: boolean;
+}
+
+interface RollInstance {
+  terms: Array<{ results?: RollTermResult[] }>;
+  total: number;
+  evaluate(): Promise<RollInstance>;
+  toMessage(messageData?: Record<string, unknown>): Promise<unknown>;
+}
+
+declare const Roll: new (formula: string, data?: Record<string, unknown>) => RollInstance;
+
+declare const ChatMessage: {
+  getSpeaker(options?: { actor?: Actor }): Record<string, unknown>;
+  create(data: Record<string, unknown>): Promise<ChatMessageDocument | undefined>;
+};
+
+declare const Hooks: {
+  once(hook: string, fn: (...args: unknown[]) => void): number;
+  on(hook: string, fn: (...args: unknown[]) => void): number;
+};
+
+declare const CONFIG: {
+  Actor: {
+    documentClass: typeof Actor;
+    dataModels: Record<string, typeof foundry.abstract.TypeDataModel>;
+    typeLabels?: Record<string, string>;
+  };
+  Item: {
+    documentClass: typeof Item;
+    dataModels: Record<string, typeof foundry.abstract.TypeDataModel>;
+  };
+  ui: Record<string, unknown>;
+  queries?: Record<string, (data: unknown) => unknown | Promise<unknown>>;
+};
+
+declare const game: {
+  actors: {
+    contents: Actor[];
+    get(id: string): Actor | undefined;
+    filter(fn: (actor: Actor) => boolean): Actor[];
+  };
+  items: {
+    contents: Item[];
+    get(id: string): Item | undefined;
+    filter(fn: (item: Item) => boolean): Item[];
+  };
+  folders: {
+    contents: Folder[];
+    find(fn: (folder: Folder) => boolean): Folder | undefined;
+  };
+  scenes?: {
+    contents: Scene[];
+  };
+  messages?: {
+    contents: ChatMessageDocument[];
+    get(id: string): ChatMessageDocument | undefined;
+  };
+  settings: {
+    register(
+      namespace: string,
+      key: string,
+      options: {
+        name: string;
+        hint?: string;
+        scope: "world" | "client";
+        config: boolean;
+        type: unknown;
+        default: unknown;
+      },
+    ): void;
+    get(namespace: string, key: string): unknown;
+  };
+  user?: {
+    id: string;
+    isGM: boolean;
+    isActiveGM?: boolean;
+  };
+  users?: {
+    activeGM?: {
+      id: string;
+      query(name: string, data?: Record<string, unknown>): Promise<unknown>;
+    } | null;
+  };
+  disjunctus?: {
+    importVaultData: () => Promise<unknown>;
+    deleteEverything: () => Promise<void>;
+    syncLinkedTokens?: () => Promise<number>;
+  };
+};
+
+declare const ui: {
+  notifications: {
+    info(msg: string): void;
+    warn(msg: string): void;
+    error(msg: string): void;
+  };
+  sidebar?: {
+    activeTab?: string;
+    tabs?: Record<string, { render(force?: boolean | Record<string, unknown>): void }>;
+  };
+};
+
+declare function fromUuid(uuid: string): Promise<Actor | Item | null>;

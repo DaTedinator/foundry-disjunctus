@@ -1,0 +1,1347 @@
+import { mockState, type MockToken } from "./foundry-mocks.js";
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import esbuild from "esbuild";
+
+import { CharacterData } from "../src/data/actor/character.js";
+import { CrewData } from "../src/data/actor/crew.js";
+import { FactionData } from "../src/data/actor/faction.js";
+import { NpcData } from "../src/data/actor/npc.js";
+import { ZoneData } from "../src/data/actor/zone.js";
+import { ClockData } from "../src/data/clocks/clock.js";
+import {
+  DEFAULT_CREW_XP_TRIGGERS,
+  isForceUnlockingItem,
+  matchesActorRef,
+  normalizeAbilityCategory,
+  normalizeClockCategory,
+} from "../src/data/constants.js";
+import { ClassData } from "../src/data/item/class.js";
+import { HeritageData } from "../src/data/item/heritage.js";
+import { UpgradeData } from "../src/data/item/upgrade.js";
+import type { DisjunctusActor } from "../src/documents/actor.js";
+import {
+  ensureLinkedActorTokens,
+  handleGrantContactObserverQuery,
+} from "../src/documents/actor-links.js";
+import { createCategorizedClock, resolveAutoClockFolder } from "../src/documents/clock.js";
+import {
+  removeSymmetricFactionRelation,
+  setFactionParent,
+  setSymmetricFactionRelation,
+} from "../src/documents/relationships.js";
+import { handleDeleteChangeLogMessage } from "../src/logging/change-log.js";
+import { mergeContactLinks, shouldEnforceActorLink } from "../src/logic/actor-links.js";
+import {
+  computeAttributeRating,
+  getActionCaps,
+  getAttributeDisplayName,
+  mapTraditionAttributes,
+} from "../src/logic/attributes.js";
+import {
+  advanceClockValue,
+  buildSubClocks,
+  clampClockSegments,
+  getTotalClockCapacity,
+  toClockViewData,
+} from "../src/logic/clocks.js";
+import {
+  applyRecoveryOutcome,
+  computeAdvancementXp,
+  computeCoinPayment,
+  computeIndulgeVice,
+  computeRecoveryPreview,
+  computeWorkProjectTicks,
+  pickRandomContactsByTags,
+} from "../src/logic/downtime.js";
+import { resolveFolderSegments } from "../src/logic/folders.js";
+import {
+  clampRelationStatus,
+  formatRelationStatus,
+  formatReputationPhrase,
+  groupShipUpgradesByType,
+  partitionZoneUpgrades,
+  removeFactionRelation,
+  removeZoneNpc,
+  upsertFactionRelation,
+  upsertZoneNpc,
+  wouldCreateParentCycle,
+} from "../src/logic/relations.js";
+import {
+  classifyDieResult,
+  computeCarriedLoad,
+  computeLifestyleRating,
+  computeThreatDicePool,
+  evaluatePushRoll,
+  evaluateSingleThreatOutcome,
+  groupDieResults,
+} from "../src/logic/rolls.js";
+import {
+  transformCharacterSubmitData,
+  transformClockSubmitData,
+  transformItemSubmitData,
+} from "../src/logic/sheet-submit.js";
+import { computeStressChange, evaluateDarkSideAct } from "../src/logic/stress.js";
+import { capitalizeLabel, escapeHtml } from "../src/logic/text.js";
+import {
+  clampUpgradeBoxes,
+  getActiveUpgradeEffect,
+  isUpgradeUnlocked,
+} from "../src/logic/upgrades.js";
+import { handleCharacterActorDrop, handleCharacterItemDrop } from "../src/sheets/character-drops.js";
+import { CharacterSheet } from "../src/sheets/character-sheet.js";
+import { ClocksSidebarTab } from "../src/sheets/clocks-tab.js";
+import { collectPcStandings } from "../src/sheets/contact-sheet.js";
+import { CrewSheet } from "../src/sheets/crew-sheet.js";
+import { FactionSheet } from "../src/sheets/faction-sheet.js";
+import { AbilitySheet } from "../src/sheets/items/ability-sheet.js";
+import { ClassSheet } from "../src/sheets/items/class-sheet.js";
+import { GearSheet } from "../src/sheets/items/gear-sheet.js";
+import { HeritageSheet } from "../src/sheets/items/heritage-sheet.js";
+import { SkillSheet } from "../src/sheets/items/skill-sheet.js";
+import { UpgradeSheet } from "../src/sheets/items/upgrade-sheet.js";
+import { removeStringTag } from "../src/sheets/sheet-helpers.js";
+import {
+  consumePendingDirectoryContext,
+  getPendingDirectoryContext,
+  setPendingDirectoryContext,
+} from "../src/sheets/tabbed-directory.js";
+import { SIDEBAR_TAB_ORDER, TAB_ALLOWED_TYPES } from "../src/sheets/tabs-config.js";
+import { ZoneSheet } from "../src/sheets/zone-sheet.js";
+
+test.beforeEach(() => {
+  mockState.reset();
+});
+
+test("attributes: caps, ratings excluding force pips, display names, and tradition labels", () => {
+  assert.deepEqual(getActionCaps(false, false), {
+    maxNormalPips: 3,
+    maxForcePips: 0,
+    maxTotalPips: 3,
+  });
+  assert.deepEqual(getActionCaps(true, false), {
+    maxNormalPips: 2,
+    maxForcePips: 1,
+    maxTotalPips: 3,
+  });
+  assert.deepEqual(getActionCaps(true, true), {
+    maxNormalPips: 2,
+    maxForcePips: 2,
+    maxTotalPips: 4,
+  });
+
+  const rating = computeAttributeRating(
+    {
+      doctor: { pips: 2, forcePips: 1 },
+      slice: { pips: 0, forcePips: 2 }, // Force pips only: must NOT count toward Attribute rating
+      network: { pips: 1, forcePips: 0 },
+    },
+    1,
+  );
+  assert.equal(rating, 3);
+
+  assert.equal(
+    getAttributeDisplayName({
+      key: "insight",
+      traditionLabel: "Fear",
+      labelMode: "heritage",
+      customLabel: "",
+      reclaimed: false,
+    }),
+    "Fear",
+  );
+  assert.equal(
+    getAttributeDisplayName({
+      key: "insight",
+      traditionLabel: "Fear",
+      labelMode: "heritage",
+      customLabel: "Cunning",
+      reclaimed: true,
+    }),
+    "Insight",
+  );
+  assert.equal(
+    getAttributeDisplayName({
+      key: "prowess",
+      traditionLabel: "Anger",
+      labelMode: "custom",
+      customLabel: "  Might ",
+      reclaimed: true,
+    }),
+    "Might",
+  );
+
+  assert.deepEqual(mapTraditionAttributes("light"), {
+    insight: "Loss",
+    prowess: "Vestiges",
+    resolve: "Regret",
+  });
+});
+
+test("stress & dark side act: reversal while tempted, temptation overflow, and actualized trauma", () => {
+  const normal = computeStressChange({ value: 2, max: 6, tempted: false, actualized: false }, 2);
+  assert.deepEqual(normal, {
+    nextValue: 4,
+    nextTempted: false,
+    triggeredTemptation: false,
+    triggeredTrauma: false,
+  });
+
+  // Positive Stress deltas clear Stress while Tempted
+  const reversed = computeStressChange({ value: 5, max: 6, tempted: true, actualized: false }, 2);
+  assert.deepEqual(reversed, {
+    nextValue: 3,
+    nextTempted: true,
+    triggeredTemptation: false,
+    triggeredTrauma: false,
+  });
+
+  const intoTemptation = computeStressChange(
+    { value: 5, max: 6, tempted: false, actualized: false },
+    2,
+  );
+  assert.deepEqual(intoTemptation, {
+    nextValue: 6,
+    nextTempted: true,
+    triggeredTemptation: true,
+    triggeredTrauma: false,
+  });
+
+  const actualizedTrauma = computeStressChange(
+    { value: 7, max: 9, tempted: false, actualized: true },
+    3,
+  );
+  assert.deepEqual(actualizedTrauma, {
+    nextValue: 0,
+    nextTempted: false,
+    triggeredTemptation: false,
+    triggeredTrauma: true,
+  });
+
+  assert.equal(evaluateDarkSideAct(2).kind, "none");
+  assert.deepEqual(evaluateDarkSideAct(3), {
+    kind: "minor",
+    stressCost: 1,
+    enterTemptation: false,
+  });
+  assert.deepEqual(evaluateDarkSideAct(4), {
+    kind: "major",
+    stressCost: 2,
+    enterTemptation: false,
+  });
+  assert.deepEqual(evaluateDarkSideAct(5), {
+    kind: "severe",
+    stressCost: 1,
+    enterTemptation: true,
+  });
+});
+
+test("rolls: zero-dice 2d6kl, force exclusion, outcomes, push roll, load & lifestyle", () => {
+  const zeroPool = computeThreatDicePool(0, 2, true, 0, 0);
+  assert.equal(zeroPool.isZeroDice, true);
+  assert.equal(zeroPool.formula, "2d6kl");
+
+  const fullPool = computeThreatDicePool(2, 1, false, 1, 2);
+  assert.equal(fullPool.totalDice, 6);
+  assert.equal(fullPool.formula, "6d6kh");
+
+  // Two 6s on 2d6kl cannot crit; min determines outcome
+  assert.equal(evaluateSingleThreatOutcome([6, 6], false, true), "success");
+  assert.equal(evaluateSingleThreatOutcome([6, 4], false, true), "partial");
+  assert.equal(evaluateSingleThreatOutcome([6, 6], false, false), "critical");
+  assert.equal(evaluateSingleThreatOutcome([5, 2], true, false), "failure");
+  assert.deepEqual(evaluatePushRoll([4, 2], false), { outcome: "partial", stressCost: 1 });
+  assert.deepEqual(evaluatePushRoll([3, 1], false), { outcome: "failure", stressCost: 2 });
+
+  assert.equal(
+    computeCarriedLoad([
+      { type: "gear", system: { carried: true, load: 2 } },
+      { type: "gear", system: { carried: false, load: 2 } },
+      { type: "skill", system: { carried: true, load: 5 } },
+    ]),
+    2,
+  );
+  assert.equal(computeLifestyleRating(29), 2);
+});
+
+test("clocks: segment clamping, capacity, advancing, sub-clocks, and view model", () => {
+  assert.equal(clampClockSegments(0), 1);
+  assert.equal(clampClockSegments(24), 12);
+  assert.equal(clampClockSegments(Number.NaN), 4);
+  assert.equal(getTotalClockCapacity(8, 3), 24);
+  assert.equal(advanceClockValue({ value: 11, max: 6, count: 2 }, 5), 12);
+
+  const subs = buildSubClocks({ value: 5, max: 4, count: 2 });
+  assert.equal(subs.length, 2);
+  assert.equal(subs[0]?.filled, 4);
+  assert.equal(subs[1]?.filled, 1);
+
+  const view = toClockViewData({
+    id: "c1",
+    uuid: "Actor.c1",
+    name: "Research",
+    isOwner: true,
+    system: { value: 3, max: 8, count: 1, type: "clock", category: "project" },
+  } as unknown as Actor);
+  assert.equal(view.category, "project");
+  assert.equal(view.folderType, "Project");
+  assert.equal(view.totalMax, 8);
+});
+
+test("downtime: coin/stash payments, indulge vice, work project, recovery, XP & contact tags", () => {
+  assert.deepEqual(computeCoinPayment(1, 4, 2), {
+    canAfford: true,
+    nextCoin: 0,
+    nextStash: 2,
+    coinSpent: 1,
+    stashSpent: 2,
+  });
+  assert.equal(computeCoinPayment(0, 1, 1).canAfford, false);
+
+  const indulge = computeIndulgeVice({
+    stress: 4,
+    tempted: true,
+    coin: 1,
+    stash: 2,
+    spendCoinForAction: true,
+  });
+  assert.equal(indulge.canAfford, true);
+  assert.equal(indulge.nextStress, 0);
+  assert.equal(indulge.overindulged, true);
+
+  assert.equal(computeWorkProjectTicks(2, -5), 0);
+  assert.equal(computeWorkProjectTicks(2, 6), 6);
+
+  const previewFill = computeRecoveryPreview(3, 2, 2);
+  assert.deepEqual(previewFill, { willFill: true, nextHealing: 1, effectiveMedicTier: 3 });
+  assert.equal(computeRecoveryPreview(3, 2, 0).effectiveMedicTier, 0);
+
+  const outcome = applyRecoveryOutcome(
+    [
+      { level: 1, label: "Bruised", toughedOut: false },
+      { level: 2, label: "Sprained Wrist", toughedOut: true },
+      { level: 3, label: "Deep Burn", toughedOut: false },
+    ],
+    3,
+    1,
+    2,
+    2,
+    { 1: "Sore Wrist" },
+  );
+  assert.equal(outcome.removedByMedic, "Deep Burn");
+  assert.deepEqual(outcome.healedLabels, ["Bruised"]);
+  assert.deepEqual(outcome.nextHarms, [{ level: 1, label: "Sore Wrist", toughedOut: true }]);
+
+  assert.equal(
+    computeAdvancementXp([
+      { label: "t1", events: ["a"] },
+      { label: "t2", events: ["a", "b", "c"] },
+      { label: "t3", events: [] },
+    ]),
+    3,
+  );
+
+  const picked = pickRandomContactsByTags(
+    ["criminal", "missing", "tech"],
+    [
+      { uuid: "Actor.1", contactTags: ["Criminal"] },
+      { uuid: "Actor.2", contactTags: ["criminal", "tech"] },
+    ],
+    new Set(["Actor.1"]),
+    () => 0,
+  );
+  assert.deepEqual(picked, ["Actor.2"]);
+});
+
+test("folders, text, and constants helpers", () => {
+  assert.deepEqual(
+    resolveFolderSegments("@name/@clock.type/@clock.subtype/Extra", {
+      name: "Kael",
+      system: { alias: "Ghost" },
+      clock: { type: "Mission", subtype: "Bad" },
+    }),
+    ["Kael", "Mission", "Bad"],
+  );
+
+  assert.equal(escapeHtml(`<script>"a"&'b'</script>`), "&lt;script&gt;&quot;a&quot;&amp;&#39;b&#39;&lt;/script&gt;");
+  assert.equal(capitalizeLabel("insight"), "Insight");
+  assert.equal(normalizeAbilityCategory("Stealth Abillities"), "Stealth");
+  assert.equal(normalizeClockCategory("bad-value"), "other");
+  assert.equal(isForceUnlockingItem({ type: "heritage" }), true);
+  assert.equal(isForceUnlockingItem({ type: "ability", system: { forcePower: true } }), true);
+  assert.equal(isForceUnlockingItem({ type: "skill", system: { forceSkill: true } }), true);
+  assert.equal(isForceUnlockingItem({ type: "gear", system: { rarity: "universal" } }), false);
+});
+
+test("TypeDataModel migrateData guards partial updates cleanly", () => {
+  const partialClock = ClockData.migrateData({ value: 2 });
+  assert.equal("category" in partialClock, false);
+  assert.equal(partialClock.value, 2);
+
+  const fullClock = ClockData.migrateData({ value: 1, max: 20, category: "invalid" });
+  assert.equal(fullClock.max, 12);
+  assert.equal(fullClock.category, "other");
+
+  const partialChar = CharacterData.migrateData({ levelUp: { xp: 5 } });
+  const lvl = partialChar.levelUp as Record<string, unknown>;
+  assert.equal("triggers" in lvl, false);
+  assert.equal("level" in lvl, false);
+  assert.equal(lvl.xp, 5);
+
+  const partialClass = ClassData.migrateData({ kits: [{ name: "Renamed" }] });
+  const kits = partialClass.kits as Array<Record<string, unknown>>;
+  assert.equal("startingItems" in (kits[0] ?? {}), false);
+
+  const migratedHer = HeritageData.migrateData({ startingItems: ["Medpac"] });
+  assert.deepEqual(migratedHer.startingItems, [{ item: "Medpac", fine: false }]);
+});
+
+test("clocks: auto-folder applies only when creating on actor sheets with autoSortClocks enabled", async () => {
+  mockState.settingsStore.set("disjunctus.defaultClockFolder", "@name/@clock.type");
+
+  // Standalone sidebar clock -> NO auto folder
+  assert.equal(await resolveAutoClockFolder("mission-bad"), null);
+
+  // PC with autoSortClocks disabled -> NO auto folder
+  const pcOff = {
+    name: "Kael",
+    system: { autoSortClocks: false },
+  } as unknown as Actor;
+  assert.equal(await resolveAutoClockFolder("project", pcOff), null);
+
+  // PC with autoSortClocks enabled -> creates/resolves folder
+  const linkedCalls: string[] = [];
+  const pcOn = {
+    name: "Kael",
+    type: "character",
+    system: { autoSortClocks: true },
+    linkClock: async (uuid: string) => {
+      linkedCalls.push(uuid);
+    },
+  } as unknown as DisjunctusActor;
+
+  const projectClock = await createCategorizedClock("project", pcOn);
+  assert.ok(projectClock);
+  assert.equal(projectClock.system.max, 8);
+  assert.equal(linkedCalls.length, 1);
+  assert.ok(mockState.folderStore.some((f) => f.name === "Kael"));
+  assert.ok(mockState.folderStore.some((f) => f.name === "Project"));
+
+  // Sidebar Bad Mission clock -> 4 segments, no folder
+  const sidebarClock = await createCategorizedClock("mission-bad");
+  assert.ok(sidebarClock);
+  assert.equal(sidebarClock.system.max, 4);
+  assert.equal(mockState.actorCreatePayloads.at(-1)?.folder, undefined);
+});
+
+test("ClocksSidebarTab dragging works without .thumbnail image & prunes closed popouts", async () => {
+  const actor = {
+    id: "clk99",
+    uuid: "Actor.clk99",
+    name: "Doom",
+    type: "clock",
+    system: {},
+    isOwner: true,
+    toDragData: () => ({ type: "Actor", uuid: "Actor.clk99" }),
+  };
+  mockState.actorStore.push(actor);
+
+  const tab = new ClocksSidebarTab();
+  assert.equal(tab._canDragStart(".directory-item"), true);
+
+  let transferred = "";
+  const dragEvent = {
+    currentTarget: { dataset: { entryId: "clk99" } },
+    dataTransfer: {
+      setData: (mime: string, payload: string) => {
+        if (mime === "text/plain") transferred = payload;
+      },
+    },
+  } as unknown as DragEvent;
+
+  tab._onDragStart(dragEvent);
+  assert.deepEqual(JSON.parse(transferred), { type: "Actor", uuid: "Actor.clk99" });
+
+  // Register open and closed popout instances via _onRender, then verify refreshAll() skips/prunes closed
+  const dummyEl = {
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  } as unknown as HTMLElement;
+
+  let openRenders = 0;
+  let closedRenders = 0;
+  const openTab = new ClocksSidebarTab();
+  (openTab as unknown as { element: HTMLElement; rendered: boolean }).element = dummyEl;
+  (openTab as unknown as { rendered: boolean }).rendered = true;
+  openTab._onRender({}, {});
+  openTab.render = async () => {
+    openRenders += 1;
+    return openTab;
+  };
+
+  const closedTab = new ClocksSidebarTab();
+  (closedTab as unknown as { element: HTMLElement; rendered: boolean }).element = dummyEl;
+  (closedTab as unknown as { rendered: boolean }).rendered = false;
+  closedTab._onRender({}, {});
+  closedTab.render = async () => {
+    closedRenders += 1;
+    return closedTab;
+  };
+
+  ClocksSidebarTab.refreshAll();
+  assert.equal(openRenders, 1);
+  assert.equal(closedRenders, 0);
+});
+
+test("change log: deleting noteOnly log messages never prompts undo confirmation", async () => {
+  await handleDeleteChangeLogMessage({
+    id: "m1",
+    content: "",
+    flags: {
+      disjunctus: {
+        changeLog: {
+          isChangeLog: true,
+          authorId: "gm-1",
+          entries: [
+            {
+              id: "n1",
+              actorUuid: "Actor.pc1",
+              actorName: "Kael",
+              label: "Flashback",
+              path: "",
+              before: null,
+              after: null,
+              undone: false,
+              noteOnly: true,
+            },
+          ],
+        },
+      },
+    },
+    update: async () => undefined,
+    delete: async () => undefined,
+  });
+  assert.equal(mockState.confirmCalls.length, 0);
+});
+
+test("contacts: matchesActorRef & collectPcStandings resolve world and token UUIDs", () => {
+  const worldNpc = { uuid: "Actor.npc1", id: "npc1" };
+  const tokenNpc = { uuid: "Scene.sc1.Token.tk1.Actor.npc1", id: "npc1" };
+  const otherNpc = { uuid: "Actor.npc2", id: "npc2" };
+
+  assert.equal(matchesActorRef("Actor.npc1", worldNpc), true);
+  assert.equal(matchesActorRef("Actor.npc1", tokenNpc), true);
+  assert.equal(matchesActorRef("Scene.sc1.Token.tk1.Actor.npc1", worldNpc), true);
+  assert.equal(matchesActorRef("Actor.npc2", worldNpc), false);
+  assert.equal(matchesActorRef("", worldNpc), false);
+  assert.equal(matchesActorRef(null, otherNpc), false);
+
+  const pcs = [
+    {
+      uuid: "Actor.pc1",
+      name: "Kael",
+      img: "kael.png",
+      system: { contacts: [{ actorUuid: "Actor.npc1", standing: 1 }] },
+    },
+    {
+      uuid: "Actor.pc2",
+      name: "Lyra",
+      img: "lyra.png",
+      system: { contacts: [{ actorUuid: "Scene.sc1.Token.tk9.Actor.npc1", standing: -1 }] },
+    },
+    {
+      uuid: "Actor.pc3",
+      name: "Dax",
+      img: "dax.png",
+      system: { contacts: [{ actorUuid: "Actor.npc2", standing: 0 }] },
+    },
+  ] as unknown as Actor[];
+
+  const standings = collectPcStandings(tokenNpc, pcs);
+  assert.deepEqual(standings, [
+    {
+      uuid: "Actor.pc1",
+      name: "Kael",
+      img: "kael.png",
+      symbol: "\u25B2",
+      cssClass: "standing-up",
+    },
+    {
+      uuid: "Actor.pc2",
+      name: "Lyra",
+      img: "lyra.png",
+      symbol: "\u25BC",
+      cssClass: "standing-down",
+    },
+  ]);
+});
+
+test("actor links: shouldEnforceActorLink & mergeContactLinks merge safely and immutably", () => {
+  assert.equal(shouldEnforceActorLink("character"), true);
+  assert.equal(shouldEnforceActorLink("npc"), true);
+  assert.equal(shouldEnforceActorLink("clock"), true);
+  assert.equal(shouldEnforceActorLink("other"), false);
+
+  const base = [
+    { actorUuid: "Actor.npc1", standing: 0 },
+    { actorUuid: "Actor.npc2", standing: -1 },
+  ];
+  const token = [
+    { actorUuid: "Scene.sc1.Token.tk1.Actor.npc1", standing: 1 }, // Upgrades neutral base standing
+    { actorUuid: "Actor.npc2", standing: 1 }, // Must NOT overwrite non-neutral base standing
+    { actorUuid: "Actor.npc3", standing: 1 }, // Appended because missing from base
+  ];
+
+  const { merged, changed } = mergeContactLinks(base, token);
+  assert.equal(changed, true);
+  assert.deepEqual(merged, [
+    { actorUuid: "Actor.npc1", standing: 1 },
+    { actorUuid: "Actor.npc2", standing: -1 },
+    { actorUuid: "Actor.npc3", standing: 1 },
+  ]);
+  // Verify original inputs were not mutated
+  assert.equal(base[0]?.standing, 0);
+  assert.equal(base.length, 2);
+
+  // Repeating merge yields changed: false
+  const secondPass = mergeContactLinks(merged, token);
+  assert.equal(secondPass.changed, false);
+  assert.deepEqual(secondPass.merged, merged);
+});
+
+test("ensureLinkedActorTokens migrates unlinked PC contacts, updates prototypeToken/tokens, and is idempotent", async () => {
+  const basePc = {
+    id: "pc1",
+    uuid: "Actor.pc1",
+    name: "Testy McGee",
+    type: "character",
+    prototypeToken: { actorLink: false },
+    system: {
+      contacts: [{ actorUuid: "Actor.npc1", standing: 0 }],
+    },
+    isOwner: true,
+    update: async (data: Record<string, unknown>) => {
+      if ("prototypeToken.actorLink" in data) {
+        basePc.prototypeToken.actorLink = Boolean(data["prototypeToken.actorLink"]);
+      }
+      if ("system.contacts" in data) {
+        basePc.system.contacts = data["system.contacts"] as Array<{ actorUuid: string; standing: number }>;
+      }
+      return basePc;
+    },
+  };
+
+  const baseClock = {
+    id: "clk1",
+    uuid: "Actor.clk1",
+    name: "Doom",
+    type: "clock",
+    prototypeToken: { actorLink: false },
+    system: {},
+    isOwner: true,
+    update: async (data: Record<string, unknown>) => {
+      if ("prototypeToken.actorLink" in data) {
+        baseClock.prototypeToken.actorLink = Boolean(data["prototypeToken.actorLink"]);
+      }
+      return baseClock;
+    },
+  };
+
+  mockState.actorStore.push(basePc, baseClock);
+
+  const pcToken: MockToken = {
+    id: "tok1",
+    actorId: "pc1",
+    actorLink: false,
+    actor: {
+      id: "pc1",
+      uuid: "Scene.s1.Token.tok1.Actor.pc1",
+      name: "Testy McGee",
+      type: "character",
+      system: {
+        contacts: [
+          { actorUuid: "Actor.npc1", standing: 1 },
+          { actorUuid: "Actor.npc2", standing: -1 },
+        ],
+      },
+    },
+    update: async (data: Record<string, unknown>) => {
+      if ("actorLink" in data) pcToken.actorLink = Boolean(data.actorLink);
+      return pcToken;
+    },
+  };
+
+  const clockToken: MockToken = {
+    id: "tok2",
+    actorId: "clk1",
+    actorLink: true,
+    actor: null,
+    update: async (data: Record<string, unknown>) => {
+      if ("actorLink" in data) clockToken.actorLink = Boolean(data.actorLink);
+      return clockToken;
+    },
+  };
+
+  mockState.sceneStore.push({
+    id: "s1",
+    tokens: { contents: [pcToken, clockToken] },
+  });
+
+  const migratedCount = await ensureLinkedActorTokens();
+  assert.equal(migratedCount, 1);
+  assert.equal(basePc.prototypeToken.actorLink, true);
+  assert.equal(baseClock.prototypeToken.actorLink, true);
+  assert.equal(pcToken.actorLink, true);
+  assert.deepEqual(basePc.system.contacts, [
+    { actorUuid: "Actor.npc1", standing: 1 },
+    { actorUuid: "Actor.npc2", standing: -1 },
+  ]);
+
+  // Running a second time is idempotent
+  const secondRun = await ensureLinkedActorTokens();
+  assert.equal(secondRun, 0);
+});
+
+test("directory context: consumePendingDirectoryContext clears context after one consumption", () => {
+  setPendingDirectoryContext({
+    tabName: "theForce",
+    subtabKey: "minorPowers",
+    documentType: "Item",
+    allowedTypes: ["skill", "ability"],
+  });
+
+  assert.equal(getPendingDirectoryContext()?.tabName, "theForce");
+  const consumed = consumePendingDirectoryContext();
+  assert.equal(consumed?.subtabKey, "minorPowers");
+  assert.equal(consumePendingDirectoryContext(), null);
+  assert.equal(getPendingDirectoryContext(), null);
+});
+
+test("queries: handleGrantContactObserverQuery grants default Observer for GM and rejects non-GM callers", async () => {
+  const g = globalThis as Record<string, unknown>;
+  const user = g.game as { user: { isActiveGM?: boolean; isGM: boolean } };
+  const prevFromUuid = g.fromUuid;
+
+  let updatedPayload: Record<string, unknown> | null = null;
+  const mockNpc = {
+    id: "npc1",
+    uuid: "Actor.npc1",
+    type: "npc",
+    items: [],
+    ownership: { default: 0 },
+    update: async (data: Record<string, unknown>) => {
+      updatedPayload = data;
+      return mockNpc;
+    },
+  };
+
+  try {
+    g.fromUuid = async (uuid: string) => (uuid === "Actor.npc1" ? mockNpc : null);
+
+    user.user.isActiveGM = false;
+    assert.equal(await handleGrantContactObserverQuery({ uuid: "Actor.npc1" }), false);
+    assert.equal(updatedPayload, null);
+
+    user.user.isActiveGM = true;
+    assert.equal(await handleGrantContactObserverQuery({ uuid: "Actor.npc1" }), true);
+    assert.deepEqual(updatedPayload, { "ownership.default": 2 });
+    assert.equal(await handleGrantContactObserverQuery({ uuid: "Actor.missing" }), false);
+  } finally {
+    g.fromUuid = prevFromUuid;
+  }
+});
+
+test("sheet submit transforms: Character, Clock, and Item forms normalize safely & immutably", () => {
+  // Character: editing name writes trueName or alias depending on useAliasAsName
+  const charInput = { name: "Ghost", system: { useAliasAsName: true } };
+  const charOut1 = transformCharacterSubmitData(charInput, {
+    name: "Kael",
+    system: { trueName: "Kael", alias: "", useAliasAsName: false, actualized: false, stress: { max: 6 } },
+  });
+  assert.equal((charOut1.system as Record<string, unknown>).alias, "Ghost");
+  assert.equal("alias" in charInput.system, false);
+
+  // Character: toggling useAliasAsName swaps display name and preserves original name into trueName
+  const charOut2 = transformCharacterSubmitData(
+    { name: "Kael", system: { useAliasAsName: true, alias: "Shadow" } },
+    {
+      name: "Kael",
+      system: { trueName: "", alias: "Shadow", useAliasAsName: false, actualized: false, stress: { max: 6 } },
+    },
+  );
+  assert.equal(charOut2.name, "Shadow");
+  assert.equal((charOut2.system as Record<string, unknown>).trueName, "Kael");
+
+  // Character: toggling useAliasAsName off restores trueName
+  const charOut3 = transformCharacterSubmitData(
+    { name: "Shadow", system: { useAliasAsName: false } },
+    {
+      name: "Shadow",
+      system: { trueName: "Kael", alias: "Shadow", useAliasAsName: true, actualized: false, stress: { max: 6 } },
+    },
+  );
+  assert.equal(charOut3.name, "Kael");
+
+  // Character: toggling actualized adjusts stress.max (+3 / -3) and clears tempted
+  const charActOn = transformCharacterSubmitData(
+    { system: { actualized: true, tempted: true } },
+    { name: "Kael", system: { actualized: false, stress: { max: 6 } } },
+  );
+  assert.deepEqual((charActOn.system as Record<string, unknown>).stress, { max: 9 });
+  assert.equal((charActOn.system as Record<string, unknown>).tempted, false);
+
+  const charActOff = transformCharacterSubmitData(
+    { system: { actualized: false } },
+    { name: "Kael", system: { actualized: true, stress: { max: 9 } } },
+  );
+  assert.deepEqual((charActOff.system as Record<string, unknown>).stress, { max: 6 });
+
+  // Clock: clamps max to 1..12, normalizes count, and clamps value when shrinking
+  const clockOut = transformClockSubmitData(
+    { system: { max: 99, count: 9 } },
+    { value: 20, max: 8, count: 4 },
+  );
+  assert.deepEqual(clockOut.system, { max: 12, count: 1, value: 12 });
+
+  // Item: natureText -> system.nature, kitName -> system.kits[idx], gear load coercion, forcePower category switch
+  const classOut = transformItemSubmitData(
+    { natureText: " Bold & Daring & ", kitName: "Sniper Kit" },
+    {
+      type: "class",
+      system: {
+        kits: [
+          { name: "Old", actions: [{ action: "Hunt", pips: 2 }], startingItems: [] },
+          { name: "Other", actions: [], startingItems: [] },
+        ],
+      },
+    },
+    0,
+  );
+  assert.equal("natureText" in classOut, false);
+  assert.equal("kitName" in classOut, false);
+  assert.deepEqual((classOut.system as Record<string, unknown>).nature, ["Bold", "Daring"]);
+  assert.equal(((classOut.system as Record<string, unknown>).kits as Array<{ name: string }>)[0]?.name, "Sniper Kit");
+  assert.equal(((classOut.system as Record<string, unknown>).kits as Array<{ name: string }>)[1]?.name, "Other");
+
+  const gearOut = transformItemSubmitData(
+    { system: { load: "2" } },
+    { type: "gear", system: { load: 1 } },
+    null,
+  );
+  assert.equal((gearOut.system as Record<string, unknown>).load, 2);
+
+  const abilityOut = transformItemSubmitData(
+    { system: { forcePower: true, category: "Combat" } },
+    { type: "ability", system: { forcePower: false, category: "Combat" } },
+    null,
+  );
+  assert.equal((abilityOut.system as Record<string, unknown>).category, "Alter");
+});
+
+test("ClocksSidebarTab._canCreateEntry enforces restrictPlayerClocks for non-GMs", () => {
+  const g = globalThis as Record<string, unknown>;
+  const user = g.game as { user: { isGM: boolean } };
+  const tab = new ClocksSidebarTab();
+
+  mockState.settingsStore.set("disjunctus.restrictPlayerClocks", true);
+  user.user.isGM = true;
+  assert.equal(tab._canCreateEntry(), true);
+
+  user.user.isGM = false;
+  assert.equal(tab._canCreateEntry(), false);
+
+  mockState.settingsStore.set("disjunctus.restrictPlayerClocks", false);
+  assert.equal(tab._canCreateEntry(), true);
+});
+
+function collectHbsTemplates(dir: string): string[] {
+  const files: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...collectHbsTemplates(fullPath));
+    } else if (entry.isFile() && entry.name.endsWith(".hbs")) {
+      files.push(fullPath);
+    }
+  }
+  return files.sort();
+}
+
+test("static assets: CSS bundles cleanly with 0 !important/hardcoded colors & all HBS templates are balanced", async () => {
+  const css = fs.readFileSync("disjunctus/styles/disjunctus.css", "utf8");
+  assert.equal(css.match(/!important/g), null, "CSS must not contain !important");
+
+  const lines = css.split("\n");
+  const darkIdx = lines.findIndex((l) => l.includes(".theme-dark {"));
+  const endDarkIdx = lines.findIndex((l, idx) => idx > darkIdx && l.trim() === "}");
+  assert.ok(darkIdx >= 0 && endDarkIdx > darkIdx, "Theme dark block must exist");
+  const belowDark = lines.slice(endDarkIdx + 1).join("\n");
+  assert.equal(belowDark.match(/#[0-9a-fA-F]{3,8}\b/g), null, "No hardcoded hex colors below .theme-dark");
+  assert.equal(
+    belowDark.match(/\b(rgba?|hsla?|oklch|lab)\(/g),
+    null,
+    "No hardcoded color functions below .theme-dark",
+  );
+
+  const cssBuild = await esbuild.build({
+    entryPoints: ["disjunctus/styles/disjunctus.css"],
+    bundle: true,
+    write: false,
+  });
+  assert.ok((cssBuild.outputFiles[0]?.contents.length ?? 0) > 0);
+
+  const templateFiles = collectHbsTemplates("disjunctus/templates");
+  assert.ok(templateFiles.length >= 15, `Expected at least 15 templates, found ${templateFiles.length}`);
+
+  for (const file of templateFiles) {
+    const src = fs.readFileSync(file, "utf8");
+    const opens: string[] = [];
+    const tagRe = /\{\{(#|\s*\/)([a-zA-Z0-9_-]+)/g;
+    let match: RegExpExecArray | null;
+    while ((match = tagRe.exec(src))) {
+      const kind = (match[1] ?? "").trim();
+      const name = match[2] ?? "";
+      if (kind === "#") opens.push(name);
+      else if (kind === "/") {
+        const expected = opens.pop();
+        assert.equal(name, expected, `${file}: mismatched closing tag ${name} (expected ${expected})`);
+      }
+    }
+    assert.deepEqual(opens, [], `${file}: unclosed tags remaining`);
+  }
+});
+
+test("architecture: CharacterSheet multi-part PARTS & TABS, per-type Item sheets, and removeStringTag", async () => {
+  assert.deepEqual(Object.keys(CharacterSheet.PARTS), [
+    "header",
+    "tabs",
+    "main",
+    "abilities",
+    "clocks",
+    "details",
+    "downtime",
+    "settings",
+  ]);
+  assert.equal(CharacterSheet.TABS.primary.initial, "main");
+  assert.deepEqual(
+    CharacterSheet.TABS.primary.tabs.map((t) => t.id),
+    ["main", "abilities", "clocks", "details", "downtime", "settings"],
+  );
+
+  assert.equal(GearSheet.PARTS.sheet?.template, "systems/disjunctus/templates/items/gear-sheet.hbs");
+  assert.equal(SkillSheet.PARTS.sheet?.template, "systems/disjunctus/templates/items/skill-sheet.hbs");
+  assert.equal(AbilitySheet.PARTS.sheet?.template, "systems/disjunctus/templates/items/ability-sheet.hbs");
+  assert.equal(HeritageSheet.PARTS.sheet?.template, "systems/disjunctus/templates/items/heritage-sheet.hbs");
+  assert.equal(ClassSheet.PARTS.sheet?.template, "systems/disjunctus/templates/items/class-sheet.hbs");
+
+  const abilityStandard = new AbilitySheet({
+    document: { id: "a1", name: "Ambush", type: "ability", system: { forcePower: false } },
+  });
+  const abilityForce = new AbilitySheet({
+    document: { id: "a2", name: "Push", type: "ability", system: { forcePower: true } },
+  });
+  assert.equal(abilityStandard.title, "Ability: Ambush");
+  assert.equal(abilityForce.title, "Force Power: Push");
+
+  const skillStandard = new SkillSheet({
+    document: { id: "s1", name: "Swordplay", type: "skill", system: { forceSkill: false } },
+  });
+  const skillForce = new SkillSheet({
+    document: { id: "s2", name: "Telepathy", type: "skill", system: { forceSkill: true } },
+  });
+  assert.equal(skillStandard.title, "Skill: Swordplay");
+  assert.equal(skillForce.title, "Force Skill: Telepathy");
+
+  // removeStringTag updates target field immutably without mutating original array
+  const originalTags = ["stealth", "weapon", "heavy"];
+  let updatedTags: string[] | null = null;
+  const mockItem = {
+    system: { itemTags: originalTags },
+    update: async (data: Record<string, unknown>) => {
+      updatedTags = data["system.itemTags"] as string[];
+      return mockItem;
+    },
+  };
+  await removeStringTag(mockItem, "itemTags", 1);
+  assert.deepEqual(updatedTags, ["stealth", "heavy"]);
+  assert.deepEqual(originalTags, ["stealth", "weapon", "heavy"]);
+});
+
+test("rolls: classifyDieResult and groupDieResults handle normal & desperate dice and omit empty headings", () => {
+  assert.equal(classifyDieResult(6, false), "success");
+  assert.equal(classifyDieResult(4, false), "partial");
+  assert.equal(classifyDieResult(3, false), "failure");
+
+  assert.equal(classifyDieResult(6, true), "success");
+  assert.equal(classifyDieResult(5, true), "failure");
+  assert.equal(classifyDieResult(4, true), "failure");
+  assert.equal(classifyDieResult(1, true), "failure");
+
+  assert.deepEqual(groupDieResults([2, 6, 4, 6, 1, 5], false), [
+    { tier: "success", heading: "Success", dice: [6, 6] },
+    { tier: "partial", heading: "Mixed", dice: [5, 4] },
+    { tier: "failure", heading: "Failure", dice: [2, 1] },
+  ]);
+
+  assert.deepEqual(groupDieResults([4, 6, 5, 2], true), [
+    { tier: "success", heading: "Success", dice: [6] },
+    { tier: "failure", heading: "Failure", dice: [5, 4, 2] },
+  ]);
+
+  assert.deepEqual(groupDieResults([6], false), [
+    { tier: "success", heading: "Success", dice: [6] },
+  ]);
+});
+
+test("upgrades logic: clampUpgradeBoxes, isUpgradeUnlocked, and getActiveUpgradeEffect", () => {
+  assert.deepEqual(clampUpgradeBoxes(0, 5), { boxes: 1, filledBoxes: 1 });
+  assert.deepEqual(clampUpgradeBoxes(9, 4), { boxes: 6, filledBoxes: 4 });
+  assert.deepEqual(clampUpgradeBoxes(3, -2), { boxes: 3, filledBoxes: 0 });
+
+  assert.equal(isUpgradeUnlocked(2, 1), false);
+  assert.equal(isUpgradeUnlocked(2, 2), true);
+
+  const options = [
+    { label: "Hyperdrive", effect: "<p>+1d engagement</p>" },
+    { label: "Blank", effect: "   " },
+  ];
+  assert.equal(
+    getActiveUpgradeEffect({ effects: "<p>Base</p>", options, selectedOption: -1 }),
+    "<p>Base</p>",
+  );
+  assert.equal(
+    getActiveUpgradeEffect({ effects: "<p>Base</p>", options, selectedOption: 0 }),
+    "<p>+1d engagement</p>",
+  );
+  assert.equal(
+    getActiveUpgradeEffect({ effects: "<p>Base</p>", options, selectedOption: 1 }),
+    "<p>Base</p>",
+  );
+  assert.equal(
+    getActiveUpgradeEffect({ effects: "<p>Base</p>", options, selectedOption: 9 }),
+    "<p>Base</p>",
+  );
+});
+
+test("sheet submit transforms: abilityScope & upgrade options/boxes/selectedOption", () => {
+  const crewAbOut = transformItemSubmitData(
+    { abilityScope: "crew" },
+    { type: "ability", system: { forcePower: false, crewAbility: false, category: "Combat" } },
+    null,
+  );
+  assert.equal("abilityScope" in crewAbOut, false);
+  assert.equal((crewAbOut.system as Record<string, unknown>).crewAbility, true);
+  assert.equal((crewAbOut.system as Record<string, unknown>).forcePower, false);
+
+  const forceAbOut = transformItemSubmitData(
+    { abilityScope: "force", system: { category: "Combat" } },
+    { type: "ability", system: { forcePower: false, crewAbility: false, category: "Combat" } },
+    null,
+  );
+  assert.equal((forceAbOut.system as Record<string, unknown>).forcePower, true);
+  assert.equal((forceAbOut.system as Record<string, unknown>).crewAbility, false);
+  assert.equal((forceAbOut.system as Record<string, unknown>).category, "Alter");
+
+  const originalOpts = [{ label: "Old", effect: "E1" }];
+  const upgOut = transformItemSubmitData(
+    {
+      selectedOption: "4",
+      option_label_0: "Updated",
+      option_effect_0: "E2",
+      option_label_1: "Second",
+      option_effect_1: "E3",
+      system: { boxes: 2, filledBoxes: 5 },
+    },
+    { type: "upgrade", system: { boxes: 1, filledBoxes: 0, options: originalOpts, selectedOption: -1 } },
+    null,
+  );
+  assert.equal("selectedOption" in upgOut, false);
+  assert.equal("option_label_0" in upgOut, false);
+  assert.equal("option_effect_1" in upgOut, false);
+  const upgSys = upgOut.system as Record<string, unknown>;
+  assert.equal(upgSys.boxes, 2);
+  assert.equal(upgSys.filledBoxes, 2);
+  assert.equal(upgSys.selectedOption, 1);
+  assert.deepEqual(upgSys.options, [
+    { label: "Updated", effect: "E2" },
+    { label: "Second", effect: "E3" },
+  ]);
+  assert.deepEqual(originalOpts, [{ label: "Old", effect: "E1" }]);
+});
+
+test("actor links, drop guards, new TypeDataModels migrateData, UpgradeSheet/AbilitySheet, and tabs", async () => {
+  assert.equal(shouldEnforceActorLink("faction"), true);
+  assert.equal(shouldEnforceActorLink("crew"), true);
+  assert.equal(shouldEnforceActorLink("zone"), true);
+
+  // Partial update safety + clamping across new/updated TypeDataModels
+  const npcPartial = NpcData.migrateData({ slug: "Info Broker" });
+  assert.deepEqual(npcPartial, { slug: "Info Broker" });
+  assert.equal(NpcData.migrateData({ cohortHarm: 5 }).cohortHarm, 2);
+
+  const facPartial = FactionData.migrateData({ slug: "Bounty Guild" });
+  assert.deepEqual(facPartial, { slug: "Bounty Guild" });
+  const facFull = FactionData.migrateData({
+    tier: 9,
+    category: "ISB",
+    relations: [{ actorUuid: "Actor.f2", status: -9 }],
+  });
+  assert.equal(facFull.tier, 5);
+  assert.equal(facFull.category, "isb");
+  assert.equal((facFull.relations as Array<{ status: number }>)[0]?.status, -3);
+
+  const zonePartial = ZoneData.migrateData({ slug: "Outer Rim" });
+  assert.deepEqual(zonePartial, { slug: "Outer Rim" });
+  assert.deepEqual(ZoneData.migrateData({ heat: 12, wanted: -1, rep: 9 }), {
+    heat: 8,
+    wanted: 0,
+    rep: 6,
+  });
+
+  const crewPartial = CrewData.migrateData({ shipName: "Mynock" });
+  assert.deepEqual(crewPartial, { shipName: "Mynock" });
+  assert.equal("levelUp" in crewPartial, false);
+  const crewLvl = CrewData.migrateData({ coin: 9, cred: -2, levelUp: { triggers: [] } });
+  assert.equal(crewLvl.coin, 4);
+  assert.equal(crewLvl.cred, 0);
+  assert.equal((crewLvl.levelUp as { triggers: unknown[] }).triggers.length, DEFAULT_CREW_XP_TRIGGERS.length);
+
+  const upgPartial = UpgradeData.migrateData({ fine: true });
+  assert.deepEqual(upgPartial, { fine: true });
+  assert.deepEqual(UpgradeData.migrateData({ boxes: 0, filledBoxes: 5, selectedOption: -4 }), {
+    boxes: 1,
+    filledBoxes: 1,
+    selectedOption: -1,
+  });
+
+  // AbilitySheet Crew Ability title & UpgradeSheet title/template
+  const crewAbSheet = new AbilitySheet({
+    document: { id: "ca1", name: "Stuffed Packs", type: "ability", system: { crewAbility: true } },
+  });
+  assert.equal(crewAbSheet.title, "Crew Ability: Stuffed Packs");
+
+  assert.equal(UpgradeSheet.PARTS.sheet?.template, "systems/disjunctus/templates/items/upgrade-sheet.hbs");
+  const shipUpgSheet = new UpgradeSheet({
+    document: { id: "u1", name: "Fine Hyperdrive", type: "upgrade", system: { scope: "ship" } },
+  });
+  const zoneUpgSheet = new UpgradeSheet({
+    document: { id: "u2", name: "Brekk Hideout", type: "upgrade", system: { scope: "zone" } },
+  });
+  assert.equal(shipUpgSheet.title, "Ship Upgrade: Fine Hyperdrive");
+  assert.equal(zoneUpgSheet.title, "Zone Upgrade: Brekk Hideout");
+
+  // Drop guard rejects upgrades & crew abilities on PC sheet
+  const dummyPc = { id: "pc1", uuid: "Actor.pc1", name: "Kael", type: "character", system: {} } as unknown as DisjunctusActor;
+  assert.equal(
+    await handleCharacterItemDrop(dummyPc, { id: "u1", name: "Up", type: "upgrade", system: {} } as unknown as Item),
+    null,
+  );
+  assert.equal(
+    await handleCharacterItemDrop(
+      dummyPc,
+      { id: "ca1", name: "Stuffed Packs", type: "ability", system: { crewAbility: true } } as unknown as Item,
+    ),
+    null,
+  );
+
+  // Sidebar tab order and allowed types
+  const factionsIdx = SIDEBAR_TAB_ORDER.indexOf("factions");
+  const zonesIdx = SIDEBAR_TAB_ORDER.indexOf("zones");
+  const theForceIdx = SIDEBAR_TAB_ORDER.indexOf("theForce");
+  const upgradesIdx = SIDEBAR_TAB_ORDER.indexOf("upgrades");
+  assert.ok(factionsIdx >= 0 && zonesIdx === factionsIdx + 1);
+  assert.ok(theForceIdx >= 0 && upgradesIdx === theForceIdx + 1);
+  assert.deepEqual(TAB_ALLOWED_TYPES.factions, ["faction", "crew"]);
+  assert.deepEqual(TAB_ALLOWED_TYPES.zones, ["zone"]);
+  assert.deepEqual(TAB_ALLOWED_TYPES.upgrades, ["upgrade"]);
+});
+
+test("relations logic: status clamp/format, upsert/remove, parent cycles, reputation phrase, and upgrade grouping", () => {
+  assert.equal(clampRelationStatus(9), 3);
+  assert.equal(clampRelationStatus(-7), -3);
+  assert.equal(clampRelationStatus("bad"), 0);
+  assert.equal(formatRelationStatus(2), "+2");
+  assert.equal(formatRelationStatus(0), "0");
+  assert.equal(formatRelationStatus(-3), "-3");
+
+  const initialRels = [{ actorUuid: "Actor.f1", status: 1 }];
+  const noop = upsertFactionRelation(initialRels, { uuid: "Actor.f1", id: "f1" }, 1);
+  assert.equal(noop.changed, false);
+
+  const added = upsertFactionRelation(initialRels, { uuid: "Actor.f2", id: "f2" }, -2);
+  assert.equal(added.changed, true);
+  assert.deepEqual(added.relations, [
+    { actorUuid: "Actor.f1", status: 1 },
+    { actorUuid: "Actor.f2", status: -2 },
+  ]);
+  assert.deepEqual(initialRels, [{ actorUuid: "Actor.f1", status: 1 }]);
+
+  const removed = removeFactionRelation(added.relations, { uuid: "Actor.f1", id: "f1" });
+  assert.equal(removed.changed, true);
+  assert.deepEqual(removed.relations, [{ actorUuid: "Actor.f2", status: -2 }]);
+
+  // Cycle detection: self, 2-node, 3-node, and valid non-cyclic parent
+  const lookup = new Map<string, string>([
+    ["Actor.f2", "Actor.f1"],
+    ["Actor.f3", "Actor.f2"],
+  ]);
+  assert.equal(wouldCreateParentCycle("Actor.f1", "Actor.f1", lookup), true);
+  assert.equal(wouldCreateParentCycle("Actor.f1", "Actor.f2", lookup), true);
+  assert.equal(wouldCreateParentCycle("Actor.f1", "Actor.f3", lookup), true);
+  assert.equal(wouldCreateParentCycle("Actor.f4", "Actor.f3", lookup), false);
+
+  // Reputation phrases
+  assert.equal(formatReputationPhrase("Strange"), "A Strange Crew");
+  assert.equal(formatReputationPhrase("elite"), "An elite Crew");
+  assert.equal(formatReputationPhrase("   "), "A ... Crew");
+
+  // Zone NPCs
+  const npcs1 = upsertZoneNpc([], { uuid: "Actor.n1", id: "n1" }, "Fixer");
+  assert.deepEqual(npcs1, [{ actorUuid: "Actor.n1", role: "Fixer" }]);
+  const npcs2 = upsertZoneNpc(npcs1, { uuid: "Actor.n1", id: "n1" });
+  assert.deepEqual(npcs2, [{ actorUuid: "Actor.n1", role: "Fixer" }]);
+  const npcs3 = upsertZoneNpc(npcs2, { uuid: "Actor.n1", id: "n1" }, "Boss");
+  assert.deepEqual(npcs3, [{ actorUuid: "Actor.n1", role: "Boss" }]);
+  assert.deepEqual(removeZoneNpc(npcs3, { uuid: "Actor.n1", id: "n1" }), []);
+
+  // Ship upgrade grouping & Zone upgrade partitioning
+  const grouped = groupShipUpgradesByType([
+    { name: "Laser", upgradeType: "weapon" },
+    { name: "Cloak", upgradeType: "system" },
+    { name: "Unknown", upgradeType: "weird" },
+  ]);
+  assert.deepEqual(
+    grouped.map((g) => ({ key: g.key, names: g.items.map((i) => i.name) })),
+    [
+      { key: "upgrade", names: ["Unknown"] },
+      { key: "system", names: ["Cloak"] },
+      { key: "weapon", names: ["Laser"] },
+      { key: "room", names: [] },
+    ],
+  );
+
+  const partitioned = partitionZoneUpgrades([
+    { name: "Hideout", unlocked: true },
+    { name: "Bikes", unlocked: false },
+  ]);
+  assert.deepEqual(partitioned.unlocked.map((u) => u.name), ["Hideout"]);
+  assert.deepEqual(partitioned.locked.map((u) => u.name), ["Bikes"]);
+});
+
+test("Milestones 3-5: ZoneData/CrewData migrateData, sheet PARTS/TABS, PC crew drop, and symmetric relations", async () => {
+  // Partial updates + legacy string contacts normalization
+  assert.deepEqual(ZoneData.migrateData({ location: "Mid Rim" }), { location: "Mid Rim" });
+  const migratedCrew = CrewData.migrateData({
+    contacts: ["Actor.npc1", { actorUuid: "Actor.npc2", standing: 1 }],
+  });
+  assert.deepEqual(migratedCrew.contacts, [
+    { actorUuid: "Actor.npc1", standing: 0 },
+    { actorUuid: "Actor.npc2", standing: 1 },
+  ]);
+  assert.equal("levelUp" in migratedCrew, false);
+
+  // Sheet PARTS & TABS structures
+  assert.deepEqual(Object.keys(FactionSheet.PARTS), ["header", "tabs", "details", "relations"]);
+  assert.deepEqual(FactionSheet.TABS.primary.tabs.map((t) => t.id), ["details", "relations"]);
+
+  assert.deepEqual(Object.keys(ZoneSheet.PARTS), ["header", "tabs", "details", "connections"]);
+  assert.deepEqual(ZoneSheet.TABS.primary.tabs.map((t) => t.id), ["details", "connections"]);
+
+  assert.deepEqual(Object.keys(CrewSheet.PARTS), [
+    "header",
+    "tabs",
+    "abilities",
+    "ship",
+    "zones",
+    "clocks",
+    "relations",
+    "advancement",
+  ]);
+  assert.deepEqual(CrewSheet.TABS.primary.tabs.map((t) => t.id), [
+    "abilities",
+    "ship",
+    "zones",
+    "clocks",
+    "relations",
+    "advancement",
+  ]);
+
+  // PC sheet dropping a Crew updates system.crewUuid
+  let pcUpdated: Record<string, unknown> | null = null;
+  const mockPc = {
+    id: "pc1",
+    uuid: "Actor.pc1",
+    name: "Kael",
+    type: "character",
+    system: { crewUuid: "" },
+    update: async (data: Record<string, unknown>) => {
+      pcUpdated = data;
+      return mockPc;
+    },
+  } as unknown as DisjunctusActor;
+  const mockCrewDoc = {
+    id: "crew1",
+    uuid: "Actor.crew1",
+    name: "The Disjoined",
+    type: "crew",
+    system: { relations: [] as unknown[] },
+  } as unknown as Actor;
+  const droppedCrew = await handleCharacterActorDrop(mockPc, mockCrewDoc);
+  assert.equal(droppedCrew, mockCrewDoc);
+  assert.deepEqual(pcUpdated, { "system.crewUuid": "Actor.crew1" });
+
+  // Symmetric Faction relations & Faction Parent cycle prevention
+  const fac1 = {
+    id: "f1",
+    uuid: "Actor.f1",
+    name: "Crimson Dawn",
+    type: "faction",
+    items: [],
+    isOwner: true,
+    system: { parentUuid: "", relations: [] as Array<{ actorUuid: string; status: number }> },
+    update: async (data: Record<string, unknown>) => {
+      if ("system.relations" in data) fac1.system.relations = data["system.relations"] as Array<{ actorUuid: string; status: number }>;
+      if ("system.parentUuid" in data) fac1.system.parentUuid = String(data["system.parentUuid"] ?? "");
+      return fac1;
+    },
+  };
+  const fac2 = {
+    id: "f2",
+    uuid: "Actor.f2",
+    name: "Pyke Syndicate",
+    type: "faction",
+    items: [],
+    isOwner: true,
+    system: { parentUuid: "Actor.f1", relations: [] as Array<{ actorUuid: string; status: number }> },
+    update: async (data: Record<string, unknown>) => {
+      if ("system.relations" in data) fac2.system.relations = data["system.relations"] as Array<{ actorUuid: string; status: number }>;
+      if ("system.parentUuid" in data) fac2.system.parentUuid = String(data["system.parentUuid"] ?? "");
+      return fac2;
+    },
+  };
+  mockState.actorStore.push(fac1, fac2);
+
+  const g = globalThis as Record<string, unknown>;
+  const prevFromUuid = g.fromUuid;
+  g.fromUuid = async (uuid: string) =>
+    uuid === "Actor.f1" ? fac1 : uuid === "Actor.f2" ? fac2 : null;
+  try {
+    await setSymmetricFactionRelation(fac1 as unknown as Actor, fac2 as unknown as Actor, 2);
+    assert.deepEqual(fac1.system.relations, [{ actorUuid: "Actor.f2", status: 2 }]);
+    assert.deepEqual(fac2.system.relations, [{ actorUuid: "Actor.f1", status: 2 }]);
+
+    await removeSymmetricFactionRelation(fac1 as unknown as Actor, "Actor.f2");
+    assert.deepEqual(fac1.system.relations, []);
+    assert.deepEqual(fac2.system.relations, []);
+
+    // fac2.parentUuid === "Actor.f1", so setting fac1's parent to fac2 must be rejected
+    const cycleBlocked = await setFactionParent(fac1 as unknown as Actor, fac2 as unknown as Actor);
+    assert.equal(cycleBlocked, false);
+    assert.equal(fac1.system.parentUuid, "");
+  } finally {
+    g.fromUuid = prevFromUuid;
+  }
+});

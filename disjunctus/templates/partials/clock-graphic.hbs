@@ -1,0 +1,18 @@
+{{#if isTrack}}
+  {{#each subClocks}}
+    <div class="clock-track">
+      {{#each this.wedges}}
+        <span class="track-segment {{#if this.filled}}filled{{/if}}"></span>
+      {{/each}}
+    </div>
+  {{/each}}
+{{else}}
+  {{#each subClocks}}
+    <svg class="clock-svg" viewBox="0 0 {{@root.viewBoxSize}} {{@root.viewBoxSize}}" width="{{@root.previewSize}}" height="{{@root.previewSize}}">
+      <circle cx="{{@root.center}}" cy="{{@root.center}}" r="{{@root.radius}}" class="clock-bg" />
+      {{#each this.wedges}}
+        <path d="{{this.pathData}}" class="clock-wedge {{#if this.filled}}filled{{/if}}" />
+      {{/each}}
+    </svg>
+  {{/each}}
+{{/if}}

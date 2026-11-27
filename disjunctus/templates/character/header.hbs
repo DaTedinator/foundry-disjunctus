@@ -1,0 +1,82 @@
+<div class="character-header-part">
+  {{#if isUnlinkedToken}}
+    <div class="unlinked-token-warning">
+      <i class="fa-solid fa-triangle-exclamation"></i>
+      <span>Unlinked token copy — edits here will not sync with the Actors directory or NPC PC Standings.</span>
+    </div>
+  {{/if}}
+  <header class="sheet-header fixed-header {{#if headerCompact}}compact{{/if}}">
+    <img class="portrait-2-3 clickable" src="{{actor.img}}" alt="{{actor.name}}" data-action="editImage" data-edit="img" title="Click to change portrait" />
+
+    <div class="header-name-box">
+      <input type="text" class="borderless-title" name="name" value="{{actor.name}}" placeholder="{{#if system.useAliasAsName}}Alias{{else}}Character Name{{/if}}" />
+      {{#if system.showAlias}}
+        {{#if system.useAliasAsName}}
+          <input type="text" class="borderless-subtitle" name="system.trueName" value="{{system.trueName}}" placeholder="Real Name" />
+        {{else}}
+          <input type="text" class="borderless-subtitle" name="system.alias" value="{{system.alias}}" placeholder="Alias" />
+        {{/if}}
+      {{/if}}
+      <div class="playbook-meta">
+        <div class="meta-block">
+          <span class="meta-line">
+            <strong>{{#if embeddedClass}}{{embeddedClass.name}}{{else}}No Class{{/if}}</strong>
+            {{#if embeddedClass}}<button type="button" class="subtle-x" data-action="clearPlaybook" data-type="class" title="Remove Class">×</button>{{/if}}
+          </span>
+          {{#if embeddedClass}}
+            <small class="nature">{{#each embeddedClass.system.nature}}{{this}}{{#unless @last}} & {{/unless}}{{/each}}</small>
+          {{/if}}
+        </div>
+        {{#if (or forceSensitive embeddedHeritage)}}
+          <div class="meta-block">
+            <span class="meta-line">
+              <strong>{{#if embeddedHeritage}}{{embeddedHeritage.name}}{{else}}No Heritage{{/if}}</strong>
+              {{#if embeddedHeritage}}<button type="button" class="subtle-x" data-action="clearPlaybook" data-type="heritage" title="Remove Heritage">×</button>{{/if}}
+            </span>
+          </div>
+        {{/if}}
+        {{#if linkedCrew}}
+          <div class="meta-block">
+            <span class="meta-line">
+              <a class="crew-header-link" data-action="openCrew" title="Open Crew">{{linkedCrew.name}}</a>
+              <button type="button" class="subtle-x" data-action="clearCrew" title="Leave Crew">×</button>
+            </span>
+          </div>
+        {{/if}}
+      </div>
+    </div>
+
+    <div class="header-consequences-box">
+      <input type="text" class="vice-line" name="system.vice" value="{{system.vice}}" placeholder="Vice" />
+      {{#if system.trauma.conditions.length}}
+        <div class="pills">
+          <label>Trauma</label>
+          {{#each system.trauma.conditions}}
+            <button type="button" class="pill pill-btn clickable" data-action="invokeTrauma" data-condition="{{this}}" title="Invoke Trauma (+1 XP)">{{this}}</button>{{#unless @last}} • {{/unless}}
+          {{/each}}
+        </div>
+      {{/if}}
+      {{#if activeHarms.length}}
+        <div class="pills">
+          <label>Harm</label>
+          {{#each activeHarms}}
+            <button type="button" class="pill pill-btn clickable harm-{{this.level}}" data-action="invokeHarm" data-index="{{this.index}}" title="Invoke Harm (+1 XP)">{{this.label}}</button>{{#unless @last}} • {{/unless}}
+          {{/each}}
+        </div>
+      {{/if}}
+    </div>
+
+    <div class="header-edge-box">
+      <input id="edge-value" type="number" name="system.edge.value" class="borderless-input header-edge-input" value="{{system.edge.value}}" min="0" />
+      <label for="edge-value" class="header-edge-label">EDGE</label>
+    </div>
+
+    <div class="header-quick-rolls">
+      <button type="button" data-action="rollFortune" title="Fortune Roll"><i class="fas fa-dice"></i></button>
+      <button type="button" data-action="flashback" title="Flashback"><i class="fas fa-clock-rotate-left"></i></button>
+      {{#if forceSensitive}}
+        <button type="button" data-action="darkSideCheck" title="Dark Side Act Check"><i class="fas fa-skull"></i></button>
+      {{/if}}
+    </div>
+  </header>
+</div>

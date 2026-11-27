@@ -1,0 +1,133 @@
+<section class="tab sheet-body {{#if tabs.downtime.active}}active{{/if}}" data-group="primary" data-tab="downtime">
+  <section class="downtime-tab-panel">
+    <div class="dt-top-block">
+      <button type="button" class="section-bar-btn-full" data-action="indulgeVice">Indulge Vice</button>
+      <div class="dt-readout-lines">
+        <div class="dt-stat-line">
+          <span>Stress: <strong>{{stressValue}}/{{stressMax}}</strong></span>
+          {{#if system.tempted}}<span class="dt-tempted-badge">(Tempted)</span>{{/if}}
+        </div>
+        <div class="dt-stat-line">
+          <span>Coin: <strong>{{coin}}</strong> <span class="muted">(Stash {{stash}})</span></span>
+        </div>
+      </div>
+      <div class="dt-actions-bar">
+        <span>Downtime Actions Taken: <strong>{{downtimeActionsTaken}}</strong></span>
+        <label class="dt-coin-check" title="Spend 1 Coin (or 2 Stash) instead of Downtime Actions">
+          <input type="checkbox" name="system.downtime.spendCoin" {{#if downtimeSpendCoin}}checked{{/if}} />
+        </label>
+        <button type="button" class="dt-reset-btn" data-action="resetDowntime">Reset</button>
+      </div>
+    </div>
+
+    <div class="dt-two-col">
+      <div class="dt-cell">
+        <button type="button" class="section-bar-btn-full" data-action="acquire">Acquire</button>
+        <ul class="dt-clock-grid">
+          {{#each supplyClocks}}
+            <li class="clock-entry dt-clock-card" data-clock-uuid="{{this.uuid}}">
+              <div class="clock-header">
+                <a class="clock-name" data-action="openLinkedClock">{{this.name}}</a>
+                <span class="clock-counter muted">{{this.value}}/{{this.totalMax}}</span>
+              </div>
+              <div class="clock-visuals interactive-clock clock-cat-{{this.category}}" data-clock-uuid="{{this.uuid}}" title="{{this.categoryLabel}} | Left-click: +1 | Right-click: -1">
+                {{> disjunctus-clock-graphic}}
+              </div>
+            </li>
+          {{else}}
+            <li class="muted dt-empty">No Supply clocks.</li>
+          {{/each}}
+        </ul>
+      </div>
+
+      <div class="dt-cell">
+        <div class="section-bar-header dt-static-bar">
+          <h3 class="section-bar-title">Work</h3>
+        </div>
+        <div class="dt-work-actions">
+          <button type="button" class="dt-text-action" data-action="workForCoin">For Coin</button>
+          <span class="dt-work-sep">|</span>
+          <button type="button" class="dt-text-action" data-action="workOnProject">On Project</button>
+        </div>
+        <ul class="dt-clock-grid">
+          {{#each projectClocks}}
+            <li class="clock-entry dt-clock-card" data-clock-uuid="{{this.uuid}}">
+              <div class="clock-header">
+                <a class="clock-name" data-action="openLinkedClock">{{this.name}}</a>
+                <span class="clock-counter muted">{{this.value}}/{{this.totalMax}}</span>
+              </div>
+              <div class="clock-visuals interactive-clock clock-cat-{{this.category}}" data-clock-uuid="{{this.uuid}}" title="{{this.categoryLabel}} | Left-click: +1 | Right-click: -1">
+                {{> disjunctus-clock-graphic}}
+              </div>
+            </li>
+          {{else}}
+            <li class="muted dt-empty">No Project clocks.</li>
+          {{/each}}
+        </ul>
+      </div>
+    </div>
+
+    <div class="dt-two-col">
+      <div class="dt-cell {{#unless hasHarms}}dt-disabled{{/unless}}">
+        <button type="button" class="section-bar-btn-full" data-action="recover" {{#unless hasHarms}}disabled{{/unless}}>Recover</button>
+        <div class="healing-track-row">
+          <span class="muted">Healing:</span>
+          <div class="clock-track healing-track">
+            {{#each healingTrack}}
+              <button type="button" class="track-segment {{#if this.filled}}filled{{/if}}" data-action="setHealing" data-value="{{this.value}}"></button>
+            {{/each}}
+          </div>
+        </div>
+        <div class="dt-harm-summary">
+          <span class="dt-sublabel">HARM:</span>
+          <ul class="dt-harm-grid">
+            {{#each harmEntries}}
+              <li class="dt-harm-chip">L{{this.level}}: {{this.label}}</li>
+            {{else}}
+              <li class="muted">None</li>
+            {{/each}}
+          </ul>
+        </div>
+      </div>
+
+      <div class="dt-cell {{#unless readyToLevel}}dt-disabled{{/unless}}">
+        <button type="button" class="section-bar-btn-full" data-action="train" {{#unless readyToLevel}}disabled{{/unless}}>Train</button>
+        <div class="dt-train-stats">
+          <span>Level: <strong>{{level}}</strong></span>
+          <span class="dt-work-sep">|</span>
+          <span>XP: <strong>{{xp}}/{{xpPerLevel}}</strong></span>
+        </div>
+        {{#if readyToLevel}}
+          <div class="dt-ready-note">Ready to level!</div>
+        {{/if}}
+      </div>
+    </div>
+
+    <div class="dt-advancement-block">
+      <header class="section-bar-header">
+        <h3 class="section-bar-title">Advancement</h3>
+        <button type="button" class="section-bar-btn" data-action="applyXp" {{#unless hasPendingXpEvents}}disabled{{/unless}}>Apply XP</button>
+      </header>
+      <ul class="dt-triggers-list">
+        {{#each triggers}}
+          <li class="dt-trigger-item">
+            <div class="dt-trigger-head">
+              <span class="dt-trigger-label">{{this.label}}</span>
+              <button type="button" class="icon-btn-subtle dt-trigger-add" data-action="addXpEvent" data-index="{{this.index}}" title="Log Trigger Event">+</button>
+            </div>
+            {{#if this.events.length}}
+              <ul class="dt-trigger-events">
+                {{#each this.events}}
+                  <li>
+                    <span>{{this}}</span>
+                    <button type="button" class="subtle-x" data-action="removeXpEvent" data-trigger-index="{{../index}}" data-event-index="{{@index}}" title="Remove Event">×</button>
+                  </li>
+                {{/each}}
+              </ul>
+            {{/if}}
+          </li>
+        {{/each}}
+      </ul>
+    </div>
+  </section>
+</section>

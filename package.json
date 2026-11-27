@@ -1,0 +1,17 @@
+{
+  "name": "disjunctus",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "esbuild src/module.ts --bundle --format=esm --sourcemap --outfile=disjunctus/dist/module.js",
+    "watch": "esbuild src/module.ts --bundle --format=esm --sourcemap --watch --outfile=disjunctus/dist/module.js",
+    "test": "node tests/run-tests.mjs",
+    "packs:build": "python3 tools/build_compendiums.py"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0",
+    "typescript": "^5.7.0"
+  }
+}

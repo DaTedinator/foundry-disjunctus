@@ -1,0 +1,25 @@
+<section class="tab sheet-body {{#if tabs.abilities.active}}active{{/if}}" data-group="primary" data-tab="abilities">
+  <section class="abilities-stack">
+    <header class="section-bar-header">
+      <h3 class="section-bar-title">Crew Abilities</h3>
+      {{#if editable}}
+        <button type="button" class="section-bar-btn" data-action="createCrewAbility">+ New</button>
+      {{/if}}
+    </header>
+    <ul class="ability-list">
+      {{#each crewAbilities}}
+        <li data-item-id="{{this.id}}">
+          <div class="ability-header">
+            <a class="ability-title" data-action="openItem"><strong>{{this.name}}</strong></a>
+            <button type="button" class="subtle-x" data-action="deleteItem" title="Remove">×</button>
+          </div>
+          {{#if this.summary}}
+            <div class="ability-summary">{{{this.summary}}}</div>
+          {{/if}}
+        </li>
+      {{else}}
+        <li class="muted">No Crew Abilities yet. Drop Crew Ability Items here or click + New.</li>
+      {{/each}}
+    </ul>
+  </section>
+</section>

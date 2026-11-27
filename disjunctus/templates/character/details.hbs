@@ -1,0 +1,69 @@
+<section class="tab sheet-body {{#if tabs.details.active}}active{{/if}}" data-group="primary" data-tab="details">
+  <section class="details-stack">
+    {{#if forceSensitive}}
+      <div class="heritage-section">
+        <h3 class="section-bar-label">
+          {{#if embeddedHeritage}}{{embeddedHeritage.name}} <span class="alignment">({{embeddedHeritage.system.alignment}})</span>{{else}}No Heritage{{/if}}
+        </h3>
+        {{#if embeddedHeritage}}
+          <div class="tenets-row">
+            {{#each embeddedHeritage.system.tenets}}
+              <div class="tenet-card {{#unless (eq this.status 'intact')}}actualized{{/unless}}">
+                <button type="button" class="icon-btn-subtle edit-tenet" data-action="editTenet" data-index="{{@index}}" title="Edit Tenet"><i class="fas fa-pen"></i></button>
+                <p>{{this.current}}</p>
+                <div class="tenet-action">
+                  {{#if (eq this.status "intact")}}
+                    {{#if @root.system.tempted}}
+                      <button type="button" class="tenet-rex-btn alignment-{{../embeddedHeritage.system.alignment}}" data-action="reTenet" data-index="{{@index}}">
+                        {{#if (eq ../embeddedHeritage.system.alignment "light")}}Reinterpret{{else if (eq ../embeddedHeritage.system.alignment "dark")}}Reject{{else}}Replace{{/if}}
+                      </button>
+                    {{/if}}
+                  {{else}}
+                    <span class="tenet-rex-btn actualized">{{this.status}}</span>
+                  {{/if}}
+                </div>
+              </div>
+            {{/each}}
+          </div>
+        {{/if}}
+      </div>
+    {{/if}}
+
+    <div class="contacts-section">
+      <header class="sub-header">
+        <h3 class="section-bar-label">Contacts</h3>
+        {{#if canCreateContact}}
+          <button type="button" data-action="createLinkedContact">+ New Contact</button>
+        {{/if}}
+      </header>
+      <ul class="contacts-list">
+        {{#each linkedContacts}}
+          <li class="contact-row" data-contact-uuid="{{this.uuid}}">
+            <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+            <div class="contact-identity">
+              <a data-action="openContact"><strong>{{this.name}}</strong></a>
+              <small class="muted contact-slug">{{this.slug}}</small>
+            </div>
+            <button type="button" class="standing-btn icon-btn-subtle {{this.standingClass}}" data-action="cycleContactStanding" data-standing="{{this.standing}}" title="Cycle Standing">{{this.standingSymbol}}</button>
+            <button type="button" class="icon-btn-subtle" data-action="unlinkContact" title="Unlink Contact"><i class="fas fa-unlink"></i></button>
+          </li>
+        {{else}}
+          <li class="muted">Drop NPC Actors here or click + New Contact.</li>
+        {{/each}}
+      </ul>
+    </div>
+
+    <div class="form-group">
+      <label>Description</label>
+      <prose-mirror class="content-sized" name="system.look" value="{{system.look}}" toggled>{{{system.look}}}</prose-mirror>
+    </div>
+    <div class="form-group">
+      <label>Biography</label>
+      <prose-mirror class="content-sized" name="system.biography" value="{{system.biography}}" toggled>{{{system.biography}}}</prose-mirror>
+    </div>
+    <div class="form-group">
+      <label>Notes</label>
+      <prose-mirror class="content-sized" name="system.notes" value="{{system.notes}}" toggled>{{{system.notes}}}</prose-mirror>
+    </div>
+  </section>
+</section>

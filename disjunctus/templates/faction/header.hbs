@@ -1,0 +1,31 @@
+<header class="sheet-header faction-header" title="Drop a Faction here to set as Parent Faction">
+  <img class="portrait-2-3 faction-logo clickable" src="{{actor.img}}" alt="{{actor.name}}" data-action="editImage" data-edit="img" title="Click to change logo" />
+  <div class="header-fields faction-identity">
+    <input type="text" class="borderless-title" name="name" value="{{actor.name}}" placeholder="Faction Name" />
+    <span class="auto-size-input" data-value="{{#if system.slug}}{{system.slug}}{{else}}Faction Slug{{/if}}">
+      <input type="text" class="faction-slug-input" name="system.slug" value="{{system.slug}}" placeholder="Faction Slug" />
+    </span>
+  </div>
+  <div class="faction-header-meta">
+    <div class="faction-cat-tier">
+      <select class="faction-meta-select" name="system.category" aria-label="Faction Category">
+        {{#each categoryOptions}}
+          <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+        {{/each}}
+      </select>
+      <span class="npc-meta-bullet">•</span>
+      <select class="faction-meta-select" name="system.tier" aria-label="Faction Tier">
+        {{#each tierOptions}}
+          <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+        {{/each}}
+      </select>
+    </div>
+    {{#if parentFaction}}
+      <div class="faction-parent-line">
+        <span class="muted">Parent:</span>
+        <a data-action="openActor" data-uuid="{{parentFaction.uuid}}" title="Open {{parentFaction.name}}">{{parentFaction.name}}</a>
+        <button type="button" class="subtle-x" data-action="clearParent" title="Remove Parent">×</button>
+      </div>
+    {{/if}}
+  </div>
+</header>

@@ -1,0 +1,68 @@
+<section class="disjunctus-item-sheet">
+  <header class="sheet-header item-header compact-title">
+    <img class="item-icon clickable" src="{{item.img}}" alt="{{item.name}}" width="48" height="48" data-action="editImage" data-edit="img" title="Click to change icon" />
+    <div class="header-fields">
+      <input type="text" class="borderless-title" name="name" value="{{item.name}}" />
+      <select class="borderless-select gear-load-sub" name="system.load" data-dtype="Number" title="Load">
+        <option value="0" {{#if (eq system.load 0)}}selected{{/if}}>0 Load</option>
+        <option value="1" {{#if (eq system.load 1)}}selected{{/if}}>1 Load</option>
+        <option value="2" {{#if (eq system.load 2)}}selected{{/if}}>2 Load</option>
+      </select>
+    </div>
+    <span class="item-type-corner">{{prettyType}}</span>
+  </header>
+
+  <div class="sheet-body">
+    <div class="form-group">
+      <label>Summary</label>
+      <prose-mirror class="content-sized" name="system.summary" value="{{system.summary}}" toggled>{{{system.summary}}}</prose-mirror>
+    </div>
+    <div class="form-group">
+      <label>Description</label>
+      <prose-mirror class="content-sized" name="system.longDesc" value="{{system.longDesc}}" toggled>{{{system.longDesc}}}</prose-mirror>
+    </div>
+
+    <div class="gear-flags-stack">
+      <label class="small-check"><input type="checkbox" name="system.fine" {{#if system.fine}}checked{{/if}} /> Fine</label>
+    </div>
+
+    <div class="depends-on-row" data-drop-zone="dependsOn">
+      <span class="depends-on-label">Depends On</span>
+      <div class="depends-on-slot">
+        {{#if dependsOnLink}}
+          {{#if dependsOnLink.uuid}}
+            <a class="depends-on-link" data-action="openLinkedItem" data-uuid="{{dependsOnLink.uuid}}">{{dependsOnLink.name}}</a>
+          {{else}}
+            <span>{{dependsOnLink.name}}</span>
+          {{/if}}
+          <button type="button" class="subtle-x" data-action="clearDependsOn" title="Clear Dependency">×</button>
+        {{else}}
+          <span class="muted">Drop required item here...</span>
+        {{/if}}
+      </div>
+    </div>
+
+    <footer class="item-bottom-meta">
+      <label class="inline-meta">Rarity
+        <select class="borderless-select" name="system.rarity">
+          <option value="universal" {{#if (eq system.rarity "universal")}}selected{{/if}}>Universal</option>
+          <option value="common" {{#if (eq system.rarity "common")}}selected{{/if}}>Common</option>
+          <option value="uncommon" {{#if (eq system.rarity "uncommon")}}selected{{/if}}>Uncommon</option>
+          <option value="rare" {{#if (eq system.rarity "rare")}}selected{{/if}}>Rare</option>
+          <option value="unusual" {{#if (eq system.rarity "unusual")}}selected{{/if}}>Unusual</option>
+          <option value="unique" {{#if (eq system.rarity "unique")}}selected{{/if}}>Unique</option>
+          <option value="special" {{#if (eq system.rarity "special")}}selected{{/if}}>Special</option>
+          <option value="mythic" {{#if (eq system.rarity "mythic")}}selected{{/if}}>Mythic</option>
+        </select>
+      </label>
+      <div class="tags-block">
+        <div class="tags-row">
+          {{#each system.itemTags}}
+            <span class="tag">{{this}} <button type="button" class="subtle-x" data-action="removeTag" data-index="{{@index}}">×</button></span>
+          {{/each}}
+          <button type="button" class="icon-btn-subtle" data-action="addTag" title="Add Tag">+ Tag</button>
+        </div>
+      </div>
+    </footer>
+  </div>
+</section>

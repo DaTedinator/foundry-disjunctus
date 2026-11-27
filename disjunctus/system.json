@@ -1,0 +1,66 @@
+{
+  "id": "disjunctus",
+  "title": "Disjunctus — Star Wars: Blades in the Dark (Deep Cuts)",
+  "description": "Foundry VTT V14 system for Disjunctus, a Star Wars Blades in the Dark / Deep Cuts hack.",
+  "version": "0.1.0",
+  "compatibility": {
+    "minimum": "14",
+    "verified": "14"
+  },
+  "authors": [
+    {
+      "name": "teddy"
+    }
+  ],
+  "esmodules": [
+    "dist/module.js"
+  ],
+  "styles": [
+    "styles/disjunctus.css"
+  ],
+  "languages": [
+    {
+      "lang": "en",
+      "name": "English",
+      "path": "lang/en.json"
+    }
+  ],
+  "documentTypes": {
+    "Actor": {
+      "character": {
+        "htmlFields": ["notes"]
+      },
+      "npc": {
+        "htmlFields": ["description", "notes"]
+      },
+      "clock": {
+        "htmlFields": ["description"]
+      },
+      "faction": {
+        "htmlFields": ["description", "notes"]
+      },
+      "crew": {
+        "htmlFields": ["description", "notes"]
+      },
+      "zone": {
+        "htmlFields": ["description", "notes"]
+      }
+    },
+    "Item": {
+      "class": {},
+      "heritage": {},
+      "ability": {
+        "htmlFields": ["summary", "longDesc"]
+      },
+      "gear": {
+        "htmlFields": ["summary", "longDesc"]
+      },
+      "skill": {
+        "htmlFields": ["summary", "longDesc"]
+      },
+      "upgrade": {
+        "htmlFields": ["summary", "effects", "description"]
+      }
+    }
+  }
+}

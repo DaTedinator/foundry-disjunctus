@@ -1,0 +1,73 @@
+<section class="disjunctus-item-sheet">
+  <header class="sheet-header item-header">
+    <img class="item-icon clickable" src="{{item.img}}" alt="{{item.name}}" width="48" height="48" data-action="editImage" data-edit="img" title="Click to change icon" />
+    <div class="header-fields">
+      <input type="text" class="borderless-title" name="name" value="{{item.name}}" />
+    </div>
+    <span class="item-type-corner">{{prettyType}}</span>
+  </header>
+
+  <div class="sheet-body">
+    <div class="heritage-alignment-row">
+      <select class="heritage-alignment-select alignment-{{system.alignment}}" name="system.alignment" title="Tradition Alignment">
+        <option value="light" {{#if (eq system.alignment "light")}}selected{{/if}}>Light</option>
+        <option value="dark" {{#if (eq system.alignment "dark")}}selected{{/if}}>Dark</option>
+        <option value="gray" {{#if (eq system.alignment "gray")}}selected{{/if}}>Gray</option>
+      </select>
+    </div>
+
+    <h3>Tenets</h3>
+    <ul>
+      {{#each system.tenets}}
+        <li class="{{#unless (eq this.status 'intact')}}actualized{{/unless}}">{{this.current}}</li>
+      {{/each}}
+    </ul>
+
+    <h3>Starting Powers</h3>
+    <div class="tags-row">
+      {{#each startingPowers}}
+        <span class="tag">
+          {{#if this.uuid}}<a data-action="openLinkedItem" data-uuid="{{this.uuid}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</a>{{else}}{{this.name}}{{/if}}
+          <button type="button" class="subtle-x" data-action="removeLinkedItem" data-field="startingPowers" data-index="{{this.index}}">×</button>
+        </span>
+      {{else}}
+        <span class="muted">Drop Force Powers here.</span>
+      {{/each}}
+    </div>
+
+    <h3>Starting Items &amp; Skills</h3>
+    <div class="tags-row">
+      {{#each startingItems}}
+        <span class="tag">
+          <button type="button" class="fine-pill-btn {{#if this.fine}}active{{/if}}" data-action="toggleStartingItemFine" data-index="{{this.index}}" title="Toggle Fine">Fine</button>
+          {{#if this.uuid}}
+            <a data-action="openLinkedItem" data-uuid="{{this.uuid}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</a>
+          {{else}}
+            {{this.name}}
+          {{/if}}
+          <button type="button" class="subtle-x" data-action="removeLinkedItem" data-field="startingItems" data-index="{{this.index}}">×</button>
+        </span>
+      {{else}}
+        <span class="muted">Drop Gear or Skill items here.</span>
+      {{/each}}
+    </div>
+
+    {{#if isGM}}
+      <div class="fulfilment-drop-zone" data-drop-zone="fulfilment">
+        <span class="fulfilment-label">Fulfillment Ability (GM Only)</span>
+        <div class="depends-on-slot">
+          {{#if fulfilmentLink}}
+            {{#if fulfilmentLink.uuid}}
+              <a class="depends-on-link" data-action="openLinkedItem" data-uuid="{{fulfilmentLink.uuid}}">{{fulfilmentLink.name}}</a>
+            {{else}}
+              <span>{{fulfilmentLink.name}}</span>
+            {{/if}}
+            <button type="button" class="subtle-x" data-action="clearFulfilmentAbility" title="Clear Fulfillment Ability">×</button>
+          {{else}}
+            <span class="muted">Drop Ability or Force Power here...</span>
+          {{/if}}
+        </div>
+      </div>
+    {{/if}}
+  </div>
+</section>

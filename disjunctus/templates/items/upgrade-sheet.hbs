@@ -1,0 +1,119 @@
+<section class="disjunctus-item-sheet">
+  <header class="sheet-header item-header">
+    <img class="item-icon clickable" src="{{item.img}}" alt="{{item.name}}" width="48" height="48" data-action="editImage" data-edit="img" title="Click to change icon" />
+    <div class="header-fields">
+      <input type="text" class="borderless-title" name="name" value="{{item.name}}" />
+    </div>
+    <span class="item-type-corner">{{prettyType}}</span>
+  </header>
+
+  <div class="sheet-body">
+    <div class="upgrade-meta-row">
+      <label class="inline-meta">Scope
+        <select class="borderless-select" name="system.scope">
+          {{#each scopeOptions}}
+            <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+          {{/each}}
+        </select>
+      </label>
+      {{#if isShip}}
+        <label class="inline-meta">Type
+          <select class="borderless-select" name="system.upgradeType">
+            {{#each upgradeTypeOptions}}
+              <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+            {{/each}}
+          </select>
+        </label>
+      {{/if}}
+      <label class="inline-meta">Boxes
+        <select class="borderless-select" name="system.boxes">
+          {{#each boxCountOptions}}
+            <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+          {{/each}}
+        </select>
+      </label>
+      <div class="upgrade-progress-pips">
+        <span class="pip-row">
+          {{#each installBoxes}}
+            <button
+              type="button"
+              class="pip-dot {{#if this.filled}}filled{{/if}}"
+              data-action="setUpgradePip"
+              data-value="{{this.value}}"
+              title="Box {{this.value}} / {{../boxes}}"
+            ></button>
+          {{/each}}
+        </span>
+        {{#if unlocked}}
+          <span class="upgrade-unlocked-badge">Installed</span>
+        {{/if}}
+      </div>
+      <label class="small-check">
+        <input type="checkbox" name="system.fine" {{#if system.fine}}checked{{/if}} />
+        <span>Fine</span>
+      </label>
+    </div>
+
+    <div class="form-group">
+      <label>Summary</label>
+      <prose-mirror class="content-sized" name="system.summary" value="{{system.summary}}" toggled>{{{system.summary}}}</prose-mirror>
+    </div>
+
+    <div class="form-group">
+      <label>Mechanical Effects</label>
+      <prose-mirror class="content-sized" name="system.effects" value="{{system.effects}}" toggled>{{{system.effects}}}</prose-mirror>
+    </div>
+
+    <div class="form-group">
+      <label>Description</label>
+      <prose-mirror class="content-sized" name="system.description" value="{{system.description}}" toggled>{{{system.description}}}</prose-mirror>
+    </div>
+
+    <div class="upgrade-options-block">
+      <header class="sub-header">
+        <strong>Options</strong>
+        <button type="button" class="icon-btn-subtle" data-action="addUpgradeOption" title="Add Option">+ Option</button>
+      </header>
+      <div class="upgrade-options-list">
+        <label class="upgrade-option-none">
+          <input type="radio" name="selectedOption" value="-1" {{#if noneSelected}}checked{{/if}} />
+          <span>None / Base Effects</span>
+        </label>
+        {{#each options}}
+          <div class="upgrade-option-row">
+            <input
+              type="radio"
+              name="selectedOption"
+              value="{{this.index}}"
+              {{#if this.selected}}checked{{/if}}
+              title="Select option"
+            />
+            <input
+              type="text"
+              class="upgrade-option-label"
+              name="option_label_{{this.index}}"
+              value="{{this.label}}"
+              placeholder="Option name"
+            />
+            <input
+              type="text"
+              class="upgrade-option-effect"
+              name="option_effect_{{this.index}}"
+              value="{{this.effect}}"
+              placeholder="Effect override (optional)"
+            />
+            <button
+              type="button"
+              class="subtle-x"
+              data-action="removeUpgradeOption"
+              data-index="{{this.index}}"
+              title="Remove Option"
+            >×</button>
+          </div>
+        {{else}}
+          <span class="muted">No selectable options configured.</span>
+        {{/each}}
+      </div>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,62 @@
+<section class="disjunctus-clock-sheet">
+  <header class="sheet-header clock-sheet-header">
+    <input type="text" class="borderless-title" name="name" value="{{actor.name}}" placeholder="Clock Name" />
+    <span class="clock-counter">{{system.value}} / {{totalMax}}</span>
+    <button type="button" class="icon-btn-subtle" data-action="toggleSetup" title="Toggle Setup">
+      <i class="fas fa-cog"></i>
+    </button>
+  </header>
+
+  <div class="clock-sheet-layout">
+    <div class="clock-main-pane">
+      <div class="clock-type-row">
+        <label class="muted clock-type-label" for="clock-category-{{actor.id}}">Type</label>
+        <select id="clock-category-{{actor.id}}" class="borderless-select clock-category-select clock-cat-{{category}}" name="system.category">
+          <optgroup label="Mission">
+            {{#each missionCategories}}
+              <option value="{{this.key}}" {{#if this.selected}}selected{{/if}}>Mission: {{this.shortLabel}}</option>
+            {{/each}}
+          </optgroup>
+          {{#each generalCategories}}
+            <option value="{{this.key}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+          {{/each}}
+        </select>
+      </div>
+
+      <div
+        class="clock-visuals large interactive-clock clock-cat-{{category}}"
+        title="Left-click: +1 | Right-click: -1"
+      >
+        {{> disjunctus-clock-graphic}}
+      </div>
+
+      <div class="form-group">
+        <label>Description</label>
+        <prose-mirror name="system.description" value="{{system.description}}" toggled>{{{system.description}}}</prose-mirror>
+      </div>
+    </div>
+
+    {{#if setupOpen}}
+      <aside class="clock-setup-sidebar">
+        <h4>Setup</h4>
+        <label>Segments
+          <input type="number" name="system.max" value="{{system.max}}" min="1" max="12" />
+        </label>
+        <label>Count
+          <select name="system.count" data-dtype="Number">
+            <option value="1" {{#if (eq system.count 1)}}selected{{/if}}>1</option>
+            <option value="2" {{#if (eq system.count 2)}}selected{{/if}}>2</option>
+            <option value="3" {{#if (eq system.count 3)}}selected{{/if}}>3</option>
+            <option value="4" {{#if (eq system.count 4)}}selected{{/if}}>4</option>
+          </select>
+        </label>
+        <label>Display
+          <select name="system.type">
+            <option value="clock" {{#if (eq system.type "clock")}}selected{{/if}}>Clock</option>
+            <option value="track" {{#if (eq system.type "track")}}selected{{/if}}>Track</option>
+          </select>
+        </label>
+      </aside>
+    {{/if}}
+  </div>
+</section>

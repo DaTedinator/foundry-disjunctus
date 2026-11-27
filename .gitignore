@@ -1,0 +1,14 @@
+# Private campaign/vault source & generated vault bundle
+obsidian_vault
+disjunctus/data/vault-data.json
+
+# Archived planning notes
+archive/
+
+# Dependencies & caches
+node_modules/
+tools/__pycache__/
+tests/.tmp-*
+
+# Compiled JS bundle (rebuilt via npm run build)
+disjunctus/dist/

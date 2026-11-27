@@ -1,0 +1,175 @@
+<section class="tab sheet-body {{#if tabs.zones.active}}active{{/if}}" data-group="primary" data-tab="zones">
+  <div class="crew-zones-grid">
+    {{#each linkedZones}}
+      <article class="crew-zone-card" data-zone-uuid="{{this.uuid}}">
+        <header class="section-bar-header">
+          <div class="zone-card-title-group">
+            <a class="section-bar-title crew-zone-link" data-action="openActor">{{this.name}}</a>
+            {{#if this.location}}<small class="muted">{{this.location}}</small>{{/if}}
+          </div>
+          <button type="button" class="icon-btn-subtle zone-unlink-btn" data-action="unlinkZone" title="Unlink Zone"><i class="fas fa-unlink"></i></button>
+        </header>
+
+        <div class="zone-poc-row">
+          <span class="zone-track-label">Planetary Contact</span>
+          <select class="zone-poc-select" data-zone-uuid="{{this.uuid}}" {{#unless this.isOwner}}disabled{{/unless}} aria-label="Planetary Contact for {{this.name}}">
+            {{#each this.pocOptions}}
+              <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+            {{/each}}
+          </select>
+          {{#if this.pointOfContact}}
+            <a class="zone-poc-link" data-action="openActor" data-uuid="{{this.pointOfContact.uuid}}" title="Open {{this.pointOfContact.name}}">
+              <i class="fas fa-arrow-up-right-from-square"></i>
+            </a>
+          {{/if}}
+        </div>
+
+        <div class="zone-bars-row">
+          <div class="zone-track-group">
+            <div class="zone-track-head">
+              <span class="zone-track-label">Heat</span>
+              <span class="muted">{{this.heat}}/8</span>
+            </div>
+            <div class="pip-row zone-track-pips">
+              {{#each this.heatBoxes}}
+                <button
+                  type="button"
+                  class="pip-dot heat-pip {{#if this.filled}}filled{{/if}}"
+                  data-action="setZoneTrack"
+                  data-zone-uuid="{{../uuid}}"
+                  data-field="heat"
+                  data-value="{{this.value}}"
+                  {{#unless ../isOwner}}disabled{{/unless}}
+                ></button>
+              {{/each}}
+            </div>
+          </div>
+
+          <div class="zone-track-group">
+            <div class="zone-track-head">
+              <span class="zone-track-label">Wanted</span>
+              <span class="muted">{{this.wanted}}/4</span>
+            </div>
+            <div class="pip-row zone-track-pips">
+              {{#each this.wantedBoxes}}
+                <button
+                  type="button"
+                  class="pip-dot wanted-pip {{#if this.filled}}filled{{/if}}"
+                  data-action="setZoneTrack"
+                  data-zone-uuid="{{../uuid}}"
+                  data-field="wanted"
+                  data-value="{{this.value}}"
+                  {{#unless ../isOwner}}disabled{{/unless}}
+                ></button>
+              {{/each}}
+            </div>
+          </div>
+        </div>
+
+        <div class="zone-track-group">
+          <div class="zone-track-head">
+            <span class="zone-track-label">Rep</span>
+            <span class="muted">{{this.rep}}/6</span>
+          </div>
+          <div class="pip-row zone-track-pips">
+            {{#each this.repBoxes}}
+              <button
+                type="button"
+                class="pip-dot rep-pip {{#if this.filled}}filled{{/if}}"
+                data-action="setZoneTrack"
+                data-zone-uuid="{{../uuid}}"
+                data-field="rep"
+                data-value="{{this.value}}"
+                {{#unless ../isOwner}}disabled{{/unless}}
+              ></button>
+            {{/each}}
+          </div>
+        </div>
+
+        <div class="crew-zone-upgrades">
+          {{#if this.unlockedUpgrades.length}}
+            <h5 class="upgrade-sublabel">Unlocked Upgrades</h5>
+            <ul class="upgrade-list">
+              {{#each this.unlockedUpgrades}}
+                <li class="upgrade-card unlocked" data-zone-uuid="{{../uuid}}" data-zone-upgrade-id="{{this.id}}">
+                  <div class="upgrade-card-top">
+                    <div class="pip-row">
+                      {{#each this.installBoxes}}
+                        <button
+                          type="button"
+                          class="pip-dot {{#if this.filled}}filled{{/if}}"
+                          data-action="setZoneUpgradePip"
+                          data-zone-uuid="{{../../uuid}}"
+                          data-item-id="{{../id}}"
+                          data-value="{{this.value}}"
+                          {{#unless ../../isOwner}}disabled{{/unless}}
+                        ></button>
+                      {{/each}}
+                    </div>
+                    <a
+                      class="upgrade-title"
+                      data-action="openZoneUpgrade"
+                      data-zone-uuid="{{../uuid}}"
+                      data-item-id="{{this.id}}"
+                      {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}
+                    >
+                      {{#if this.fine}}Fine {{/if}}{{this.name}}{{#if this.selectedOptionLabel}} ({{this.selectedOptionLabel}}){{/if}}
+                    </a>
+                  </div>
+                  {{#if this.activeEffect}}
+                    <div class="upgrade-active-effect">{{{this.activeEffect}}}</div>
+                  {{/if}}
+                </li>
+              {{/each}}
+            </ul>
+          {{/if}}
+
+          {{#if this.lockedUpgrades.length}}
+            <h5 class="upgrade-sublabel">Available Upgrades</h5>
+            <ul class="upgrade-list">
+              {{#each this.lockedUpgrades}}
+                <li class="upgrade-card locked" data-zone-uuid="{{../uuid}}" data-zone-upgrade-id="{{this.id}}">
+                  <div class="upgrade-card-top">
+                    <div class="pip-row">
+                      {{#each this.installBoxes}}
+                        <button
+                          type="button"
+                          class="pip-dot {{#if this.filled}}filled{{/if}}"
+                          data-action="setZoneUpgradePip"
+                          data-zone-uuid="{{../../uuid}}"
+                          data-item-id="{{../id}}"
+                          data-value="{{this.value}}"
+                          {{#unless ../../isOwner}}disabled{{/unless}}
+                        ></button>
+                      {{/each}}
+                    </div>
+                    <a
+                      class="upgrade-title"
+                      data-action="openZoneUpgrade"
+                      data-zone-uuid="{{../uuid}}"
+                      data-item-id="{{this.id}}"
+                      {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}
+                    >
+                      {{#if this.fine}}Fine {{/if}}{{this.name}}{{#if this.selectedOptionLabel}} ({{this.selectedOptionLabel}}){{/if}}
+                    </a>
+                  </div>
+                  {{#if this.activeEffect}}
+                    <div class="upgrade-active-effect">{{{this.activeEffect}}}</div>
+                  {{/if}}
+                </li>
+              {{/each}}
+            </ul>
+          {{/if}}
+
+          {{#unless this.unlockedUpgrades.length}}
+            {{#unless this.lockedUpgrades.length}}
+              <p class="muted">No Zone Upgrades yet.</p>
+            {{/unless}}
+          {{/unless}}
+        </div>
+      </article>
+    {{else}}
+      <p class="muted crew-zones-empty">Drop Zone Actors onto this sheet to associate Zones with your Crew.</p>
+    {{/each}}
+  </div>
+</section>

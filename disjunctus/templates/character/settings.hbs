@@ -1,0 +1,59 @@
+<section class="tab sheet-body {{#if tabs.settings.active}}active{{/if}}" data-group="primary" data-tab="settings">
+  <section class="settings-stack">
+    <div class="settings-group">
+      <h4 class="section-bar-label">Identity</h4>
+      <label class="setting-toggle">
+        <input type="checkbox" name="system.showAlias" {{#if system.showAlias}}checked{{/if}} />
+        <span>
+          <strong>Show alias field</strong>
+          <small class="setting-hint">Displays a secondary Name / Alias subtitle in the header.</small>
+        </span>
+      </label>
+      <label class="setting-toggle">
+        <input type="checkbox" name="system.useAliasAsName" {{#if system.useAliasAsName}}checked{{/if}} />
+        <span>
+          <strong>Use alias as display name</strong>
+          <small class="setting-hint">Uses the Alias as the primary Actor name across sheets and chat.</small>
+        </span>
+      </label>
+    </div>
+
+    <div class="settings-group">
+      <h4 class="section-bar-label">Force &amp; Progression</h4>
+      <label class="setting-toggle">
+        <input type="checkbox" name="system.forceSensitive" {{#if system.forceSensitive}}checked{{/if}} />
+        <span>
+          <strong>Force-Sensitive</strong>
+          <small class="setting-hint">Enables Force pips, Heritage tenets, and Dark Side Act rolls.</small>
+        </span>
+      </label>
+      {{#if isGM}}
+        <label class="setting-toggle">
+          <input type="checkbox" name="system.actualized" {{#if system.actualized}}checked{{/if}} />
+          <span>
+            <strong>Fully Actualized <span class="gm-badge">GM</span></strong>
+            <small class="setting-hint">Raises Stress max by +3, ends Temptation, and unlocks 2nd Force pips.</small>
+          </span>
+        </label>
+      {{/if}}
+    </div>
+
+    <div class="settings-group">
+      <h4 class="section-bar-label">Linked Document Folders</h4>
+      <label class="setting-toggle">
+        <input type="checkbox" name="system.autoSortClocks" {{#if system.autoSortClocks}}checked{{/if}} />
+        <span>
+          <strong>Automatically sort clocks into folders</strong>
+          <small class="setting-hint">Path template: <code>{{gmClockTemplate}}</code></small>
+        </span>
+      </label>
+      <label class="setting-toggle">
+        <input type="checkbox" name="system.autoSortContacts" {{#if system.autoSortContacts}}checked{{/if}} />
+        <span>
+          <strong>Automatically sort contacts into folders</strong>
+          <small class="setting-hint">Path template: <code>{{gmContactTemplate}}</code></small>
+        </span>
+      </label>
+    </div>
+  </section>
+</section>

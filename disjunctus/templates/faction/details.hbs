@@ -1,0 +1,53 @@
+<section class="tab sheet-body {{#if tabs.details.active}}active{{/if}}" data-group="primary" data-tab="details">
+  <div class="faction-details-stack">
+    <div class="form-group">
+      <h3 class="section-bar-label">Description</h3>
+      <prose-mirror class="content-sized" name="system.description" value="{{system.description}}" toggled>{{{system.description}}}</prose-mirror>
+    </div>
+
+    <div class="faction-clocks-block">
+      <header class="section-bar-header">
+        <h3 class="section-bar-title">Clocks</h3>
+        <div class="section-header-tools">
+          <label class="small-check muted" title="Automatically sort clocks created here into folders">
+            <input type="checkbox" name="system.autoSortClocks" {{#if system.autoSortClocks}}checked{{/if}} />
+            <span>Auto-sort</span>
+          </label>
+          {{#if canCreateClock}}
+            <button type="button" class="section-bar-btn" data-action="createFactionClock">+ New Clock</button>
+          {{/if}}
+        </div>
+      </header>
+      <ul class="clocks-grid">
+        {{#each linkedClocks}}
+          <li class="clock-entry" data-clock-uuid="{{this.uuid}}">
+            <div class="clock-header">
+              <a class="clock-name" data-action="openLinkedClock">{{this.name}}</a>
+              <span class="clock-counter muted">{{this.value}} / {{this.totalMax}}</span>
+              <span class="clock-controls">
+                <button type="button" class="icon-btn-subtle" data-action="unlinkClock" title="Unlink Clock"><i class="fas fa-unlink"></i></button>
+                {{#if this.isOwner}}
+                  <button type="button" class="icon-btn-subtle danger-icon" data-action="deleteLinkedClock" title="Delete Clock"><i class="fas fa-trash"></i></button>
+                {{/if}}
+              </span>
+            </div>
+            <div
+              class="clock-visuals interactive-clock clock-cat-{{this.category}}"
+              data-clock-uuid="{{this.uuid}}"
+              title="{{this.categoryLabel}} | Left-click: +1 | Right-click: -1"
+            >
+              {{> disjunctus-clock-graphic}}
+            </div>
+          </li>
+        {{else}}
+          <li class="muted">Drop Clock Actors here or click + New Clock.</li>
+        {{/each}}
+      </ul>
+    </div>
+
+    <div class="form-group">
+      <h3 class="section-bar-label">Notes</h3>
+      <prose-mirror class="content-sized" name="system.notes" value="{{system.notes}}" toggled>{{{system.notes}}}</prose-mirror>
+    </div>
+  </div>
+</section>

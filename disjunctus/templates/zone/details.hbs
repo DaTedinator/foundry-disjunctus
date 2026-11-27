@@ -1,0 +1,189 @@
+<section class="tab sheet-body {{#if tabs.details.active}}active{{/if}}" data-group="primary" data-tab="details">
+  <div class="zone-details-stack">
+    <div class="zone-status-panel">
+      <div class="zone-poc-row">
+        <span class="zone-track-label">Point of Contact</span>
+        <select class="zone-poc-select" name="system.pointOfContactUuid" aria-label="Point of Contact">
+          {{#each pocOptions}}
+            <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+          {{/each}}
+        </select>
+        {{#if pointOfContact}}
+          <a class="zone-poc-link" data-action="openActor" data-uuid="{{pointOfContact.uuid}}" title="Open {{pointOfContact.name}}">
+            <i class="fas fa-arrow-up-right-from-square"></i>
+          </a>
+        {{/if}}
+      </div>
+
+      <div class="zone-bars-row">
+        <div class="zone-track-group">
+          <div class="zone-track-head">
+            <span class="zone-track-label">Heat</span>
+            <span class="muted">{{heat}} / 8</span>
+          </div>
+          <div class="pip-row zone-track-pips">
+            {{#each heatBoxes}}
+              <button
+                type="button"
+                class="pip-dot heat-pip {{#if this.filled}}filled{{/if}}"
+                data-action="setZoneTrack"
+                data-field="heat"
+                data-value="{{this.value}}"
+                title="Heat {{this.value}} / 8"
+              ></button>
+            {{/each}}
+          </div>
+        </div>
+
+        <div class="zone-track-group">
+          <div class="zone-track-head">
+            <span class="zone-track-label">Wanted</span>
+            <span class="muted">{{wanted}} / 4</span>
+          </div>
+          <div class="pip-row zone-track-pips">
+            {{#each wantedBoxes}}
+              <button
+                type="button"
+                class="pip-dot wanted-pip {{#if this.filled}}filled{{/if}}"
+                data-action="setZoneTrack"
+                data-field="wanted"
+                data-value="{{this.value}}"
+                title="Wanted {{this.value}} / 4"
+              ></button>
+            {{/each}}
+          </div>
+        </div>
+      </div>
+
+      <div class="zone-track-group">
+        <div class="zone-track-head">
+          <span class="zone-track-label">Rep</span>
+          <span class="muted">{{rep}} / 6</span>
+        </div>
+        <div class="pip-row zone-track-pips">
+          {{#each repBoxes}}
+            <button
+              type="button"
+              class="pip-dot rep-pip {{#if this.filled}}filled{{/if}}"
+              data-action="setZoneTrack"
+              data-field="rep"
+              data-value="{{this.value}}"
+              title="Rep {{this.value}} / 6"
+            ></button>
+          {{/each}}
+        </div>
+      </div>
+    </div>
+
+    <div class="form-group">
+      <h3 class="section-bar-label">Description</h3>
+      <prose-mirror class="content-sized" name="system.description" value="{{system.description}}" toggled>{{{system.description}}}</prose-mirror>
+    </div>
+
+    <div class="zone-upgrades-section">
+      <header class="section-bar-header">
+        <h3 class="section-bar-title">Zone Upgrades</h3>
+        <button type="button" class="section-bar-btn" data-action="createZoneUpgrade">+ New Upgrade</button>
+      </header>
+
+      {{#if unlockedUpgrades.length}}
+        <div class="upgrade-group-block">
+          <h4 class="upgrade-sublabel">Unlocked</h4>
+          <ul class="upgrade-list">
+            {{#each unlockedUpgrades}}
+              <li class="upgrade-card unlocked" data-item-id="{{this.id}}">
+                <div class="upgrade-card-top">
+                  <div class="pip-row">
+                    {{#each this.installBoxes}}
+                      <button type="button" class="pip-dot {{#if this.filled}}filled{{/if}}" data-action="setEmbeddedUpgradePip" data-value="{{this.value}}"></button>
+                    {{/each}}
+                  </div>
+                  <a class="upgrade-title" data-action="openItem" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>
+                    {{#if this.fine}}Fine {{/if}}{{this.name}}{{#if this.selectedOptionLabel}} ({{this.selectedOptionLabel}}){{/if}}
+                  </a>
+                  <button type="button" class="subtle-x" data-action="deleteItem" title="Remove Upgrade">×</button>
+                </div>
+                {{#if this.activeEffect}}
+                  <div class="upgrade-active-effect">{{{this.activeEffect}}}</div>
+                {{/if}}
+              </li>
+            {{/each}}
+          </ul>
+        </div>
+      {{/if}}
+
+      <div class="upgrade-group-block">
+        {{#if unlockedUpgrades.length}}<h4 class="upgrade-sublabel">Available</h4>{{/if}}
+        <ul class="upgrade-list">
+          {{#each lockedUpgrades}}
+            <li class="upgrade-card locked" data-item-id="{{this.id}}">
+              <div class="upgrade-card-top">
+                <div class="pip-row">
+                  {{#each this.installBoxes}}
+                    <button type="button" class="pip-dot {{#if this.filled}}filled{{/if}}" data-action="setEmbeddedUpgradePip" data-value="{{this.value}}"></button>
+                  {{/each}}
+                </div>
+                <a class="upgrade-title" data-action="openItem" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>
+                  {{#if this.fine}}Fine {{/if}}{{this.name}}{{#if this.selectedOptionLabel}} ({{this.selectedOptionLabel}}){{/if}}
+                </a>
+                <button type="button" class="subtle-x" data-action="deleteItem" title="Remove Upgrade">×</button>
+              </div>
+              {{#if this.activeEffect}}
+                <div class="upgrade-active-effect">{{{this.activeEffect}}}</div>
+              {{/if}}
+            </li>
+          {{else}}
+            {{#unless unlockedUpgrades.length}}
+              <li class="muted">Drop Zone Upgrades here or click + New Upgrade.</li>
+            {{/unless}}
+          {{/each}}
+        </ul>
+      </div>
+    </div>
+
+    <div class="zone-clocks-block">
+      <header class="section-bar-header">
+        <h3 class="section-bar-title">Clocks</h3>
+        <div class="section-header-tools">
+          <label class="small-check muted" title="Automatically sort clocks created here into folders">
+            <input type="checkbox" name="system.autoSortClocks" {{#if system.autoSortClocks}}checked{{/if}} />
+            <span>Auto-sort</span>
+          </label>
+          {{#if canCreateClock}}
+            <button type="button" class="section-bar-btn" data-action="createZoneClock">+ New Clock</button>
+          {{/if}}
+        </div>
+      </header>
+      <ul class="clocks-grid">
+        {{#each linkedClocks}}
+          <li class="clock-entry" data-clock-uuid="{{this.uuid}}">
+            <div class="clock-header">
+              <a class="clock-name" data-action="openLinkedClock">{{this.name}}</a>
+              <span class="clock-counter muted">{{this.value}} / {{this.totalMax}}</span>
+              <span class="clock-controls">
+                <button type="button" class="icon-btn-subtle" data-action="unlinkClock" title="Unlink Clock"><i class="fas fa-unlink"></i></button>
+                {{#if this.isOwner}}
+                  <button type="button" class="icon-btn-subtle danger-icon" data-action="deleteLinkedClock" title="Delete Clock"><i class="fas fa-trash"></i></button>
+                {{/if}}
+              </span>
+            </div>
+            <div
+              class="clock-visuals interactive-clock clock-cat-{{this.category}}"
+              data-clock-uuid="{{this.uuid}}"
+              title="{{this.categoryLabel}} | Left-click: +1 | Right-click: -1"
+            >
+              {{> disjunctus-clock-graphic}}
+            </div>
+          </li>
+        {{else}}
+          <li class="muted">Drop Clock Actors here or click + New Clock.</li>
+        {{/each}}
+      </ul>
+    </div>
+
+    <div class="form-group">
+      <h3 class="section-bar-label">Notes</h3>
+      <prose-mirror class="content-sized" name="system.notes" value="{{system.notes}}" toggled>{{{system.notes}}}</prose-mirror>
+    </div>
+  </div>
+</section>

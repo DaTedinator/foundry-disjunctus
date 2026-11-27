@@ -1,0 +1,441 @@
+import type { DisjunctusActor } from "../documents/actor.js";
+import { advanceWorldClock } from "../documents/clock.js";
+import { toClockViewData, type ClockViewData } from "../logic/clocks.js";
+import { escapeHtml } from "../logic/text.js";
+import {
+  clampUpgradeBoxes,
+  getActiveUpgradeEffect,
+  isUpgradeUnlocked,
+  type UpgradeOption,
+} from "../logic/upgrades.js";
+
+/**
+ * Prompt the user for a single trimmed text string via DialogV2.
+ *
+ * @param title - Dialog window title.
+ * @param placeholder - Input placeholder text.
+ * @returns Trimmed non-empty string, or `null` if cancelled/empty.
+ */
+export async function promptTextDialog(title: string, placeholder: string): Promise<string | null> {
+  const result = (await foundry.applications.api.DialogV2.wait({
+    window: { title },
+    content: `<form><input type="text" name="value" placeholder="${escapeHtml(placeholder)}" /></form>`,
+    buttons: [
+      {
+        action: "ok",
+        label: "Add",
+        default: true,
+        callback: (_ev, _btn, dialog) =>
+          dialog.element.querySelector<HTMLInputElement>('input[name="value"]')?.value.trim() ?? "",
+      },
+      { action: "cancel", label: "Cancel" },
+    ],
+    rejectClose: false,
+  })) as string | null;
+
+  if (!result || result === "cancel") return null;
+  return result;
+}
+
+/**
+ * Return a new array with element `index` transformed by `updater`, or `null`
+ * if `index` is out of bounds.
+ *
+ * @param items - Source array.
+ * @param index - Target index.
+ * @param updater - Pure element transform.
+ * @returns Updated array or `null` if out of bounds.
+ */
+export function updateArrayEntry<T>(
+  items: readonly T[],
+  index: number,
+  updater: (item: T) => T,
+): T[] | null {
+  if (index < 0 || index >= items.length) return null;
+  return items.map((item, i) => (i === index ? updater(item) : item));
+}
+
+/**
+ * Resolve an array of `clock` Actor UUIDs into normalized `ClockViewData` entries.
+ *
+ * @param clockUuids - Candidate `system.clocks` UUID array.
+ * @returns Array of resolved `ClockViewData` objects.
+ */
+export async function resolveLinkedClocks(clockUuids: unknown): Promise<ClockViewData[]> {
+  const uuids = Array.isArray(clockUuids)
+    ? clockUuids.filter((u): u is string => typeof u === "string")
+    : [];
+  const resolved: ClockViewData[] = [];
+  for (const uuid of uuids) {
+    const doc = await fromUuid(uuid);
+    if (doc?.type === "clock") {
+      resolved.push(toClockViewData(doc as Actor));
+    }
+  }
+  return resolved;
+}
+
+/**
+ * Bind left-click (`+1`) and right-click (`-1`) handlers on all `.interactive-clock[data-clock-uuid]`
+ * elements inside a sheet container.
+ *
+ * @param root - Container HTMLElement containing clock graphics.
+ */
+export function bindInteractiveClockClicks(root: HTMLElement): void {
+  root.querySelectorAll<HTMLElement>(".interactive-clock[data-clock-uuid]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      const uuid = el.dataset.clockUuid;
+      const doc = uuid ? await fromUuid(uuid) : null;
+      if (doc?.type === "clock") {
+        await advanceWorldClock(doc as Actor, 1);
+      }
+    });
+    el.addEventListener("contextmenu", async (ev) => {
+      ev.preventDefault();
+      const uuid = el.dataset.clockUuid;
+      const doc = uuid ? await fromUuid(uuid) : null;
+      if (doc?.type === "clock") {
+        await advanceWorldClock(doc as Actor, -1);
+      }
+    });
+  });
+}
+
+/**
+ * Return a new array with element `index` removed, or `null` if `index` is out of bounds.
+ *
+ * @param items - Source array.
+ * @param index - Target index.
+ * @returns Filtered array or `null` if out of bounds.
+ */
+export function removeArrayEntry<T>(items: readonly T[], index: number): T[] | null {
+  if (index < 0 || index >= items.length) return null;
+  return items.filter((_, i) => i !== index);
+}
+
+/**
+ * Prompt the user for a new string tag and append it to `doc.system[fieldName]` if absent.
+ *
+ * @param doc - Target Document with `system` and `update()`.
+ * @param fieldName - Array field key under `system` (e.g., `"itemTags"` or `"contactTags"`).
+ * @param title - Prompt dialog title.
+ * @param placeholder - Input placeholder text.
+ * @param validate - Optional validator returning an info message string to reject the tag.
+ */
+export async function addStringTag(
+  doc: { system: Record<string, unknown>; update(data: Record<string, unknown>): Promise<unknown> },
+  fieldName: string,
+  title: string,
+  placeholder: string,
+  validate?: (tag: string) => string | null,
+): Promise<void> {
+  const tag = await promptTextDialog(title, placeholder);
+  if (!tag) return;
+  if (validate) {
+    const rejectionMsg = validate(tag);
+    if (rejectionMsg) {
+      ui.notifications.info(rejectionMsg);
+      return;
+    }
+  }
+  const raw = doc.system[fieldName];
+  const current = Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string") : [];
+  if (!current.includes(tag)) {
+    await doc.update({ [`system.${fieldName}`]: [...current, tag] });
+  }
+}
+
+/**
+ * Remove the tag at `index` from `doc.system[fieldName]` cleanly via an immutable update.
+ *
+ * @param doc - Target Document with `system` and `update()`.
+ * @param fieldName - Array field key under `system`.
+ * @param index - Zero-based index to remove.
+ */
+export async function removeStringTag(
+  doc: { system: Record<string, unknown>; update(data: Record<string, unknown>): Promise<unknown> },
+  fieldName: string,
+  index: number,
+): Promise<void> {
+  const raw = doc.system[fieldName];
+  const current = Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string") : [];
+  const next = removeArrayEntry(current, index);
+  if (next) {
+    await doc.update({ [`system.${fieldName}`]: next });
+  }
+}
+
+/**
+ * Open the sheet of the linked `clock` Actor identified by `target`'s ancestor `[data-clock-uuid]`.
+ *
+ * @param target - Action target element inside a clock card row.
+ */
+export async function openLinkedClockFromTarget(target: HTMLElement): Promise<void> {
+  const uuid = target.closest<HTMLElement>("[data-clock-uuid]")?.dataset.clockUuid;
+  const doc = uuid ? await fromUuid(uuid) : null;
+  doc?.sheet?.render(true);
+}
+
+/**
+ * Unlink the `clock` Actor identified by `target`'s ancestor `[data-clock-uuid]` from `owner`.
+ *
+ * @param owner - Owning Character or NPC Actor.
+ * @param target - Action target element inside a clock card row.
+ */
+export async function unlinkLinkedClockFromTarget(
+  owner: DisjunctusActor,
+  target: HTMLElement,
+): Promise<void> {
+  const uuid = target.closest<HTMLElement>("[data-clock-uuid]")?.dataset.clockUuid;
+  if (uuid) {
+    await owner.unlinkClock(uuid);
+  }
+}
+
+/**
+ * Delete the world `clock` Actor identified by `target`'s ancestor `[data-clock-uuid]`
+ * (if owned), falling back to manual unlinking when no active GM is present.
+ *
+ * @param owner - Owning Character or NPC Actor.
+ * @param target - Action target element inside a clock card row.
+ */
+export async function deleteLinkedClockFromTarget(
+  owner: DisjunctusActor,
+  target: HTMLElement,
+): Promise<void> {
+  const uuid = target.closest<HTMLElement>("[data-clock-uuid]")?.dataset.clockUuid;
+  if (!uuid) return;
+  const doc = await fromUuid(uuid);
+  if (doc && "delete" in doc && doc.isOwner) {
+    await (doc as Actor).delete();
+    if (!game.users?.activeGM) {
+      await owner.unlinkClock(uuid);
+    }
+  }
+}
+
+/**
+ * Resolve a world `Item` document from either a Foundry UUID or a case-insensitive
+ * item name fallback.
+ *
+ * @param rawRef - UUID (`Item.<id>`) or item name string.
+ * @param allowedTypes - Optional allowlist of Item document types.
+ * @returns Matched world `Item` document, or `null` if unresolved.
+ */
+export async function resolveWorldItem(
+  rawRef: string,
+  allowedTypes?: readonly string[],
+): Promise<Item | null> {
+  const trimmed = rawRef.trim();
+  if (!trimmed) return null;
+
+  if (trimmed.includes(".")) {
+    const doc = await fromUuid(trimmed);
+    if (doc && !("items" in doc) && (!allowedTypes || allowedTypes.includes(doc.type))) {
+      return doc as Item;
+    }
+  }
+
+  return (
+    game.items.contents.find(
+      (it) =>
+        it.name.toLowerCase() === trimmed.toLowerCase() &&
+        (!allowedTypes || allowedTypes.includes(it.type)),
+    ) ?? null
+  );
+}
+
+/**
+ * Synchronize `.auto-size-input > input` widths dynamically with input values.
+ *
+ * @param root - Rendered sheet root element.
+ * @param isEditable - Whether the sheet is editable by the user.
+ */
+export function bindAutoSizeInputs(root: HTMLElement, isEditable: boolean): void {
+  root.querySelectorAll<HTMLInputElement>(".auto-size-input > input").forEach((input) => {
+    const wrap = input.parentElement;
+    if (!wrap) return;
+    const syncWidth = (): void => {
+      wrap.dataset.value = input.value || input.placeholder || "";
+    };
+    if (isEditable && input.dataset.autoSizeBound !== "true") {
+      input.dataset.autoSizeBound = "true";
+      input.addEventListener("input", syncWidth);
+    }
+    syncWidth();
+  });
+}
+
+/**
+ * Bind click-to-edit behavior to `.inline-click-edit` containers within `root`.
+ *
+ * Renders clean display text that swaps into an editable `<input>` on click (or
+ * keyboard Enter/Space), commits via `blur` -> Foundry `submitOnChange`, and
+ * cancels on Escape without firing a change event.
+ *
+ * @param root - Rendered sheet root element.
+ * @param isEditable - Whether the sheet is currently editable by the user.
+ * @param formatDisplay - Optional display formatter applied to committed input text.
+ */
+export function bindInlineClickEdits(
+  root: HTMLElement,
+  isEditable: boolean,
+  formatDisplay?: (rawValue: string, container: HTMLElement) => string,
+): void {
+  root.querySelectorAll<HTMLElement>(".inline-click-edit").forEach((container) => {
+    container.classList.toggle("is-editable", isEditable);
+    const display = container.querySelector<HTMLElement>(".inline-click-display");
+    const input = container.querySelector<HTMLInputElement>(".inline-click-input");
+    if (!display || !input || !isEditable) return;
+    if (container.dataset.inlineEditBound === "true") return;
+    container.dataset.inlineEditBound = "true";
+
+    const placeholder = container.dataset.placeholder ?? input.placeholder ?? "";
+    let isEditing = false;
+    let originalValue = input.value;
+
+    const activate = (): void => {
+      if (isEditing) return;
+      isEditing = true;
+      originalValue = input.value;
+      display.hidden = true;
+      input.hidden = false;
+      input.focus();
+      input.select();
+    };
+
+    const finish = (save: boolean): void => {
+      if (!isEditing) return;
+      isEditing = false;
+      if (!save) {
+        input.value = originalValue;
+      }
+      const trimmed = input.value.trim();
+      const formatted = formatDisplay ? formatDisplay(trimmed, container) : trimmed;
+      display.textContent = formatted || placeholder;
+      display.classList.toggle("muted", !trimmed);
+      input.hidden = true;
+      display.hidden = false;
+    };
+
+    display.addEventListener("click", activate);
+    display.addEventListener("keydown", (event: KeyboardEvent) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        activate();
+      }
+    });
+
+    input.addEventListener("keydown", (event: KeyboardEvent) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        event.stopPropagation();
+        input.blur();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        finish(false);
+        input.blur();
+      }
+    });
+
+    input.addEventListener("blur", () => {
+      finish(true);
+    });
+  });
+}
+
+/**
+ * View model for an embedded Ship or Zone `upgrade` Item displayed on a sheet.
+ */
+export interface UpgradeView {
+  readonly id: string;
+  readonly name: string;
+  readonly scope: "ship" | "zone";
+  readonly upgradeType: string;
+  readonly boxes: number;
+  readonly filledBoxes: number;
+  readonly installBoxes: ReadonlyArray<{ readonly value: number; readonly filled: boolean }>;
+  readonly unlocked: boolean;
+  readonly fine: boolean;
+  readonly summary: string;
+  readonly activeEffect: string;
+  readonly selectedOptionLabel: string;
+}
+
+/**
+ * Format an embedded `upgrade` Item document into a normalized `UpgradeView`.
+ *
+ * @param item - Embedded `upgrade` Item document.
+ * @returns Normalized display view model with active option effect override resolved.
+ */
+export function buildUpgradeView(item: Item): UpgradeView {
+  const scope = item.system.scope === "zone" ? "zone" : "ship";
+  const upgradeType =
+    typeof item.system.upgradeType === "string" ? item.system.upgradeType : "upgrade";
+  const { boxes, filledBoxes } = clampUpgradeBoxes(
+    Number(item.system.boxes ?? 1),
+    Number(item.system.filledBoxes ?? 0),
+  );
+  const installBoxes = Array.from({ length: boxes }, (_, i) => ({
+    value: i + 1,
+    filled: i < filledBoxes,
+  }));
+  const rawOptions: UpgradeOption[] = Array.isArray(item.system.options)
+    ? item.system.options.map((entry) => {
+        const rec = (typeof entry === "object" && entry !== null ? entry : {}) as {
+          label?: unknown;
+          effect?: unknown;
+        };
+        return {
+          label: typeof rec.label === "string" ? rec.label : "",
+          effect: typeof rec.effect === "string" ? rec.effect : "",
+        };
+      })
+    : [];
+  const rawSel = Number(item.system.selectedOption ?? -1);
+  const selectedOption =
+    Number.isFinite(rawSel) && rawSel >= 0 && rawSel < rawOptions.length ? Math.trunc(rawSel) : -1;
+  const selectedOptionLabel = selectedOption >= 0 ? rawOptions[selectedOption]?.label ?? "" : "";
+  const effects = typeof item.system.effects === "string" ? item.system.effects : "";
+  return {
+    id: item.id,
+    name: item.name,
+    scope,
+    upgradeType,
+    boxes,
+    filledBoxes,
+    installBoxes,
+    unlocked: isUpgradeUnlocked(boxes, filledBoxes),
+    fine: item.system.fine === true,
+    summary: typeof item.system.summary === "string" ? item.system.summary : "",
+    activeEffect: getActiveUpgradeEffect({ effects, options: rawOptions, selectedOption }),
+    selectedOptionLabel,
+  };
+}
+
+/**
+ * Toggle or set the `filledBoxes` progress on an embedded `upgrade` Item owned by `owner`.
+ * Clicking the currently filled highest box steps progress down by one; otherwise sets it
+ * to `clickedVal` clamped within `0..boxes`.
+ *
+ * @param owner - Actor owning the embedded Upgrade Item.
+ * @param itemId - Embedded Upgrade Item ID.
+ * @param clickedVal - One-based pip value clicked (`1..6`).
+ */
+export async function toggleEmbeddedUpgradePip(
+  owner: Actor,
+  itemId: string,
+  clickedVal: number,
+): Promise<void> {
+  if (!owner.isOwner || !itemId || !clickedVal) return;
+  const item = owner.items.get(itemId);
+  if (!item || item.type !== "upgrade") return;
+  const { boxes, filledBoxes } = clampUpgradeBoxes(
+    Number(item.system.boxes ?? 1),
+    Number(item.system.filledBoxes ?? 0),
+  );
+  const nextFilled = clickedVal === filledBoxes ? filledBoxes - 1 : clickedVal;
+  const clamped = clampUpgradeBoxes(boxes, nextFilled);
+  await item.update({ "system.filledBoxes": clamped.filledBoxes });
+}

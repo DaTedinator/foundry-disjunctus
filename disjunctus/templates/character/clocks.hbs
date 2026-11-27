@@ -1,0 +1,95 @@
+<section class="tab sheet-body {{#if tabs.clocks.active}}active{{/if}}" data-group="primary" data-tab="clocks">
+  <section class="clocks-tab-panel">
+    <div class="clocks-split-grid">
+      <div class="clocks-group-col">
+        <header class="section-bar-header">
+          <h4 class="section-bar-title">Supply Clocks</h4>
+          {{#if canCreateClock}}
+            <button type="button" class="section-bar-btn" data-action="createLinkedClock" data-category="supply">+ New</button>
+          {{/if}}
+        </header>
+        <ul class="clocks-grid">
+          {{#each supplyClocks}}
+            <li class="clock-entry" data-clock-uuid="{{this.uuid}}">
+              <div class="clock-header">
+                <a class="clock-name" data-action="openLinkedClock">{{this.name}}</a>
+                <span class="clock-counter muted">{{this.value}} / {{this.totalMax}}</span>
+                <span class="clock-controls">
+                  <button type="button" class="icon-btn-subtle" data-action="unlinkClock" title="Unlink Clock"><i class="fas fa-unlink"></i></button>
+                  {{#if this.isOwner}}
+                    <button type="button" class="icon-btn-subtle danger-icon" data-action="deleteLinkedClock" title="Delete Clock"><i class="fas fa-trash"></i></button>
+                  {{/if}}
+                </span>
+              </div>
+              <div class="clock-visuals interactive-clock clock-cat-{{this.category}}" data-clock-uuid="{{this.uuid}}" title="{{this.categoryLabel}} | Left-click: +1 | Right-click: -1">
+                {{> disjunctus-clock-graphic}}
+              </div>
+            </li>
+          {{else}}
+            <li class="muted">No Supply clocks.</li>
+          {{/each}}
+        </ul>
+      </div>
+
+      <div class="clocks-group-col">
+        <header class="section-bar-header">
+          <h4 class="section-bar-title">Project Clocks</h4>
+          {{#if canCreateClock}}
+            <button type="button" class="section-bar-btn" data-action="createLinkedClock" data-category="project">+ New</button>
+          {{/if}}
+        </header>
+        <ul class="clocks-grid">
+          {{#each projectClocks}}
+            <li class="clock-entry" data-clock-uuid="{{this.uuid}}">
+              <div class="clock-header">
+                <a class="clock-name" data-action="openLinkedClock">{{this.name}}</a>
+                <span class="clock-counter muted">{{this.value}} / {{this.totalMax}}</span>
+                <span class="clock-controls">
+                  <button type="button" class="icon-btn-subtle" data-action="unlinkClock" title="Unlink Clock"><i class="fas fa-unlink"></i></button>
+                  {{#if this.isOwner}}
+                    <button type="button" class="icon-btn-subtle danger-icon" data-action="deleteLinkedClock" title="Delete Clock"><i class="fas fa-trash"></i></button>
+                  {{/if}}
+                </span>
+              </div>
+              <div class="clock-visuals interactive-clock clock-cat-{{this.category}}" data-clock-uuid="{{this.uuid}}" title="{{this.categoryLabel}} | Left-click: +1 | Right-click: -1">
+                {{> disjunctus-clock-graphic}}
+              </div>
+            </li>
+          {{else}}
+            <li class="muted">No Project clocks.</li>
+          {{/each}}
+        </ul>
+      </div>
+    </div>
+
+    <div class="clocks-group-other">
+      <header class="section-bar-header">
+        <h4 class="section-bar-title">Other Clocks</h4>
+        {{#if canCreateClock}}
+          <button type="button" class="section-bar-btn" data-action="createLinkedClock" data-category="other">+ New</button>
+        {{/if}}
+      </header>
+      <ul class="clocks-grid">
+        {{#each otherClocks}}
+          <li class="clock-entry" data-clock-uuid="{{this.uuid}}">
+            <div class="clock-header">
+              <a class="clock-name" data-action="openLinkedClock">{{this.name}}</a>
+              <span class="clock-counter muted">{{this.value}} / {{this.totalMax}}</span>
+              <span class="clock-controls">
+                <button type="button" class="icon-btn-subtle" data-action="unlinkClock" title="Unlink Clock"><i class="fas fa-unlink"></i></button>
+                {{#if this.isOwner}}
+                  <button type="button" class="icon-btn-subtle danger-icon" data-action="deleteLinkedClock" title="Delete Clock"><i class="fas fa-trash"></i></button>
+                {{/if}}
+              </span>
+            </div>
+            <div class="clock-visuals interactive-clock clock-cat-{{this.category}}" data-clock-uuid="{{this.uuid}}" title="{{this.categoryLabel}} | Left-click: +1 | Right-click: -1">
+              {{> disjunctus-clock-graphic}}
+            </div>
+          </li>
+        {{else}}
+          <li class="muted">No other linked clocks.</li>
+        {{/each}}
+      </ul>
+    </div>
+  </section>
+</section>

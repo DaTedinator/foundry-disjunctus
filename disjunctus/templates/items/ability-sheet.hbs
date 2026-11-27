@@ -1,0 +1,57 @@
+<section class="disjunctus-item-sheet">
+  <header class="sheet-header item-header">
+    <img class="item-icon clickable" src="{{item.img}}" alt="{{item.name}}" width="48" height="48" data-action="editImage" data-edit="img" title="Click to change icon" />
+    <div class="header-fields">
+      <input type="text" class="borderless-title" name="name" value="{{item.name}}" />
+    </div>
+    <span class="item-type-corner">{{prettyType}}</span>
+  </header>
+
+  <div class="sheet-body">
+    <div class="form-group">
+      <label>Summary</label>
+      <prose-mirror class="content-sized" name="system.summary" value="{{system.summary}}" toggled>{{{system.summary}}}</prose-mirror>
+    </div>
+    <div class="form-group">
+      <label>Description</label>
+      <prose-mirror class="content-sized" name="system.longDesc" value="{{system.longDesc}}" toggled>{{{system.longDesc}}}</prose-mirror>
+    </div>
+
+    <div class="gear-flags-stack">
+      <label>Ability Scope
+        <select class="borderless-select" name="abilityScope">
+          {{#each abilityScopeOptions}}
+            <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+          {{/each}}
+        </select>
+      </label>
+    </div>
+
+    <footer class="item-bottom-meta small-meta">
+      <label>Type
+        <select class="borderless-select" name="system.abilityType">
+          {{#each abilityTypeOptions}}
+            <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+          {{/each}}
+        </select>
+      </label>
+      {{#unless isCrewAbility}}
+        <label>Category
+          <select class="borderless-select" name="system.category">
+            {{#each categoryOptions}}
+              <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+            {{/each}}
+          </select>
+        </label>
+        <label>Subcategory <input type="text" class="borderless-subtitle" name="system.subcategory" value="{{system.subcategory}}" placeholder="—" /></label>
+      {{/unless}}
+      <label>Rarity
+        <select class="borderless-select" name="system.rarity">
+          {{#each abilityRarityOptions}}
+            <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+          {{/each}}
+        </select>
+      </label>
+    </footer>
+  </div>
+</section>

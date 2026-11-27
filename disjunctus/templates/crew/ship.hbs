@@ -1,0 +1,77 @@
+<section class="tab sheet-body {{#if tabs.ship.active}}active{{/if}}" data-group="primary" data-tab="ship">
+  <section class="crew-ship-stack">
+    <div class="ship-identity-row">
+      <label class="ship-id-field">
+        <span class="ship-id-label">Ship Name</span>
+        <input type="text" class="borderless-subtitle" name="system.shipName" value="{{system.shipName}}" placeholder="Ship Name" />
+      </label>
+      <label class="ship-id-field">
+        <span class="ship-id-label">Ship Class</span>
+        <input type="text" class="borderless-subtitle" name="system.shipClass" value="{{system.shipClass}}" placeholder="Ship Class (e.g., Heavy Freighter)" />
+      </label>
+    </div>
+
+    <div class="ship-upgrades-grid">
+      {{#each shipUpgradeGroups}}
+        <div class="ship-upgrade-group">
+          <header class="section-bar-header">
+            <h4 class="section-bar-title">{{this.label}}s</h4>
+            {{#if ../editable}}
+              <button type="button" class="section-bar-btn" data-action="createShipUpgrade" data-upgrade-type="{{this.key}}">+ New</button>
+            {{/if}}
+          </header>
+          <ul class="upgrade-list">
+            {{#each this.items}}
+              <li class="upgrade-card {{#if this.unlocked}}unlocked{{else}}locked{{/if}}" data-item-id="{{this.id}}">
+                <div class="upgrade-card-top">
+                  <div class="pip-row">
+                    {{#each this.installBoxes}}
+                      <button type="button" class="pip-dot {{#if this.filled}}filled{{/if}}" data-action="setEmbeddedUpgradePip" data-value="{{this.value}}"></button>
+                    {{/each}}
+                  </div>
+                  <a class="upgrade-title" data-action="openItem" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>
+                    {{#if this.fine}}Fine {{/if}}{{this.name}}{{#if this.selectedOptionLabel}} ({{this.selectedOptionLabel}}){{/if}}
+                  </a>
+                  <button type="button" class="subtle-x" data-action="deleteItem" title="Remove">×</button>
+                </div>
+                {{#if this.activeEffect}}
+                  <div class="upgrade-active-effect">{{{this.activeEffect}}}</div>
+                {{/if}}
+              </li>
+            {{else}}
+              <li class="muted">None</li>
+            {{/each}}
+          </ul>
+        </div>
+      {{/each}}
+    </div>
+
+    <div class="crew-wealth-grid">
+      <section class="crew-wealth-card">
+        <strong class="section-label">Coin</strong>
+        <div class="coin-boxes">
+          {{#each coinBoxes}}
+            <input type="checkbox" data-action="toggleCoin" {{#if this.checked}}checked{{/if}} />
+          {{/each}}
+        </div>
+        <label class="crew-reserve-row">
+          <span class="section-label">Vault</span>
+          <input type="number" class="crew-reserve-input" name="system.vault" value="{{vault}}" min="0" />
+        </label>
+      </section>
+
+      <section class="crew-wealth-card">
+        <strong class="section-label">Cred</strong>
+        <div class="coin-boxes">
+          {{#each credBoxes}}
+            <input type="checkbox" data-action="toggleCred" {{#if this.checked}}checked{{/if}} />
+          {{/each}}
+        </div>
+        <label class="crew-reserve-row">
+          <span class="section-label">Bank</span>
+          <input type="number" class="crew-reserve-input" name="system.bank" value="{{bank}}" min="0" />
+        </label>
+      </section>
+    </div>
+  </section>
+</section>

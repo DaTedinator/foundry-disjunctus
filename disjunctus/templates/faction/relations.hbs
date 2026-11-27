@@ -1,0 +1,81 @@
+<section class="tab sheet-body {{#if tabs.relations.active}}active{{/if}}" data-group="primary" data-tab="relations">
+  <div class="faction-relations-stack">
+    <div class="faction-section">
+      <h3 class="section-bar-label">Children</h3>
+      <ul class="actor-link-list">
+        {{#each childFactions}}
+          <li class="actor-link-row" data-actor-uuid="{{this.uuid}}">
+            <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+            <div class="actor-link-info">
+              <a data-action="openActor"><strong>{{this.name}}</strong></a>
+              <small class="muted">Tier {{this.tier}}</small>
+            </div>
+            {{#if this.canEditChild}}
+              <button type="button" class="icon-btn-subtle" data-action="unlinkChild" title="Unlink Child Faction"><i class="fas fa-unlink"></i></button>
+            {{/if}}
+          </li>
+        {{else}}
+          <li class="muted">None (drag a child Faction and drop onto its header to set this Faction as Parent).</li>
+        {{/each}}
+      </ul>
+    </div>
+
+    <div class="faction-section">
+      <h3 class="section-bar-label">Members</h3>
+      <ul class="actor-link-list">
+        {{#each members}}
+          <li class="actor-link-row" data-actor-uuid="{{this.uuid}}">
+            <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+            <div class="actor-link-info">
+              <a data-action="openActor"><strong>{{this.name}}</strong></a>
+              {{#if this.slug}}<small class="muted">{{this.slug}}</small>{{/if}}
+            </div>
+            {{#if this.canEditNpc}}
+              <span class="inline-click-edit member-role-edit" data-placeholder="Add role...">
+                <span class="inline-click-display {{#unless this.factionRole}}muted{{/unless}}" role="button" tabindex="0" title="Click to edit Faction Role">
+                  {{#if this.factionRole}}{{this.factionRole}}{{else}}Add role...{{/if}}
+                </span>
+                <input
+                  type="text"
+                  class="inline-click-input member-role-input"
+                  data-member-uuid="{{this.uuid}}"
+                  value="{{this.factionRole}}"
+                  placeholder="Role"
+                  hidden
+                />
+              </span>
+              <button type="button" class="icon-btn-subtle" data-action="unlinkMember" title="Remove Member from Faction"><i class="fas fa-unlink"></i></button>
+            {{else}}
+              {{#if this.factionRole}}<span class="muted">{{this.factionRole}}</span>{{/if}}
+            {{/if}}
+          </li>
+        {{else}}
+          <li class="muted">Drop NPC Actors here to add Members.</li>
+        {{/each}}
+      </ul>
+    </div>
+
+    <div class="faction-section">
+      <h3 class="section-bar-label">Faction Relations</h3>
+      <ul class="actor-link-list">
+        {{#each relations}}
+          <li class="actor-link-row" data-actor-uuid="{{this.uuid}}">
+            <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+            <div class="actor-link-info">
+              <a data-action="openActor"><strong>{{this.name}}</strong></a>
+              <small class="muted">{{this.typeLabel}}</small>
+            </div>
+            <div class="relation-status-controls">
+              <button type="button" class="icon-btn-subtle" data-action="adjustRelationStatus" data-delta="-1" data-status="{{this.status}}" title="Decrease Status">-</button>
+              <span class="relation-status-badge {{this.statusClass}}">{{this.statusLabel}}</span>
+              <button type="button" class="icon-btn-subtle" data-action="adjustRelationStatus" data-delta="1" data-status="{{this.status}}" title="Increase Status">+</button>
+            </div>
+            <button type="button" class="icon-btn-subtle" data-action="removeRelation" title="Remove Relation"><i class="fas fa-unlink"></i></button>
+          </li>
+        {{else}}
+          <li class="muted">Drop a Faction or Crew onto the sheet body to add a relation.</li>
+        {{/each}}
+      </ul>
+    </div>
+  </div>
+</section>

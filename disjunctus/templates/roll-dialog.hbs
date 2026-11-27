@@ -1,0 +1,81 @@
+<section class="disjunctus-roll-dialog-wrap">
+  <nav class="sheet-tabs skeuo-tabs">
+    <button type="button" data-action="switchTab" data-tab="threat" class="skeuo-tab {{#if isThreat}}active{{/if}}">Threat Roll</button>
+    <button type="button" data-action="switchTab" data-tab="push" class="skeuo-tab {{#if isPush}}active{{/if}}">Push Roll</button>
+    <button type="button" data-action="switchTab" data-tab="fortune" class="skeuo-tab {{#if isFortune}}active{{/if}}">Fortune Roll</button>
+  </nav>
+
+  <form class="disjunctus-roll-dialog">
+    {{#unless isFortune}}
+      <div class="form-group">
+        <label>Stat / Action</label>
+        <select name="selectedStat">
+          <optgroup label="Attributes">
+            {{#each attributeOptions}}
+              <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+            {{/each}}
+          </optgroup>
+          <optgroup label="Actions">
+            {{#each actionOptions}}
+              <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+            {{/each}}
+          </optgroup>
+          <optgroup label="Other">
+            <option value="{{lifestyleOption.value}}" {{#if lifestyleOption.selected}}selected{{/if}}>{{lifestyleOption.label}}</option>
+          </optgroup>
+        </select>
+      </div>
+    {{/unless}}
+
+    <div class="form-group">
+      <label>Extra Dice</label>
+      <select name="extraDice">
+        {{#each extraDiceOptions}}
+          <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+        {{/each}}
+      </select>
+    </div>
+
+    {{#if isThreat}}
+      {{#if temptationWarning}}
+        <p class="disjunctus-warning"><strong>Warning:</strong> You are <em>Tempted</em>. Using Force pips will trigger a Trauma and exit Temptation.</p>
+      {{/if}}
+
+      <div class="form-group">
+        <label>Threat</label>
+        <input type="text" name="threatText" value="{{threatText}}" placeholder="Primary threat..." />
+      </div>
+
+      <div class="form-group">
+        <label>Extra Threats</label>
+        <select name="extraThreats">
+          {{#each extraThreatOptions}}
+            <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+          {{/each}}
+        </select>
+      </div>
+
+      {{#each extraThreatInputs}}
+        <div class="form-group">
+          <label>Threat #{{this.number}}</label>
+          <input type="text" name="extraThreatText_{{this.index}}" data-index="{{this.index}}" value="{{this.value}}" placeholder="Additional threat..." />
+        </div>
+      {{/each}}
+
+      <div class="form-group">
+        <label><input type="checkbox" name="desperate" {{#if desperate}}checked{{/if}} /> Desperate (4–5 is a Failure; grants 1 XP)</label>
+      </div>
+
+      {{#if hasForcePips}}
+        <div class="form-group">
+          <label><input type="checkbox" name="dontUseForcePips" {{#if dontUseForcePips}}checked{{/if}} /> Don't Use Force Pips</label>
+        </div>
+      {{/if}}
+    {{/if}}
+
+    <footer class="dialog-buttons">
+      <button type="button" data-action="executeRoll">Roll</button>
+      <button type="button" data-action="cancel">Cancel</button>
+    </footer>
+  </form>
+</section>
