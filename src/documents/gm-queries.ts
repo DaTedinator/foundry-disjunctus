@@ -4,6 +4,7 @@ import {
   ZONE_MAX_REP,
   ZONE_MAX_WANTED,
   matchesActorRef,
+  normalizeClockCategory,
 } from "../data/constants.js";
 import {
   GM_REQUIRED_MESSAGE,
@@ -20,7 +21,8 @@ import {
   GRANT_CONTACT_OBSERVER_QUERY,
   handleGrantContactObserverQuery,
 } from "./actor-links.js";
-import { advanceWorldClock } from "./clock.js";
+import { advanceWorldClock, resolveAutoClockFolder } from "./clock.js";
+import { ENSURE_AUTO_SORT_FOLDER_QUERY, resolveAutoContactFolder } from "./folders.js";
 
 export const SYNC_FACTION_RELATION_QUERY = `${SYSTEM_ID}.syncFactionRelation` as const;
 export const UPDATE_COHORT_STATUS_QUERY = `${SYSTEM_ID}.updateCohortStatus` as const;
@@ -324,6 +326,37 @@ export async function handleAdvanceClockQuery(
 }
 
 /**
+ * GM query handler (`ENSURE_AUTO_SORT_FOLDER_QUERY`): resolves or creates an auto-sort
+ * folder path for a Clock (`clock`) or Contact (`contact`) created by a Player who owns
+ * `ownerUuid`, recomputing folder segments server-side from world settings.
+ */
+export async function handleEnsureAutoSortFolderQuery(
+  payload: unknown,
+  context?: { user?: UserDocument },
+): Promise<string | null> {
+  if (game.user?.isActiveGM !== true) return null;
+  if (!isRecord(payload)) return null;
+
+  const ownerUuid = typeof payload.ownerUuid === "string" ? payload.ownerUuid.trim() : "";
+  const kind = payload.kind;
+  if (!ownerUuid || (kind !== "clock" && kind !== "contact")) return null;
+
+  const owner = await fromUuid(ownerUuid);
+  if (!owner || !("items" in owner)) return null;
+  if (!callerOwnsActor(owner, context?.user)) return null;
+
+  if (kind === "clock") {
+    if (!(OWNER_ACTOR_TYPES as readonly string[]).includes(owner.type)) return null;
+    if (owner.system.autoSortClocks !== true) return null;
+    const category = normalizeClockCategory(payload.category);
+    return resolveAutoClockFolder(category, owner);
+  }
+
+  if (owner.type !== "character" || owner.system.autoSortContacts !== true) return null;
+  return resolveAutoContactFolder(owner);
+}
+
+/**
  * Register all Disjunctus `CONFIG.queries` handlers during Foundry `init`.
  */
 export function registerGmQueries(): void {
@@ -334,6 +367,7 @@ export function registerGmQueries(): void {
   CONFIG.queries[UPDATE_ZONE_STATE_QUERY] = handleUpdateZoneStateQuery;
   CONFIG.queries[TOGGLE_ZONE_UPGRADE_PIP_QUERY] = handleToggleZoneUpgradePipQuery;
   CONFIG.queries[ADVANCE_CLOCK_QUERY] = handleAdvanceClockQuery;
+  CONFIG.queries[ENSURE_AUTO_SORT_FOLDER_QUERY] = handleEnsureAutoSortFolderQuery;
 }
 
 /**

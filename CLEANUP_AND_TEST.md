@@ -14,6 +14,7 @@
 | **4. Partials & `BaseDisjunctusActorSheet`** | Deduplicate repeated `.hbs` blocks and shared `ActorSheetV2` boilerplate. | Eliminates multi-file copy-paste now that all 5 interactive Actor sheets have settled designs. |
 | **5. Modular CSS (`src/styles/`)** | Split the 3,735-line `disjunctus.css` into focused feature CSS modules bundled by `esbuild`. | Easier styling maintenance once all new sheet layouts and partials are in place. |
 | **6. Integrity & Sheet Tests** | Expand `tests/disjunctus.test.ts` with static cross-file wiring checks and sheet/helper tests. | Prevents silent Foundry wiring regressions (`en.json`, partials, `data-action`, CSS tokens). |
+| **7. Sheet Polish & Observer UX** | Hide observer-inoperable controls, render rich-text fields cleanly for observers, and expand `.inline-click-edit`. | Smooths day-to-day player/GM ergonomics once core architecture and tests are solid. |
 
 ---
 
@@ -128,53 +129,56 @@ Because players typically own only their `character` and `crew` Actors (holding 
 > **Prerequisite:** Restart Foundry VTT once so `system.json` recognizes `faction`, `crew`, `zone`, and `upgrade`. Then open **Browser 1 (GM)** and **Browser 2 / Incognito (Non-GM Player owning 1 PC and 1 Crew, with default Observer/None on NPCs, Factions, and Zones)**.
 
 ### A. PC Sheet & Roll Chat Output
-- [ ] **Header Harm Separator:** Add 2 harms (`L2` and `L1`), toggle `Toughened Out` on one — verify no orphan `•` appears in the header; toggle both — verify `Harm` row hides cleanly.
-- [ ] **Grouped/Colored Dice:** Trigger a normal Threat Roll, a Push Roll, and a Fortune Roll; verify `6` / `4–5` / `1–3` color coding and that empty headings (`Success` / `Mixed` / `Failure`) are omitted.
-- [ ] **Desperate Threat Roll:** Trigger a Threat Roll marked **Desperate**; verify `4–5` dice classify under **Failure**, clicking `Gain +1 XP (Desperate)` increments `XP` + creates an undoable Change Log card, button text changes to `Desperate XP Granted` and stays disabled after F5 reload (test clicking from both Player and GM browsers).
-- [ ] **Crew Link on PC:** Drop Crew onto PC sheet; verify Crew link appears in `.playbook-meta`, opens Crew sheet on click, and clears cleanly with `×`.
+- [x] **Header Harm Separator:** Add 2 harms (`L2` and `L1`), toggle `Toughened Out` on one — verify no orphan `•` appears in the header; toggle both — verify `Harm` row hides cleanly.
+- [x] **Grouped/Colored Dice:** Trigger a normal Threat Roll, a Push Roll, and a Fortune Roll; verify `6` / `4–5` / `1–3` color coding and that empty headings (`Success` / `Mixed` / `Failure`) are omitted.
+- [x] **Desperate Threat Roll:** Trigger a Threat Roll marked **Desperate**; verify `4–5` dice classify under **Failure**, clicking `Gain +1 XP (Desperate)` increments `XP` + creates an undoable Change Log card, button text changes to `Desperate XP Granted` and stays disabled after F5 reload (test clicking from both Player and GM browsers).
+- [x] **Crew Link on PC:** Drop Crew onto PC sheet; verify Crew link appears in `.playbook-meta`, opens Crew sheet on click, and clears cleanly with `×`.
 
 ### B. NPC / Contact / Cohort Sheet
-- [ ] Open Settings cog on an NPC: uncheck `Contact (PC Standings)` -> hides PC Standings; uncheck `Show Clocks` -> hides Clocks; check `Cohort` -> reveals `Cohort` section (`Gang` / `Expert` dropdown, click-to-edit `cohortType` committing on Enter/blur and reverting on Escape, 2 Harm pips, 1 Armor pip).
-- [ ] Verify `factionRole` is hidden in the NPC header when empty, renders inline beside `factionName` when populated, and edits cleanly without duplicate form inputs whether Settings is open or closed.
+- [x] Open Settings cog on an NPC: uncheck `Contact (PC Standings)` -> hides PC Standings; uncheck `Show Clocks` -> hides Clocks; check `Cohort` -> reveals `Cohort` section (`Gang` / `Expert` dropdown, click-to-edit `cohortType` committing on Enter/blur and reverting on Escape, 2 Harm pips, 1 Armor pip).
+- [x] Verify `factionRole` is hidden in the NPC header when empty, renders inline beside `factionName` when populated, and edits cleanly without duplicate form inputs whether Settings is open or closed.
 
 ### C. Faction Sheet
-- [ ] Create Factions via sidebar; verify Tier (`1–5`), Category (`Inquisitors`, `ISB`, `Criminal`, `Other`), Name, Slug, Description, Clocks (+ Auto-sort), and Notes layout.
-- [ ] **Context-Aware Drops:** Drop a Faction onto `.faction-header` -> sets Parent Faction (test self-drop and 2-node/3-node cycle rejection); drop a Faction or Crew onto the sheet body -> adds symmetric relation (`-3..+3`), verify adjusting `+` / `-` updates the partner sheet simultaneously.
-- [ ] Drop NPC onto Faction -> adds to `Members` and sets NPC `factionUuid`/`factionName`; edit Member Role inline on Faction -> reflects immediately on open ContactSheet.
+- [x] Create Factions via sidebar; verify Tier (`1–5`), Category (`Inquisitors`, `ISB`, `Criminal`, `Other`), Name, Slug, Description, Clocks (+ Auto-sort), and Notes layout.
+- [x] **Context-Aware Drops:** Drop a Faction onto `.faction-header` -> sets Parent Faction (test self-drop and 2-node/3-node cycle rejection); drop a Faction or Crew onto the sheet body -> adds symmetric relation (`-3..+3`), verify adjusting `+` / `-` updates the partner sheet simultaneously.
+- [x] Drop NPC onto Faction -> adds to `Members` and sets NPC `factionUuid`/`factionName`; edit Member Role inline on Faction -> reflects immediately on open ContactSheet.
 
 ### D. Zone Sheet & Upgrades
-- [ ] Create `Zone Upgrade` (`scope: "zone"`) and `Ship Upgrade` (`scope: "ship"`, checking `Upgrade`/`System`/`Weapon`/`Room` subtype selector visibility, `1–6` install boxes, `Fine`, `Options` radio selection overriding base `Effects`, and `"None / Base Effects"` reset).
-- [ ] Verify dropping a `Zone Upgrade` or `Crew Ability` onto a **PC** sheet warns and aborts.
-- [ ] On `ZoneSheet`: edit `Location`, tick Heat (`0–8`), Wanted (`0–4`), Rep (`0–6`), drop Factions/NPCs/Crews, edit Zone NPC Role, choose `Point of Contact`, drop Zone Upgrades and verify Installed vs. Available partitioning.
+- [x] Create `Zone Upgrade` (`scope: "zone"`) and `Ship Upgrade` (`scope: "ship"`, checking `Upgrade`/`System`/`Weapon`/`Room` subtype selector visibility, `1–6` install boxes, `Fine`, `Options` radio selection overriding base `Effects`, and `"None / Base Effects"` reset).
+- [x] Verify dropping a `Zone Upgrade` or `Crew Ability` onto a **PC** sheet warns and aborts.
+- [x] On `ZoneSheet`: edit `Location`, tick Heat (`0–8`), Wanted (`0–4`), Rep (`0–6`), drop Factions/NPCs/Crews, edit Zone NPC Role, choose `Point of Contact`, drop Zone Upgrades and verify Installed vs. Available partitioning.
 
 ### E. Crew Sheet
-- [ ] Header: click `A ... Crew` reputation display -> edit -> confirm vowel/consonant grammar (`An Elite Crew` vs `A Strange Crew`), cancel cleanly on Escape.
-- [ ] **Abilities tab:** Drop Crew Ability (`crewAbility: true`), verify summary renders and non-Crew Abilities are rejected.
-- [ ] **Ship tab:** Create/drop Ship Upgrades across all 4 types (`Upgrade`, `System`, `Weapon`, `Room`), check hover tooltips for `Summary`, always-visible active effects/selected options, Coin (4 checkboxes) + Vault (number), Cred (4 checkboxes) + Bank (number).
-- [ ] **Zones tab:** Drop Zone onto Crew -> check 2-column grid at default width, Planetary Contact select, Heat/Wanted/Rep bars, and Zone Upgrades updating open ZoneSheet.
-- [ ] **Clocks tab:** Verify PC members' `Supply` clocks aggregate automatically into `Supply Clocks` with `(PC Name)` label alongside Crew's own Supply/Project/Other clocks.
-- [ ] **Relations tab:** Verify 2-col top row (`Crew Members` left, `Cohorts` right with live Harm/Armor pips) + `Contacts` + `Factions` (`-3..+3`).
-- [ ] **Advancement tab:** Log events under the 4 Crew XP triggers, click `Apply XP`, click `Level Up (-16 XP)`.
+- [x] Header: click `A ... Crew` reputation display -> edit -> confirm vowel/consonant grammar (`An Elite Crew` vs `A Strange Crew`), cancel cleanly on Escape.
+- [x] **Abilities tab:** Drop Crew Ability (`crewAbility: true`), verify summary renders and non-Crew Abilities are rejected.
+- [x] **Ship tab:** Create/drop Ship Upgrades across all 4 types (`Upgrade`, `System`, `Weapon`, `Room`), check hover tooltips for `Summary`, always-visible active effects/selected options, Coin (4 checkboxes) + Vault (number), Cred (4 checkboxes) + Bank (number).
+- [x] **Zones tab:** Drop Zone onto Crew -> check 2-column grid at default width, Planetary Contact select, Heat/Wanted/Rep bars, and Zone Upgrades updating open ZoneSheet.
+- [!] **Clocks tab:** Verify PC members' `Supply` clocks aggregate automatically into `Supply Clocks` with `(PC Name)` label alongside Crew's own Supply/Project/Other clocks.
+  - **FAILED**: Users lack permission to make folders! They need the permission to make folders to autosort their clocks.
+  - **FIXED:** Added `disjunctus.ensureAutoSortFolder` GM query in `src/documents/folders.ts`, `src/documents/clock.ts`, and `src/documents/gm-queries.ts` (for both Clock and Contact auto-sort folders); ready to re-verify live.
+- [x] **Relations tab:** Verify 2-col top row (`Crew Members` left, `Cohorts` right with live Harm/Armor pips) + `Contacts` + `Factions` (`-3..+3`).
+- [x] **Advancement tab:** Log events under the 4 Crew XP triggers, click `Apply XP`, click `Level Up (-16 XP)`.
 
 ### F. Non-GM Player Permission & GM-Offline Verification
 
 Test **every** cross-Actor control in **Browser 2 (Non-GM Player owning PC + Crew, with Observer on NPCs/Factions/Zones and GM-owned Clocks)** in both states:
 
 1. **With GM Logged In (Browser 1 active GM online):**
-   - [ ] **Cohort Harm / Armor on Crew Sheet:** Player toggles Cohort Harm (`0..2`) and Armor; NPC Cohort updates live on GM browser, while NPC's `Description` & `Notes` remain read-only for the Player.
-   - [ ] **Zone Heat / Wanted / Rep, PoC & Zone Upgrade Pips on Crew Sheet:** Player ticks Heat/Wanted/Rep, changes Planetary Contact, and toggles Zone Upgrade boxes from `CrewSheet -> Zones`; `ZoneSheet` updates live on GM browser without granting Owner on the Zone.
-   - [ ] **Crew ↔ Faction Symmetric Status (`-3..+3`):** Player clicks `+` / `-` on a linked Faction from `CrewSheet -> Relations`; **both** Crew `system.relations` and Faction `system.relations` update symmetrically (zero drift).
-   - [ ] **GM-Created Linked Clocks:** Player left/right-clicks a GM-created Clock linked to their PC or Crew; clock segments update cleanly via `disjunctus.advanceClock`.
-   - [ ] **Unlinked Unauthorized Target Guard:** Confirm GM query handlers reject updates targeting unlinked Zones/NPCs or Crew Actors the Player does not own.
+   - [x] **Cohort Harm / Armor on Crew Sheet:** Player toggles Cohort Harm (`0..2`) and Armor; NPC Cohort updates live on GM browser, while NPC's `Description` & `Notes` remain read-only for the Player.
+   - [x] **Zone Heat / Wanted / Rep, PoC & Zone Upgrade Pips on Crew Sheet:** Player ticks Heat/Wanted/Rep, changes Planetary Contact, and toggles Zone Upgrade boxes from `CrewSheet -> Zones`; `ZoneSheet` updates live on GM browser without granting Owner on the Zone.
+   - [x] **Crew ↔ Faction Symmetric Status (`-3..+3`):** Player clicks `+` / `-` on a linked Faction from `CrewSheet -> Relations`; **both** Crew `system.relations` and Faction `system.relations` update symmetrically (zero drift).
+   - [x] **GM-Created Linked Clocks:** Player left/right-clicks a GM-created Clock linked to their PC or Crew; clock segments update cleanly via `disjunctus.advanceClock`.
+   - [?] **Unlinked Unauthorized Target Guard:** Confirm GM query handlers reject updates targeting unlinked Zones/NPCs or Crew Actors the Player does not own.
+     - How do I test this?
 
 2. **With GM Logged Out (close/log out Browser 1, leaving only Player connected):**
-   - [ ] **Immediate UI Flip (`userConnected`):** Without reloading Browser 2, verify all non-owned cross-Actor controls (Cohort pips, Zone tracks/upgrades/PoC select, Faction `-`/`+`/unlink, non-owned linked Clocks) immediately switch to `.gm-offline` styling (`opacity: 0.5; cursor: not-allowed`, tooltip noting GM required).
-   - [ ] **Toast Explainer on Click:** Click each muted `.gm-offline` button and try opening the `.gm-offline` Planetary Contact dropdown — verify no error toast/console rejection occurs, dropdown stays closed, and `ui.notifications.warn("An active GM must be logged in to edit this.")` displays cleanly.
-   - [ ] **Owned Actors Still Work Offline:** Verify Player can still edit their own PC and Crew fields (`name`, `shipName`, `coin`, `cred`, `vault`, `bank`, Stress, Harm, XP) even while GM is logged out.
+   - [x] **Immediate UI Flip (`userConnected`):** Without reloading Browser 2, verify all non-owned cross-Actor controls (Cohort pips, Zone tracks/upgrades/PoC select, Faction `-`/`+`/unlink, non-owned linked Clocks) immediately switch to `.gm-offline` styling (`opacity: 0.5; cursor: not-allowed`, tooltip noting GM required).
+   - [x] **Toast Explainer on Click:** Click each muted `.gm-offline` button and try opening the `.gm-offline` Planetary Contact dropdown — verify no error toast/console rejection occurs, dropdown stays closed, and `ui.notifications.warn("An active GM must be logged in to edit this.")` displays cleanly.
+   - [x] **Owned Actors Still Work Offline:** Verify Player can still edit their own PC and Crew fields (`name`, `shipName`, `coin`, `cred`, `vault`, `bank`, Stress, Harm, XP) even while GM is logged out.
 
 ### G. Sidebar Tabs & Orphan Deletion Cleanup
-- [ ] Check Create Document dropdown labels (`en.json`) inside `Factions` (`Faction`, `Crew`), `Zones` (`Zone`), `Upgrades` (`Ship`/`Zone` subtabs, no `All`), and `Playbooks` (`Classes`, `Abilities`, `Crew Abilities`, `Skills`).
-- [ ] Delete a linked Clock, NPC, Faction, Zone, and Crew as GM — confirm dangling UUIDs/links are cleaned up from all dependent Actors without console errors.
+- [x] Check Create Document dropdown labels (`en.json`) inside `Factions` (`Faction`, `Crew`), `Zones` (`Zone`), `Upgrades` (`Ship`/`Zone` subtabs, no `All`), and `Playbooks` (`Classes`, `Abilities`, `Crew Abilities`, `Skills`).
+- [x] Delete a linked Clock, NPC, Faction, Zone, and Crew as GM — confirm dangling UUIDs/links are cleaned up from all dependent Actors without console errors.
 
 **Exit Criterion:** Verify all GM-online queries, GM-offline visual cues/toasts, and live UI issues from playtesting pass without console errors; commit Phase 2.
 
@@ -295,6 +299,22 @@ Add fast, zero-flakiness integrity assertions to catch wiring bugs automatically
    - Smoke-test `_prepareContext` outputs across `FactionSheet`, `ZoneSheet`, `CrewSheet`, `UpgradeSheet`, and `AbilitySheet` using `foundry-mocks.ts`.
 
 **Exit Criterion:** `npm run typecheck && npm run build && npm test` runs cleanly with 100% pass rate. Commit Phase 6.
+
+---
+
+## Phase 7 — Sheet Polish & Read-Only Observer UX
+
+1. **Hide inoperable controls for non-owner observers across sheets:**
+   - On `ContactSheet`: hide Settings cog, New Clock button, tag delete `×` buttons, and Add Tag button when viewing as an observer.
+   - Audit `CharacterSheet`, `FactionSheet`, `ZoneSheet`, `CrewSheet`, `ClockSheet`, and Item sheets so non-owner observers only see interactive controls they can actually trigger directly or via GM query.
+2. **Read-only rich text rendering & empty-field presentation:**
+   - Render `Description` and `Notes` rich-text fields as clean HTML rather than editable ProseMirror editors for observers.
+   - Replace misleading `"Click to edit..."` empty placeholder text (e.g., use `"(no text)"` or similar).
+   - Hide empty rich-text sections cleanly when viewing as an observer.
+3. **Expand inline click-to-edit (`.inline-click-edit`) UX:**
+   - Bring the Crew sheet's `"A/An ... Crew"` click-to-edit inline text format to additional sheet fields in a focused design pass.
+
+**Exit Criterion:** Observer UX feels clean and free of dead controls across Actor/Item sheets; `npm run typecheck && npm run build && npm test` passes. Commit Phase 7.
 
 ---
 

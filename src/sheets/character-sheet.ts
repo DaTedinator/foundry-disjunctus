@@ -11,7 +11,7 @@ import {
 } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
 import { createCategorizedClock } from "../documents/clock.js";
-import { ensureFolderPath } from "../documents/folders.js";
+import { resolveAutoContactFolder } from "../documents/folders.js";
 import { recordSheetChange } from "../logging/change-log.js";
 import {
   getWorldBooleanSetting,
@@ -19,7 +19,6 @@ import {
   getWorldStringSetting,
 } from "../logging/settings.js";
 import { CLOCK_STYLE_CONFIG } from "../logic/clocks.js";
-import { resolveFolderSegments } from "../logic/folders.js";
 import { transformCharacterSubmitData } from "../logic/sheet-submit.js";
 import { promptDarkSideCheck } from "../rolls/dark-side-check.js";
 import { openRollDialog } from "../rolls/roll-dialog.js";
@@ -845,13 +844,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       ui.notifications.warn("Only the GM can create new Contacts.");
       return;
     }
-    let folderId: string | null = null;
-    if (this.actor.system.autoSortContacts === true) {
-      const template = getWorldStringSetting("defaultContactFolder") || "@name Contacts";
-      folderId = await ensureFolderPath(resolveFolderSegments(template, this.actor), "Actor", {
-        disjunctus: { tab: "people", subtab: "npcs" },
-      });
-    }
+    const folderId = await resolveAutoContactFolder(this.actor);
     const created = await Actor.create({
       name: "New Contact",
       type: "npc",

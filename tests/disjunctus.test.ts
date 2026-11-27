@@ -29,10 +29,16 @@ import {
 } from "../src/documents/actor-links.js";
 import { createCategorizedClock, resolveAutoClockFolder } from "../src/documents/clock.js";
 import {
+  ENSURE_AUTO_SORT_FOLDER_QUERY,
+  findExistingFolderPath,
+  resolveAutoContactFolder,
+} from "../src/documents/folders.js";
+import {
   callerOwnsActor,
   dispatchGmQuery,
   getClientCrossActorEditState,
   handleAdvanceClockQuery,
+  handleEnsureAutoSortFolderQuery,
   handleSyncFactionRelationQuery,
   handleToggleZoneUpgradePipQuery,
   handleUpdateCohortStatusQuery,
@@ -1790,5 +1796,154 @@ test("GM cross-actor query handlers validate activeGM, caller ownership, links, 
     g.fromUuid = prevFromUuid;
     g.game.actors.contents.length = 0;
     g.game.actors.contents.push(...prevContents);
+  }
+});
+
+test("non-GM auto-sort folder creation reuses existing paths and delegates missing folders via GM query", async () => {
+  mockState.settingsStore.set("disjunctus.defaultClockFolder", "@name/@clock.type");
+  mockState.settingsStore.set("disjunctus.defaultContactFolder", "@name Contacts");
+
+  const g = globalThis as unknown as {
+    fromUuid: (uuid: string) => Promise<unknown>;
+    game: {
+      user: { id: string; isGM: boolean; isActiveGM?: boolean };
+      users: {
+        activeGM: { id: string; query: (name: string, payload: unknown) => Promise<unknown> } | null;
+      };
+    };
+  };
+  const prevFromUuid = g.fromUuid;
+
+  const playerUser = { id: "player-1", isGM: false };
+  const otherUser = { id: "player-2", isGM: false };
+  const pc = {
+    id: "pc-folder",
+    uuid: "Actor.pc-folder",
+    name: "Kael",
+    type: "character",
+    ownership: { "player-1": 3 },
+    items: new Map(),
+    system: { autoSortClocks: true, autoSortContacts: true },
+  } as unknown as Actor;
+  const pcOff = {
+    id: "pc-off",
+    uuid: "Actor.pc-off",
+    name: "Nyx",
+    type: "character",
+    ownership: { "player-1": 3 },
+    items: new Map(),
+    system: { autoSortClocks: false, autoSortContacts: false },
+  } as unknown as Actor;
+
+  // Non-GM player with missing folders and offline GM -> warns and falls back to null (unsorted)
+  g.game.user.id = "player-1";
+  g.game.user.isGM = false;
+  g.game.user.isActiveGM = false;
+  g.game.users.activeGM = null;
+
+  assert.equal(findExistingFolderPath(["Kael", "Project"], "Actor"), null);
+  assert.equal(await resolveAutoClockFolder("project", pc), null);
+  assert.equal(mockState.folderCreatePayloads.length, 0);
+  assert.equal(mockState.warnMessages.length, 1);
+  mockState.warnMessages.length = 0;
+
+  // Non-GM player with missing folders and activeGM online -> delegates via query
+  const queriesSent: Array<{ name: string; payload: unknown }> = [];
+  g.game.users.activeGM = {
+    id: "gm-1",
+    query: async (name, payload) => {
+      queriesSent.push({ name, payload });
+      return "fld-delegated";
+    },
+  };
+  assert.equal(await resolveAutoClockFolder("project", pc), "fld-delegated");
+  assert.equal(await resolveAutoContactFolder(pc), "fld-delegated");
+  assert.deepEqual(queriesSent, [
+    {
+      name: ENSURE_AUTO_SORT_FOLDER_QUERY,
+      payload: { ownerUuid: "Actor.pc-folder", kind: "clock", category: "project" },
+    },
+    {
+      name: ENSURE_AUTO_SORT_FOLDER_QUERY,
+      payload: { ownerUuid: "Actor.pc-folder", kind: "contact" },
+    },
+  ]);
+
+  // If the folder already exists locally, non-GM resolves it directly without querying or creating
+  const rootFolder = {
+    id: "fld-kael",
+    name: "Kael",
+    type: "Actor" as const,
+    folder: null,
+    flags: {},
+  };
+  const projectFolder = {
+    id: "fld-proj",
+    name: "Project",
+    type: "Actor" as const,
+    folder: { id: "fld-kael" },
+    flags: {},
+  };
+  mockState.folderStore.push(rootFolder, projectFolder);
+  queriesSent.length = 0;
+
+  assert.equal(findExistingFolderPath(["Kael", "Project"], "Actor"), "fld-proj");
+  assert.equal(await resolveAutoClockFolder("project", pc), "fld-proj");
+  assert.equal(queriesSent.length, 0);
+
+  // Server-side GM query handler checks activeGM, ownership, autoSort flags, and creates nested folders
+  try {
+    g.fromUuid = async (uuid: string) => {
+      if (uuid === "Actor.pc-folder") return pc;
+      if (uuid === "Actor.pc-off") return pcOff;
+      return null;
+    };
+
+    // Non-active-GM rejected
+    assert.equal(
+      await handleEnsureAutoSortFolderQuery(
+        { ownerUuid: "Actor.pc-folder", kind: "clock", category: "supply" },
+        { user: playerUser },
+      ),
+      null,
+    );
+
+    g.game.user.id = "gm-1";
+    g.game.user.isGM = true;
+    g.game.user.isActiveGM = true;
+
+    // Non-owner or autoSort disabled rejected
+    assert.equal(
+      await handleEnsureAutoSortFolderQuery(
+        { ownerUuid: "Actor.pc-folder", kind: "clock", category: "supply" },
+        { user: otherUser },
+      ),
+      null,
+    );
+    assert.equal(
+      await handleEnsureAutoSortFolderQuery(
+        { ownerUuid: "Actor.pc-off", kind: "clock", category: "supply" },
+        { user: playerUser },
+      ),
+      null,
+    );
+
+    // Authorized clock & contact requests create missing folders as active GM
+    const supplyFolderId = await handleEnsureAutoSortFolderQuery(
+      { ownerUuid: "Actor.pc-folder", kind: "clock", category: "supply" },
+      { user: playerUser },
+    );
+    const contactFolderId = await handleEnsureAutoSortFolderQuery(
+      { ownerUuid: "Actor.pc-folder", kind: "contact" },
+      { user: playerUser },
+    );
+    assert.ok(supplyFolderId);
+    assert.ok(contactFolderId);
+    assert.ok(mockState.folderStore.some((f) => f.id === supplyFolderId && f.name === "Supply"));
+    assert.ok(
+      mockState.folderStore.some((f) => f.id === contactFolderId && f.name === "Kael Contacts"),
+    );
+  } finally {
+    g.fromUuid = prevFromUuid;
   }
 });

@@ -7,7 +7,7 @@ import { getWorldBooleanSetting, getWorldStringSetting } from "../logging/settin
 import { advanceClockValue, clampClockSegments } from "../logic/clocks.js";
 import { resolveFolderSegments } from "../logic/folders.js";
 import type { DisjunctusActor } from "./actor.js";
-import { ensureFolderPath } from "./folders.js";
+import { ensureAutoSortFolderForActor } from "./folders.js";
 
 /**
  * Advance or rewind a world `clock` Actor by `delta` segments.
@@ -53,7 +53,13 @@ export async function resolveAutoClockFolder(
   });
   if (segments.length === 0) return null;
 
-  return ensureFolderPath(segments, "Actor", { disjunctus: { tab: "clocks" } });
+  return ensureAutoSortFolderForActor({
+    ownerActor,
+    segments,
+    flags: { disjunctus: { tab: "clocks" } },
+    kind: "clock",
+    category,
+  });
 }
 
 /**
