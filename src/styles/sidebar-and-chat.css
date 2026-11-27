@@ -1,0 +1,318 @@
+/* 7. Standings, Sidebar Directories, Settings Config & Chat Cards
+   -------------------------------------------------------------------------- */
+.standing-up,
+.disjunctus .icon-btn-subtle.standing-up,
+.disjunctus .icon-btn-subtle.standing-up:hover {
+  color: var(--dj-lifestyle);
+  font-weight: 700;
+}
+
+.standing-down,
+.disjunctus .icon-btn-subtle.standing-down,
+.disjunctus .icon-btn-subtle.standing-down:hover {
+  color: var(--dj-stress);
+  font-weight: 700;
+}
+
+.standing-neutral,
+.disjunctus .icon-btn-subtle.standing-neutral,
+.disjunctus .icon-btn-subtle.standing-neutral:hover {
+  color: var(--dj-text-muted);
+}
+
+.contact-thumb {
+  object-fit: cover;
+  border-radius: 2px;
+  flex: 0 0 auto;
+}
+
+#people,
+#factions,
+#playbooks,
+#theForce,
+#gear,
+#clocks {
+  .directory-item.entry {
+    align-items: center;
+  }
+}
+
+.disjunctus-clock-row {
+  &.is-clock-row {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.2rem 0.35rem;
+
+    .disjunctus-sidebar-clock.is-clock-graphic {
+      flex: 0 0 auto;
+      padding: 0;
+      cursor: pointer;
+
+      &.clock-count-2 {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      &.clock-count-3,
+      &.clock-count-4 {
+        display: grid;
+        grid-template-columns: repeat(2, auto);
+        gap: 2px;
+      }
+    }
+  }
+
+  &.is-track-row {
+    flex-wrap: wrap;
+
+    .entry-name {
+      padding-left: 0.45rem;
+    }
+
+    .disjunctus-sidebar-clock.is-track-graphic {
+      flex-basis: 100%;
+      padding: 0 0 0.2rem 0.45rem;
+      cursor: pointer;
+    }
+  }
+}
+
+.disjunctus-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding: 0.25rem 0.4rem;
+
+  .subtab-btn {
+    font-family: var(--dj-font-mono);
+    font-size: 0.78rem;
+    background: var(--dj-surface);
+    color: var(--dj-text-muted);
+    border: 1px solid var(--dj-border-subtle);
+
+    &:hover {
+      background: var(--dj-btn-hover);
+      color: var(--dj-text);
+    }
+
+    &.active {
+      background: var(--dj-bar-bg);
+      color: var(--dj-bar-text);
+      border-color: var(--dj-accent);
+      font-weight: 700;
+    }
+  }
+}
+
+.disjunctus-entry-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 0.1rem;
+  padding: 0.2rem 0.25rem 0.2rem 0;
+
+  .entry-name {
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+.disjunctus-entry-meta {
+  font-family: var(--dj-font-mono);
+  font-size: 0.7rem;
+  line-height: 1.2;
+  color: var(--dj-text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+}
+
+.disjunctus-settings-heading {
+  font-family: var(--dj-font-display);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 0.88rem;
+  color: var(--dj-text);
+  margin: 0.75rem 0 0.25rem;
+  padding-bottom: 0.2rem;
+  border-bottom: 1px solid var(--dj-border);
+}
+
+.disjunctus-chat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.45rem 0.55rem;
+  background: var(--dj-surface);
+  border: 1px solid var(--dj-border-subtle);
+  border-radius: 4px;
+
+  h3,
+  h4 {
+    font-family: var(--dj-font-display);
+    font-size: 0.95rem;
+    line-height: 1.25;
+    letter-spacing: 0.03em;
+    margin: 0;
+  }
+
+  .disjunctus-threats-list {
+    margin: 0;
+    padding-left: 1.1rem;
+  }
+
+  .disjunctus-note {
+    font-family: var(--dj-font-mono);
+    font-size: 0.8em;
+    color: var(--dj-text-muted);
+    margin: 0;
+  }
+
+  .disjunctus-outcome {
+    margin: 0.15rem 0 0;
+
+    &.outcome-critical { color: var(--dj-lifestyle); }
+    &.outcome-success { color: var(--dj-link); }
+    &.outcome-partial { color: var(--dj-accent); }
+    &.outcome-failure { color: var(--dj-stress); }
+  }
+
+  .disjunctus-chat-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-top: 0.2rem;
+
+    .disjunctus-chat-btn:disabled {
+      opacity: 0.55;
+      cursor: default;
+      pointer-events: none;
+    }
+  }
+}
+
+.disjunctus-dice-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.85rem;
+  margin: 0.25rem 0;
+}
+
+.disjunctus-dice-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.disjunctus-dice-heading {
+  font-family: var(--dj-font-display);
+  font-size: 0.65rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--dj-text-muted);
+}
+
+.disjunctus-dice-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0.25rem 0;
+
+  .disjunctus-dice-groups & {
+    margin: 0;
+  }
+
+  .disjunctus-die {
+    font-family: var(--dj-font-display);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    font-weight: 700;
+    background: var(--dj-bg);
+    color: var(--dj-text);
+    border: 1px solid var(--dj-border);
+    border-radius: 3px;
+
+    &.die-success {
+      background: var(--dj-die-success-bg);
+      border-color: var(--dj-die-success-border);
+      color: var(--dj-die-success-text);
+    }
+
+    &.die-partial {
+      background: var(--dj-die-partial-bg);
+      border-color: var(--dj-die-partial-border);
+      color: var(--dj-die-partial-text);
+    }
+
+    &.die-failure {
+      background: var(--dj-die-failure-bg);
+      border-color: var(--dj-die-failure-border);
+      color: var(--dj-die-failure-text);
+    }
+  }
+}
+
+.disjunctus-log-empty {
+  color: var(--dj-text-muted);
+  font-style: italic;
+}
+
+.disjunctus-log-list {
+  list-style: none;
+  margin: 0.2rem 0 0;
+  padding: 0;
+}
+
+.disjunctus-log-entry {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.25rem;
+
+  .disjunctus-log-btn {
+    font-family: var(--dj-font-mono);
+    font-size: 0.75rem;
+    padding: 0.05rem 0.35rem;
+    min-height: unset;
+  }
+}
+
+.disjunctus-log-undone {
+  text-decoration: line-through;
+  opacity: 0.65;
+}
+
+.disjunctus-warning {
+  font-family: var(--dj-font-mono);
+  color: var(--dj-accent);
+}
+
+.unlinked-token-warning {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.6rem;
+  margin-bottom: 0.5rem;
+  font-size: 0.8rem;
+  background: var(--dj-surface-alt);
+  color: var(--dj-text);
+  border: 1px solid var(--dj-accent);
+  border-radius: 3px;
+
+  i {
+    color: var(--dj-accent);
+  }
+}

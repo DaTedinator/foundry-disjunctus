@@ -916,27 +916,72 @@ function collectHbsTemplates(dir: string): string[] {
 }
 
 test("static assets: CSS bundles cleanly with 0 !important/hardcoded colors & all HBS templates are balanced", async () => {
-  const css = fs.readFileSync("disjunctus/styles/disjunctus.css", "utf8");
-  assert.equal(css.match(/!important/g), null, "CSS must not contain !important");
-
-  const lines = css.split("\n");
-  const darkIdx = lines.findIndex((l) => l.includes(".theme-dark {"));
-  const endDarkIdx = lines.findIndex((l, idx) => idx > darkIdx && l.trim() === "}");
-  assert.ok(darkIdx >= 0 && endDarkIdx > darkIdx, "Theme dark block must exist");
-  const belowDark = lines.slice(endDarkIdx + 1).join("\n");
-  assert.equal(belowDark.match(/#[0-9a-fA-F]{3,8}\b/g), null, "No hardcoded hex colors below .theme-dark");
-  assert.equal(
-    belowDark.match(/\b(rgba?|hsla?|oklch|lab)\(/g),
-    null,
-    "No hardcoded color functions below .theme-dark",
+  const stylesDir = "src/styles";
+  const indexCss = fs.readFileSync(path.join(stylesDir, "index.css"), "utf8");
+  const importedFiles = [...indexCss.matchAll(/@import\s+["']\.\/([^"']+\.css)["'];/g)].map(
+    (m) => m[1] ?? "",
   );
+  assert.ok(importedFiles.length >= 9, `Expected >= 9 CSS imports in index.css, found ${importedFiles.length}`);
+  assert.equal(importedFiles[0], "tokens.css", "tokens.css must be imported first");
+
+  const allCssFiles = fs
+    .readdirSync(stylesDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".css"))
+    .map((entry) => entry.name)
+    .sort();
+  const moduleCssFiles = allCssFiles.filter((name) => name !== "index.css");
+  for (const imported of importedFiles) {
+    assert.ok(fs.existsSync(path.join(stylesDir, imported)), `Missing imported stylesheet: ${imported}`);
+  }
+  assert.deepEqual([...importedFiles].sort(), moduleCssFiles, "Every stylesheet module must be imported in index.css");
+
+  const hexRe = /#[0-9a-fA-F]{3,8}\b/g;
+  const colorFnRe = /\b(rgba?|hsla?|oklch|lab)\(/g;
+
+  for (const fileName of allCssFiles) {
+    const filePath = path.join(stylesDir, fileName);
+    const src = fs.readFileSync(filePath, "utf8");
+    assert.equal(src.match(/!important/g), null, `${filePath} must not contain !important`);
+
+    if (fileName === "tokens.css") {
+      const lines = src.split("\n");
+      const darkIdx = lines.findIndex((l) => l.includes(".theme-dark {"));
+      const endDarkIdx = lines.findIndex((l, idx) => idx > darkIdx && l.trim() === "}");
+      assert.ok(darkIdx >= 0 && endDarkIdx > darkIdx, "tokens.css must define .theme-dark block");
+      const belowDark = lines.slice(endDarkIdx + 1).join("\n");
+      assert.equal(belowDark.match(hexRe), null, "tokens.css: no hardcoded hex colors below .theme-dark");
+      assert.equal(belowDark.match(colorFnRe), null, "tokens.css: no hardcoded color functions below .theme-dark");
+    } else {
+      assert.equal(src.match(hexRe), null, `${filePath} must not contain hardcoded hex colors`);
+      assert.equal(src.match(colorFnRe), null, `${filePath} must not contain hardcoded color functions`);
+    }
+  }
 
   const cssBuild = await esbuild.build({
-    entryPoints: ["disjunctus/styles/disjunctus.css"],
+    entryPoints: ["src/styles/index.css"],
     bundle: true,
     write: false,
   });
-  assert.ok((cssBuild.outputFiles[0]?.contents.length ?? 0) > 0);
+  assert.equal(cssBuild.warnings.length, 0, "Bundled CSS should emit 0 esbuild warnings");
+  const bundledCss = cssBuild.outputFiles[0]?.text ?? "";
+  assert.ok(bundledCss.length > 0, "Bundled CSS must not be empty");
+  assert.equal(bundledCss.match(/!important/g), null, "Bundled CSS must not contain !important");
+
+  const bundledLines = bundledCss.split("\n");
+  const darkIdx = bundledLines.findIndex((l) => l.includes(".theme-dark {"));
+  const endDarkIdx = bundledLines.findIndex((l, idx) => idx > darkIdx && l.trim() === "}");
+  assert.ok(darkIdx >= 0 && endDarkIdx > darkIdx, "Bundled CSS must contain .theme-dark block");
+  const belowDark = bundledLines.slice(endDarkIdx + 1).join("\n");
+  assert.equal(belowDark.match(hexRe), null, "Bundled CSS: no hardcoded hex colors below .theme-dark");
+  assert.equal(belowDark.match(colorFnRe), null, "Bundled CSS: no hardcoded color functions below .theme-dark");
+
+  if (fs.existsSync("disjunctus/styles/disjunctus.css")) {
+    assert.equal(
+      fs.readFileSync("disjunctus/styles/disjunctus.css", "utf8"),
+      bundledCss,
+      "On-disk disjunctus/styles/disjunctus.css must match src/styles/index.css bundle",
+    );
+  }
 
   const templateFiles = collectHbsTemplates("disjunctus/templates");
   assert.ok(templateFiles.length >= 15, `Expected at least 15 templates, found ${templateFiles.length}`);

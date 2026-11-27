@@ -1,0 +1,239 @@
+/* ==========================================================================
+   4. Contact / NPC / Cohort Sheet Styles
+   ========================================================================== */
+
+.disjunctus {
+  /* 4. Contact Sheet
+     ------------------------------------------------------------------------ */
+  .contact-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.6rem;
+
+    .header-fields {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-width: 0;
+      gap: 0.1rem;
+    }
+
+    .npc-header-right {
+      display: flex;
+      flex-direction: row;
+      align-items: flex-start;
+      gap: 0.35rem;
+      align-self: flex-start;
+    }
+
+    .npc-meta-line,
+    .npc-faction-line {
+      display: flex;
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0.25rem;
+    }
+
+    .npc-meta-bullet {
+      font-size: 0.85rem;
+      color: var(--dj-text-muted);
+      user-select: none;
+    }
+
+    .auto-size-input {
+      display: inline-grid;
+      align-items: center;
+      max-width: 100%;
+
+      &::after {
+        content: attr(data-value) " ";
+        grid-area: 1 / 1;
+        visibility: hidden;
+        white-space: pre;
+        padding: 0.05rem 0.15rem;
+        min-width: 2.5rem;
+      }
+
+      > input.npc-inline-input {
+        grid-area: 1 / 1;
+        width: 100%;
+        min-width: 2.5rem;
+        height: auto;
+        min-height: unset;
+        margin: 0;
+        padding: 0.05rem 0.15rem;
+        border: none;
+        border-bottom: 1px solid transparent;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+        outline: none;
+        color: var(--dj-text-muted);
+
+        &:hover,
+        &:focus {
+          border-bottom-color: var(--dj-border);
+          color: var(--dj-text);
+          box-shadow: none;
+        }
+      }
+    }
+
+    .auto-size-input:has(.npc-species-input),
+    .auto-size-input:has(.npc-slug-input),
+    .npc-species-input,
+    .npc-slug-input {
+      font-family: var(--dj-font-body);
+      font-size: 0.9rem;
+      font-style: italic;
+    }
+
+    .auto-size-input:has(.npc-faction-input),
+    .npc-faction-input {
+      font-family: var(--dj-font-mono);
+      font-size: 0.8rem;
+      font-style: normal;
+    }
+
+    .npc-faction-input.locked {
+      color: var(--dj-text);
+      border-bottom-color: var(--dj-accent);
+      cursor: default;
+    }
+
+    .npc-faction-role {
+      font-family: var(--dj-font-mono);
+      font-size: 0.8rem;
+      color: var(--dj-text-muted);
+    }
+  }
+
+  .cohort-block {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+
+    .cohort-controls-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+    }
+
+    .cohort-kind-select {
+      width: auto;
+      height: auto;
+      min-height: unset;
+      padding: 0.15rem 0.4rem;
+      font-size: 0.85rem;
+    }
+
+    .cohort-type-edit {
+      font-size: 0.9rem;
+      font-weight: 600;
+    }
+
+    .cohort-pips-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      margin-left: auto;
+    }
+
+    .cohort-pips-label {
+      font-family: var(--dj-font-display);
+      font-size: 0.72rem;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      color: var(--dj-text-muted);
+    }
+  }
+
+  .npc-desc-header {
+    width: 100%;
+    margin: 0 0 0.3rem;
+  }
+
+  .npc-notes-header {
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: var(--dj-text-muted);
+    border-bottom: 1px solid var(--dj-border-subtle);
+    padding-bottom: 0.15rem;
+    margin: 0.25rem 0 0.3rem;
+  }
+
+  .npc-sheet-layout {
+    display: flex;
+    flex-direction: row;
+    gap: 0.65rem;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .npc-settings-sidebar {
+    width: 175px;
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    padding-left: 0.6rem;
+    border-left: 1px solid var(--dj-border);
+
+    .setting-toggle {
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      gap: 0.4rem;
+      cursor: pointer;
+      font-size: 0.85rem;
+    }
+
+    .setting-field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+      font-size: 0.8rem;
+      color: var(--dj-text-muted);
+
+      input {
+        width: 100%;
+      }
+    }
+  }
+
+  .npc-clocks-block {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .standings-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.3rem;
+
+    .standing-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      padding: 0.15rem 0.4rem;
+      background: var(--dj-surface);
+      border: 1px solid var(--dj-border-subtle);
+      border-radius: 4px;
+      color: var(--dj-text);
+      cursor: pointer;
+
+      strong {
+        text-transform: uppercase;
+      }
+
+      &:hover {
+        border-color: var(--dj-accent);
+      }
+    }
+  }
+}

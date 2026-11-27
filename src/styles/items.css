@@ -1,0 +1,287 @@
+/* ==========================================================================
+   5. Item Sheet Styles (Class, Heritage, Ability, Gear, Skill, Upgrade)
+   ========================================================================== */
+
+.disjunctus {
+  /* 5. Item Sheets
+     ------------------------------------------------------------------------ */
+  .item-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.6rem;
+
+    input {
+      letter-spacing: -1px;
+    }
+
+    &.compact-title .borderless-title {
+      font-size: 1.45rem;
+    }
+
+    .header-fields {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.1rem;
+    }
+
+    .gear-load-sub {
+      font-family: var(--dj-font-display);
+      font-size: 0.92rem;
+      font-weight: 700;
+      color: var(--dj-text-muted);
+      width: fit-content;
+      padding-left: 0.2rem;
+    }
+
+    .item-type-corner {
+      font-family: var(--dj-font-mono);
+      align-self: flex-start;
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--dj-text-muted);
+      white-space: nowrap;
+    }
+  }
+
+  .gear-flags-stack {
+    display: flex;
+    flex-direction: row;
+    gap: 0.65rem;
+    font-size: 0.85rem;
+
+    .small-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+    }
+  }
+
+  .upgrade-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem;
+    padding-bottom: 0.35rem;
+    border-bottom: 1px solid var(--dj-border-subtle);
+
+    .inline-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      font-size: 0.85rem;
+    }
+
+    .upgrade-progress-pips {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .upgrade-unlocked-badge {
+      font-family: var(--dj-font-mono);
+      font-size: 0.72rem;
+      padding: 0.05rem 0.35rem;
+      border-radius: 3px;
+      border: 1px solid var(--dj-lifestyle);
+      color: var(--dj-lifestyle);
+      background: var(--dj-surface);
+    }
+  }
+
+  .upgrade-options-block {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    margin-top: 0.25rem;
+
+    .sub-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .upgrade-options-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+    }
+
+    .upgrade-option-none {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.85rem;
+      color: var(--dj-text-muted);
+      cursor: pointer;
+    }
+
+    .upgrade-option-row {
+      display: grid;
+      grid-template-columns: auto minmax(9rem, 1fr) minmax(12rem, 1.5fr) auto;
+      align-items: center;
+      gap: 0.35rem;
+    }
+  }
+
+  .depends-on-row,
+  .fulfilment-drop-zone {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.55rem;
+
+    .depends-on-label,
+    .fulfilment-label {
+      white-space: nowrap;
+      font-size: 0.85rem;
+      color: var(--dj-text-muted);
+    }
+
+    .depends-on-slot {
+      flex: 1 1 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.35rem;
+      min-height: 1.45rem;
+      padding: 0.1rem 0.25rem;
+      border-bottom: 1px solid var(--dj-border);
+    }
+  }
+
+  .fulfilment-drop-zone {
+    margin-top: 0.65rem;
+    padding-top: 0.45rem;
+    border-top: 1px solid var(--dj-border-subtle);
+  }
+
+  .heritage-alignment-row {
+    display: flex;
+    align-items: center;
+    margin-bottom: 0.35rem;
+
+    .heritage-alignment-select {
+      font-family: var(--dj-font-display);
+      font-size: 0.85rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      padding: 0.2rem 0.7rem;
+      border-radius: 999px;
+      border: 1px solid var(--dj-border);
+      background: var(--dj-surface);
+      width: auto;
+      cursor: pointer;
+
+      &.alignment-light {
+        color: var(--dj-accent);
+        border-color: var(--dj-accent);
+      }
+
+      &.alignment-dark {
+        color: var(--dj-stress);
+        border-color: var(--dj-stress);
+      }
+
+      &.alignment-gray {
+        color: var(--dj-force);
+        border-color: var(--dj-force);
+      }
+    }
+  }
+
+  .class-kit-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+    padding-bottom: 0.35rem;
+    margin-bottom: 0.35rem;
+    border-bottom: 1px solid var(--dj-border-subtle);
+
+    .kit-tab-btn {
+      font-family: var(--dj-font-display);
+      font-size: 0.78rem;
+      letter-spacing: 0.04em;
+      padding: 0.22rem 0.6rem;
+      min-height: unset;
+      height: auto;
+      background: var(--dj-surface);
+      color: var(--dj-text-muted);
+      border: 1px solid var(--dj-border-subtle);
+      border-radius: 3px;
+
+      &.active {
+        background: var(--dj-bar-bg);
+        color: var(--dj-bar-text);
+        border-color: var(--dj-accent);
+        font-weight: 700;
+      }
+    }
+  }
+
+  .kit-header-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.35rem;
+
+    .kit-name-input {
+      font-family: var(--dj-font-display);
+      font-style: normal;
+      font-size: 1rem;
+      font-weight: 700;
+      color: var(--dj-text);
+      border-bottom: 1px solid var(--dj-border-subtle);
+    }
+  }
+
+  .fine-pill-btn {
+    font-family: var(--dj-font-mono);
+    font-size: 0.68rem;
+    text-transform: uppercase;
+    padding: 0.05rem 0.28rem;
+    min-height: unset;
+    height: auto;
+    width: auto;
+    border: 1px solid var(--dj-border-subtle);
+    border-radius: 2px;
+    background: transparent;
+    color: var(--dj-text-muted);
+    cursor: pointer;
+
+    &.active {
+      background: var(--dj-accent);
+      color: var(--dj-bar-bg);
+      border-color: var(--dj-accent);
+      font-weight: 700;
+    }
+  }
+
+  .item-bottom-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 0.5rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid var(--dj-border-subtle);
+
+    .inline-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+    }
+
+    &.small-meta {
+      font-family: var(--dj-font-mono);
+      font-size: 0.8rem;
+      color: var(--dj-text-muted);
+    }
+  }
+}

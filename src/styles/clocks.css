@@ -1,0 +1,123 @@
+/* 6. Clocks, Tracks & Setup Sidebar
+   -------------------------------------------------------------------------- */
+.clock-sheet-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+
+  .borderless-title {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .clock-counter {
+    font-family: var(--dj-font-mono);
+    margin-left: auto;
+    white-space: nowrap;
+    color: var(--dj-text-muted);
+  }
+}
+
+.clock-sheet-layout {
+  display: flex;
+  flex-direction: row;
+  gap: 0.75rem;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+
+  .clock-main-pane {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-height: 0;
+  }
+
+  .clock-setup-sidebar {
+    width: 150px;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    padding-left: 0.6rem;
+    border-left: 1px solid var(--dj-border);
+  }
+}
+
+.clock-type-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+
+  .clock-type-label {
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  .clock-category-select {
+    font-family: var(--dj-font-display);
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: var(--dj-text);
+    border-left: 3px solid var(--dj-clock-fill);
+    padding-left: 0.4rem;
+  }
+}
+
+.clock-cat-mission-good { --dj-clock-fill: var(--dj-clock-mission-good); }
+.clock-cat-mission-bad { --dj-clock-fill: var(--dj-clock-mission-bad); }
+.clock-cat-mission-other { --dj-clock-fill: var(--dj-clock-mission-other); }
+.clock-cat-faction { --dj-clock-fill: var(--dj-clock-faction); }
+.clock-cat-project { --dj-clock-fill: var(--dj-clock-project); }
+.clock-cat-supply { --dj-clock-fill: var(--dj-clock-supply); }
+.clock-cat-npc { --dj-clock-fill: var(--dj-clock-npc); }
+.clock-cat-other { --dj-clock-fill: var(--dj-clock-other); }
+
+.interactive-clock {
+  cursor: pointer;
+}
+
+.clock-visuals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  align-items: center;
+
+  &.large {
+    gap: 0.45rem;
+  }
+}
+
+.clock-svg {
+  .clock-bg,
+  .clock-wedge {
+    fill: var(--dj-clock-bg);
+    stroke: var(--dj-border);
+    stroke-width: 1;
+  }
+
+  .clock-wedge.filled {
+    fill: var(--dj-clock-fill);
+  }
+}
+
+.clock-track {
+  display: inline-flex;
+  flex-direction: row;
+  gap: 2px;
+  align-items: center;
+
+  .track-segment {
+    display: inline-block;
+    flex: 0 0 auto;
+    width: 16px;
+    height: 12px;
+    border: 1px solid var(--dj-border);
+    background: var(--dj-clock-bg);
+
+    &.filled {
+      background: var(--dj-clock-fill);
+    }
+  }
+}

@@ -1,0 +1,312 @@
+/* ==========================================================================
+   Faction, Zone & Crew Sheet Styles
+   ========================================================================== */
+
+.disjunctus {
+  .zone-status-panel,
+  .crew-zone-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    padding: 0.45rem 0.55rem;
+    background: var(--dj-surface);
+    border: 1px solid var(--dj-border-subtle);
+    border-radius: 4px;
+  }
+
+  .zone-poc-row {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+
+    .zone-poc-select {
+      flex: 1 1 auto;
+      min-width: 0;
+      height: auto;
+      min-height: unset;
+      padding: 0.15rem 0.35rem;
+      font-size: 0.85rem;
+    }
+  }
+
+  .zone-bars-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem 1.1rem;
+    align-items: flex-start;
+  }
+
+  .zone-track-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.18rem;
+
+    .zone-track-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 0.4rem;
+      font-size: 0.78rem;
+    }
+  }
+
+  .zone-track-label {
+    font-family: var(--dj-font-display);
+    font-size: 0.74rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--dj-text-muted);
+    white-space: nowrap;
+  }
+
+  .faction-header {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 0.65rem;
+
+    .faction-identity {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.15rem;
+    }
+
+    .faction-slug-input {
+      font-family: var(--dj-font-body);
+      font-size: 0.9rem;
+      font-style: italic;
+      color: var(--dj-text-muted);
+      border: none;
+      border-bottom: 1px solid transparent;
+      background: transparent;
+      padding: 0.05rem 0.15rem;
+      height: auto;
+      min-height: unset;
+    }
+
+    .faction-header-meta {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 0.2rem;
+      font-size: 0.8rem;
+      color: var(--dj-text-muted);
+    }
+
+    .faction-cat-tier {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+    }
+
+    .faction-meta-select {
+      width: auto;
+      height: auto;
+      min-height: unset;
+      padding: 0.05rem 0.25rem;
+      font-family: var(--dj-font-mono);
+      font-size: 0.78rem;
+      color: var(--dj-text-muted);
+      background: transparent;
+      border: 1px solid transparent;
+
+      &:hover,
+      &:focus {
+        border-color: var(--dj-border-subtle);
+        color: var(--dj-text);
+      }
+    }
+
+    .faction-parent-line {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      font-family: var(--dj-font-mono);
+      font-size: 0.76rem;
+    }
+  }
+
+  .faction-details-stack,
+  .faction-relations-stack,
+  .zone-details-stack,
+  .zone-connections-stack,
+  .crew-ship-stack,
+  .crew-relations-stack,
+  .crew-advancement-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+
+  .zone-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.65rem;
+
+    .header-fields {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.15rem;
+    }
+
+    .zone-location-input {
+      font-family: var(--dj-font-mono);
+      font-size: 0.84rem;
+      color: var(--dj-text-muted);
+      border: none;
+      border-bottom: 1px solid transparent;
+      background: transparent;
+      padding: 0.05rem 0.15rem;
+      height: auto;
+      min-height: unset;
+    }
+  }
+
+  .crew-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.7rem;
+
+    .crew-identity {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.15rem;
+    }
+
+    .crew-reputation-display {
+      font-size: 0.95rem;
+      font-style: italic;
+      color: var(--dj-text-muted);
+    }
+
+    .crew-tier-select {
+      width: auto;
+      height: auto;
+      min-height: unset;
+      padding: 0.15rem 0.45rem;
+      font-family: var(--dj-font-mono);
+      font-size: 0.85rem;
+    }
+  }
+
+  .ship-identity-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 0.5rem 0.85rem;
+
+    .ship-id-field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.15rem;
+    }
+
+    .ship-id-label {
+      font-family: var(--dj-font-display);
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--dj-text-muted);
+    }
+  }
+
+  .ship-upgrades-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 0.65rem;
+  }
+
+  .crew-wealth-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 0.75rem;
+    padding-top: 0.35rem;
+    border-top: 1px solid var(--dj-border-subtle);
+
+    .crew-wealth-card {
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+      padding: 0.4rem 0.55rem;
+      background: var(--dj-surface);
+      border: 1px solid var(--dj-border-subtle);
+      border-radius: 4px;
+    }
+
+    .crew-reserve-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+
+    .crew-reserve-input {
+      width: 5.5rem;
+      text-align: right;
+      font-family: var(--dj-font-mono);
+    }
+  }
+
+  .crew-zones-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 0.75rem;
+
+    .zone-card-title-group {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .crew-zone-link {
+      color: var(--dj-bar-text);
+      font-weight: 700;
+    }
+
+    .crew-zones-empty {
+      grid-column: 1 / -1;
+    }
+  }
+
+  .crew-relations-top-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 0.75rem;
+  }
+
+  .cohort-pips-mini {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+
+    .cohort-pips-label {
+      font-family: var(--dj-font-display);
+      font-size: 0.68rem;
+      text-transform: uppercase;
+      color: var(--dj-text-muted);
+    }
+  }
+
+  .crew-level-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.35rem 0.55rem;
+    background: var(--dj-surface);
+    border: 1px solid var(--dj-border-subtle);
+    border-radius: 4px;
+  }
+
+  .crew-header-link {
+    font-weight: 700;
+    font-size: 0.85rem;
+  }
+}

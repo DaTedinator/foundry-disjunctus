@@ -1,0 +1,125 @@
+/* ==========================================================================
+   Disjunctus — Typography & Color Tokens
+   ========================================================================== */
+
+/* 1. Typography & Color Tokens (Light Mode Default + Automatic Dark Mode)
+   -------------------------------------------------------------------------- */
+:root,
+.theme-light {
+  --dj-font-display: "Bruno Ace SC", "Bruno Ace", sans-serif;
+  --dj-font-body: "Signika", ui-sans-serif, sans-serif;
+  --dj-font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Consolas, "Liberation Mono", Menlo, monospace;
+  --dj-font-force: "Modesto Condensed", Georgia, "Times New Roman", serif;
+
+  --dj-bg: #e6e9ed;
+  --dj-surface: #f1f4f8;
+  --dj-surface-alt: #d8dee6;
+  --dj-header-bg: #cdd5e0;
+  
+  --dj-text: #161b22;
+  --dj-text-muted: #525e6e;
+  --dj-link: #1c4e8a;
+  --dj-link-hover: #d4881e;
+
+  --dj-bar-bg: #1b222c;
+  --dj-bar-text: #f1f4f8;
+  --dj-border: #5c6b80;
+  --dj-border-subtle: rgba(27, 34, 44, 0.22);
+  --dj-sidebar-hover: rgba(27, 34, 44, 0.08);
+
+  --dj-accent: #d4881e;
+  --dj-accent-glow: rgba(212, 136, 30, 0.45);
+  --dj-stress: #c9353a;
+  --dj-stress-glow: rgba(201, 53, 58, 0.72);
+  --dj-force: #8447d6;
+  --dj-force-glow: rgba(132, 71, 214, 0.48);
+  --dj-lifestyle: #1b8a6b;
+  --dj-lifestyle-bg: #7ac7b1;
+
+  --dj-clock-bg: #222a35;
+  --dj-btn-bg: #dce2ea;
+  --dj-btn-hover: #cfd6e0;
+  --dj-input-bg: #f4f6f9;
+  --dj-input-disabled-bg: rgba(27, 34, 44, 0.12);
+  --dj-panel-translucent: rgba(241, 244, 248, 0.84);
+  --dj-panel-translucent-hover: rgba(241, 244, 248, 0.96);
+  --dj-chat-whisper-bg: #dde5f2;
+  --dj-chat-blind-bg: #e7dff2;
+  --dj-chat-emote-bg: #ede8dc;
+
+  --dj-clock-mission-good: #0e869c;
+  --dj-clock-mission-bad: #c9353a;
+  --dj-clock-mission-other: #d4881e;
+  --dj-clock-faction: #b52b7d;
+  --dj-clock-project: #2166c4;
+  --dj-clock-supply: #687382;
+  --dj-clock-npc: #7b42cc;
+  --dj-clock-other: #f1f4f8;
+
+  --dj-die-success-bg: rgba(27, 138, 107, 0.16);
+  --dj-die-success-border: #1b8a6b;
+  --dj-die-success-text: #11614b;
+  --dj-die-partial-bg: rgba(212, 136, 30, 0.16);
+  --dj-die-partial-border: #b87012;
+  --dj-die-partial-text: #8a5008;
+  --dj-die-failure-bg: rgba(201, 53, 58, 0.15);
+  --dj-die-failure-border: #c9353a;
+  --dj-die-failure-text: #9c2227;
+}
+
+.theme-dark {
+  --dj-bg: #1d222a;
+  --dj-surface: #252b35;
+  --dj-surface-alt: #2e3644;
+  --dj-header-bg: #151920;
+
+  --dj-text: #e6ebf2;
+  --dj-text-muted: #9aa6b8;
+  --dj-link: #79b8ff;
+  --dj-link-hover: #e09f3e;
+
+  --dj-bar-bg: #2e3848;
+  --dj-bar-text: #f1f4f8;
+  --dj-border: #5c6b80;
+  --dj-border-subtle: rgba(230, 235, 242, 0.16);
+  --dj-sidebar-hover: rgba(230, 235, 242, 0.08);
+
+  --dj-accent: #e09f3e;
+  --dj-accent-glow: rgba(224, 159, 62, 0.45);
+  --dj-stress: #e04f54;
+  --dj-stress-glow: rgba(224, 79, 84, 0.78);
+  --dj-force: #a56ef0;
+  --dj-force-glow: rgba(165, 110, 240, 0.5);
+  --dj-lifestyle: #2ec497;
+  --dj-lifestyle-bg: #1e6b54;
+
+  --dj-clock-bg: #151920;
+  --dj-btn-bg: #2b3340;
+  --dj-btn-hover: #384354;
+  --dj-input-bg: #252b35;
+  --dj-input-disabled-bg: rgba(15, 18, 24, 0.55);
+  --dj-panel-translucent: rgba(29, 34, 42, 0.86);
+  --dj-panel-translucent-hover: rgba(37, 43, 53, 0.96);
+  --dj-chat-whisper-bg: #202a3b;
+  --dj-chat-blind-bg: #2a2238;
+  --dj-chat-emote-bg: #2d2922;
+
+  --dj-clock-mission-good: #38c7e0;
+  --dj-clock-mission-bad: #e04f54;
+  --dj-clock-mission-other: #e0a83e;
+  --dj-clock-faction: #e052a6;
+  --dj-clock-project: #5ca2ff;
+  --dj-clock-supply: #8c98a8;
+  --dj-clock-npc: #a56ef0;
+  --dj-clock-other: #e6ebf2;
+
+  --dj-die-success-bg: rgba(46, 196, 151, 0.2);
+  --dj-die-success-border: #2ec497;
+  --dj-die-success-text: #5ce6bc;
+  --dj-die-partial-bg: rgba(224, 159, 62, 0.2);
+  --dj-die-partial-border: #e09f3e;
+  --dj-die-partial-text: #f3bc68;
+  --dj-die-failure-bg: rgba(224, 79, 84, 0.2);
+  --dj-die-failure-border: #e04f54;
+  --dj-die-failure-text: #ff7c80;
+}

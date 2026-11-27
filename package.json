@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "esbuild src/module.ts --bundle --format=esm --sourcemap --outfile=disjunctus/dist/module.js",
-    "watch": "esbuild src/module.ts --bundle --format=esm --sourcemap --watch --outfile=disjunctus/dist/module.js",
+    "build:js": "esbuild src/module.ts --bundle --format=esm --sourcemap --outfile=disjunctus/dist/module.js",
+    "build:css": "esbuild src/styles/index.css --bundle --outfile=disjunctus/styles/disjunctus.css",
+    "build": "npm run build:js && npm run build:css",
+    "watch": "node tools/watch.mjs",
     "test": "node tests/run-tests.mjs",
     "packs:build": "python3 tools/build_compendiums.py"
   },

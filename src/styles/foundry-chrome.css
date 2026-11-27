@@ -1,0 +1,368 @@
+/* ==========================================================================
+   Foundry VTT Global Chrome & Token Overrides
+   ========================================================================== */
+
+/* Override Foundry Core Tokens Globally Across the UI
+   -------------------------------------------------------------------------- */
+:where(
+  body,
+  .theme-light,
+  .theme-dark,
+  .application,
+  .app,
+  .sidebar-tab,
+  #sidebar,
+  #sidebar-content,
+  .chat-message,
+  .disjunctus,
+  .disjunctus-roll-dialog,
+  .disjunctus-chat-card
+) {
+  --font-sans: var(--dj-font-body);
+  --font-body: var(--dj-font-body);
+  --font-primary: var(--dj-font-body);
+  --font-blockquote: var(--dj-font-body);
+  --font-monospace: var(--dj-font-mono);
+  --font-h1: var(--dj-font-display);
+  --font-h2: var(--dj-font-display);
+  --font-h3: var(--dj-font-body);
+  --font-h4: var(--dj-font-display);
+  --font-h5: var(--dj-font-display);
+  --font-h6: var(--dj-font-body);
+  --font-h1-size: 1.85rem;
+  --font-h2-size: 1.45rem;
+  --font-h3-size: 1.2rem;
+  --font-h4-size: 1.05rem;
+  --font-h5-size: 0.95rem;
+  --font-h6-size: 0.875rem;
+
+  --background: var(--dj-bg);
+  --background-parchment: var(--dj-bg);
+  --sidebar-background: var(--dj-bg);
+  --color-header-background: var(--dj-header-bg);
+  --color-scrollbar: var(--dj-border);
+  --color-scrollbar-track: transparent;
+  --color-warm-1: var(--dj-accent);
+  --color-warm-2: var(--dj-accent);
+  --color-warm-3: var(--dj-border);
+  --color-text-primary: var(--dj-text);
+  --color-text-emphatic: var(--dj-text);
+  --color-text-secondary: var(--dj-text-muted);
+  --color-text-subtle: var(--dj-text-muted);
+  --color-text-accent: var(--dj-accent);
+  --color-text-selection: var(--dj-bar-text);
+  --color-text-selection-bg: var(--dj-bar-bg);
+  --color-shadow-primary: var(--dj-accent);
+  --color-shadow-highlight: var(--dj-accent);
+  --color-border: var(--dj-border);
+  --color-tabs-border: var(--dj-border);
+  --color-fieldset-border: var(--dj-border-subtle);
+  --color-data-border: var(--dj-border);
+  --color-data-background: var(--dj-surface-alt);
+  --color-form-label: var(--dj-text);
+  --color-form-label-hover: var(--dj-accent);
+  --color-form-hint: var(--dj-text-muted);
+  --color-form-hint-hover: var(--dj-text);
+  --color-select-option-bg: var(--dj-surface);
+  --hr-border: 1px solid var(--dj-border-subtle);
+  --hr-gradient: linear-gradient(90deg, transparent 0%, var(--dj-border) 50%, transparent 100%);
+  --chat-input-border: 1px solid var(--dj-border);
+  --content-link-background: var(--dj-surface-alt);
+  --content-link-border-color: var(--dj-border);
+  --content-link-icon-color: var(--dj-text-muted);
+  --content-link-text-color: var(--dj-link);
+  --sidebar-separator: 1px solid var(--dj-border-subtle);
+  --sidebar-folder-color: var(--dj-surface-alt);
+  --sidebar-entry-hover-bg: var(--dj-sidebar-hover);
+  --table-background-color: transparent;
+  --table-header-bg-color: var(--dj-surface-alt);
+  --table-header-border-color: var(--dj-border);
+  --table-header-text-color: var(--dj-text);
+  --table-row-color-even: var(--dj-sidebar-hover);
+  --table-row-color-odd: transparent;
+  --table-row-color-highlight: var(--dj-surface-alt);
+  --menu-background: var(--dj-surface-alt);
+  --dropdown-background: var(--dj-surface-alt);
+  --dropdown-border: var(--dj-border);
+  --dialog-background: var(--dj-bg);
+  --dialog-border: var(--dj-border);
+  --color-control-hover: var(--dj-sidebar-hover);
+  --dj-clock-fill: var(--dj-accent);
+  --dj-clock-stroke: var(--dj-border);
+
+  color: var(--dj-text);
+  font-family: var(--dj-font-body);
+
+  :where(a:not(.button, .content-link, .header-control, [data-tab])) {
+    color: var(--dj-link);
+
+    &:hover {
+      color: var(--dj-link-hover);
+    }
+  }
+
+  :where(input, select, textarea, formula-input, color-picker, file-picker, document-tags, string-tags, label.icon) {
+    --input-background-color: var(--dj-input-bg);
+    --input-border-color: var(--dj-border);
+    --input-text-color: var(--dj-text);
+    --input-focus-outline-color: var(--dj-accent);
+    --input-placeholder-color: var(--dj-text-muted);
+    --input-box-shadow: none;
+
+    &:disabled,
+    &[readonly] {
+      --input-background-color: var(--dj-input-disabled-bg);
+      --input-border-color: var(--dj-border-subtle);
+      --input-text-color: var(--dj-text-muted);
+    }
+  }
+
+  :where(range-picker) {
+    --range-track-color: var(--dj-surface-alt);
+    --range-track-border-color: var(--dj-border);
+    --range-thumb-background-color: var(--dj-bar-bg);
+    --range-thumb-border-color: var(--dj-accent);
+  }
+
+  :where(a.button, button, kbd) {
+    --button-background-color: var(--dj-btn-bg);
+    --button-border-color: var(--dj-border);
+    --button-text-color: var(--dj-text);
+    --button-hover-background-color: var(--dj-btn-hover);
+    --button-hover-border-color: var(--dj-accent);
+    --button-hover-text-color: var(--dj-text);
+    --button-focus-outline-color: var(--dj-accent);
+  }
+
+  :where(a.button[disabled], button[disabled], kbd[disabled]) {
+    --button-background-color: var(--dj-input-disabled-bg);
+    --button-border-color: var(--dj-border-subtle);
+    --button-text-color: var(--dj-text-muted);
+    --button-hover-background-color: var(--dj-input-disabled-bg);
+    --button-hover-border-color: var(--dj-border-subtle);
+    --button-hover-text-color: var(--dj-text-muted);
+  }
+
+  :where(a.button.bright, button.bright) {
+    --button-background-color: var(--dj-bar-bg);
+    --button-border-color: var(--dj-accent);
+    --button-text-color: var(--dj-bar-text);
+    --button-hover-background-color: var(--dj-accent);
+    --button-hover-border-color: var(--dj-accent);
+    --button-hover-text-color: var(--dj-bar-bg);
+  }
+
+  :where(input[type="checkbox"], input[type="radio"]) {
+    --checkbox-background-color: var(--dj-surface-alt);
+    --checkbox-checked-color: var(--dj-accent);
+    --checkbox-disabled-color: var(--dj-text-muted);
+    --checkbox-checkmark-color: var(--dj-bar-text);
+
+    &:disabled {
+      --checkbox-background-color: var(--dj-text-muted);
+      --checkbox-checked-color: var(--dj-text-muted);
+      --checkbox-checkmark-color: var(--dj-surface);
+      opacity: 0.45;
+      cursor: default;
+    }
+  }
+
+  :where(.prosemirror, prose-mirror, #prosemirror-dropdown, .menu-dialog.prosemirror) {
+    --menu-background: var(--dj-surface-alt);
+    --dropdown-background: var(--dj-surface);
+    --dropdown-border: var(--dj-border);
+    --dialog-background: var(--dj-bg);
+    --dialog-border: var(--dj-border);
+    --color-control-hover: var(--dj-sidebar-hover);
+    --color-form-label-hover: var(--dj-text);
+    --button-text-color: var(--dj-text);
+  }
+}
+
+/* Global Foundry UI Chrome (Windows, HUDs, Chat & Core Sidebars)
+   -------------------------------------------------------------------------- */
+:where(.application) {
+  color: var(--dj-text);
+  font-family: var(--dj-font-body);
+
+  .window-header {
+    background: var(--dj-header-bg);
+    color: var(--dj-text);
+    border-bottom: 1px solid var(--dj-border-subtle);
+
+    .window-title {
+      font-family: var(--dj-font-display);
+      letter-spacing: 0.03em;
+    }
+
+    .header-control {
+      color: var(--dj-text);
+
+      &:hover {
+        color: var(--dj-accent);
+      }
+    }
+  }
+
+  .window-content {
+    background: var(--dj-bg);
+    color: var(--dj-text);
+  }
+}
+
+:where(.ui-control, .placeable-hud, #measurement .waypoint-label) {
+  --control-bg-color: var(--dj-panel-translucent);
+  --control-border-color: var(--dj-border);
+  --control-icon-color: var(--dj-text);
+  --control-hover-bg-color: var(--dj-panel-translucent-hover);
+  --control-hover-border-color: var(--dj-accent);
+  --control-hover-icon-color: var(--dj-text);
+  --control-active-bg-color: var(--dj-bar-bg);
+  --control-active-border-color: var(--dj-accent);
+  --control-active-icon-color: var(--dj-bar-text);
+  --control-button-border-color: var(--dj-border);
+  --control-button-hover-bg-color: var(--dj-btn-hover);
+  --control-button-hover-border-color: var(--dj-accent);
+  --toggle-bg-color: var(--dj-panel-translucent);
+  --toggle-border-color: var(--dj-force);
+  --toggle-active-bg-color: var(--dj-force);
+  --toggle-active-border-color: var(--dj-accent);
+
+  &.toggle {
+    --control-bg-color: var(--toggle-bg-color);
+    --control-border-color: var(--toggle-border-color);
+    --control-active-bg-color: var(--toggle-active-bg-color);
+    --control-active-border-color: var(--toggle-active-border-color);
+    --control-hover-border-color: var(--toggle-active-border-color);
+  }
+
+  &.button {
+    --control-border-color: var(--control-button-border-color);
+    --control-hover-bg-color: var(--control-button-hover-bg-color);
+    --control-hover-border-color: var(--control-button-hover-border-color);
+  }
+
+  &:disabled {
+    --control-hover-bg-color: var(--control-bg-color);
+    --control-hover-border-color: var(--control-border-color);
+    --control-hover-icon-color: var(--control-icon-color);
+  }
+}
+
+:where(button.icon, a.button.icon):where(.fa-brands, .fab, .fa-sharp, .fa-sharp-duotone, .fa-duotone) {
+  font-family: var(--_fa-family);
+  font-weight: var(--fa-style, 900);
+}
+
+:where(#hotbar) {
+  --slot-color: var(--dj-panel-translucent);
+  --key-bg-color-empty: transparent;
+  --key-bg-color-full: var(--dj-bar-bg);
+  --key-text-color: var(--dj-text);
+  --page-control-color: var(--dj-panel-translucent);
+
+  :where(.slot.full) {
+    --key-text-color: var(--dj-bar-text);
+  }
+}
+
+:where(#players) {
+  --background-color: var(--dj-panel-translucent);
+  --border-color: var(--dj-border);
+  --player-name-idle-color: var(--dj-text-muted);
+  --player-name-self-color: var(--dj-text);
+  --color-rating-good: var(--dj-lifestyle);
+  --color-rating-fair: var(--dj-accent);
+  --color-rating-poor: var(--dj-stress);
+  color: var(--dj-text);
+}
+
+:where(#context-menu) {
+  --background-color: var(--dj-surface);
+  --border-color: var(--dj-border);
+  --text-color: var(--dj-text);
+  --hover-text-color: var(--dj-text);
+  --group-separator: var(--dj-border-subtle);
+  --hover-entry-border: var(--dj-accent);
+  --hover-entry-background: var(--dj-surface-alt);
+}
+
+:where(#autocomplete) {
+  --background-color: var(--dj-surface);
+  --border-color: var(--dj-border);
+  --active-background-color: var(--dj-bar-bg);
+  --active-color: var(--dj-bar-text);
+}
+
+:where(#chat-message) {
+  --text-color: var(--dj-text);
+  --placeholder-color: var(--dj-text-muted);
+  --background-color: var(--dj-input-bg);
+  --border-color: var(--dj-border);
+  --menu-background: var(--dj-surface-alt);
+}
+
+:where(.chat-message) {
+  --chat-message-background: var(--dj-surface-alt);
+  --chat-message-border-color: var(--dj-border);
+  --color-whisper-background: var(--dj-chat-whisper-bg);
+  --color-whisper-border: var(--dj-link);
+  --color-blind-background: var(--dj-chat-blind-bg);
+  --color-blind-border: var(--dj-force);
+  --color-emote-background: var(--dj-chat-emote-bg);
+  --color-emote-border: var(--dj-accent);
+  color: var(--dj-text);
+  border-width: 1px;
+
+  .message-header {
+    color: var(--dj-text-muted);
+
+    .message-sender {
+      font-family: var(--dj-font-display);
+      font-size: 0.78rem;
+      letter-spacing: 0.03em;
+      color: var(--dj-text);
+    }
+  }
+}
+
+:where(.settings-sidebar) {
+  color: var(--dj-text);
+
+  .info .title {
+    font-size: 1.12rem;
+    line-height: 1.25;
+    letter-spacing: 0.03em;
+    color: var(--dj-text);
+  }
+
+  section h4 {
+    font-size: 0.78rem;
+    letter-spacing: 0.04em;
+    color: var(--dj-text);
+  }
+}
+
+:where(.directory) {
+  .directory-header search input {
+    background: var(--dj-input-bg);
+    border: 1px solid var(--dj-border-subtle);
+    color: var(--dj-text);
+  }
+
+  li.folder > .folder-header {
+    background: var(--dj-surface-alt);
+    color: var(--dj-text);
+    border-bottom: 1px solid var(--dj-border-subtle);
+    text-shadow: none;
+
+    .create-button {
+      text-shadow: none;
+    }
+  }
+
+  li.folder.droptarget > .folder-header .folder-name,
+  li.folder.droptarget > .folder-header > i {
+    text-shadow: none;
+  }
+}
