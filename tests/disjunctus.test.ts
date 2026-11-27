@@ -114,10 +114,14 @@ import {
   getActiveUpgradeEffect,
   isUpgradeUnlocked,
 } from "../src/logic/upgrades.js";
+import {
+  BaseDisjunctusActorSheet,
+  DISJUNCTUS_PARTIAL_TEMPLATES,
+} from "../src/sheets/base-actor-sheet.js";
 import { handleCharacterActorDrop, handleCharacterItemDrop } from "../src/sheets/character-drops.js";
 import { CharacterSheet } from "../src/sheets/character-sheet.js";
 import { ClocksSidebarTab } from "../src/sheets/clocks-tab.js";
-import { collectPcStandings } from "../src/sheets/contact-sheet.js";
+import { collectPcStandings, ContactSheet } from "../src/sheets/contact-sheet.js";
 import { CrewSheet } from "../src/sheets/crew-sheet.js";
 import { shouldRefreshDirectoriesOnUpdate } from "../src/sheets/directory-meta.js";
 import { FactionSheet } from "../src/sheets/faction-sheet.js";
@@ -2089,4 +2093,65 @@ test("src/types/system.ts boundary accessors normalize defaults, bounds, and par
     tab: "clocks",
     subtab: "all",
   });
+});
+
+test("Phase 4: shared Handlebars partials & BaseDisjunctusActorSheet hierarchy", () => {
+  // Verify every registered partial path maps to a real file under disjunctus/templates/partials/
+  const registeredDiskPaths = Object.values(DISJUNCTUS_PARTIAL_TEMPLATES)
+    .map((p) => {
+      assert.ok(
+        p.startsWith("systems/disjunctus/templates/partials/") && p.endsWith(".hbs"),
+        `Unexpected partial path: ${p}`,
+      );
+      const diskPath = p.replace(/^systems\//, "");
+      assert.ok(fs.existsSync(diskPath), `Registered partial missing on disk: ${diskPath}`);
+      return diskPath;
+    })
+    .sort();
+  assert.deepEqual(registeredDiskPaths, collectHbsTemplates("disjunctus/templates/partials"));
+  assert.equal(fs.existsSync("disjunctus/templates/character/tabs.hbs"), false);
+
+  // Verify every {{> partialName}} call across all templates is registered in DISJUNCTUS_PARTIAL_TEMPLATES
+  const partialCallRe = /\{\{>\s*["']?([a-zA-Z0-9_-]+)["']?/g;
+  for (const file of collectHbsTemplates("disjunctus/templates")) {
+    const src = fs.readFileSync(file, "utf8");
+    let match: RegExpExecArray | null;
+    while ((match = partialCallRe.exec(src))) {
+      const name = match[1] ?? "";
+      assert.ok(
+        Object.hasOwn(DISJUNCTUS_PARTIAL_TEMPLATES, name),
+        `${file}: unregistered partial invocation {{> ${name}}}`,
+      );
+    }
+  }
+
+  // Verify all interactive Actor sheets inherit from BaseDisjunctusActorSheet
+  for (const SheetCls of [CharacterSheet, ContactSheet, FactionSheet, ZoneSheet, CrewSheet]) {
+    assert.ok(
+      SheetCls.prototype instanceof BaseDisjunctusActorSheet,
+      `${SheetCls.name} must inherit from BaseDisjunctusActorSheet`,
+    );
+  }
+
+  // Verify BaseDisjunctusActorSheet shared actions
+  const baseActions = Object.keys(BaseDisjunctusActorSheet.DEFAULT_OPTIONS.actions ?? {});
+  for (const action of [
+    "openActor",
+    "openItem",
+    "deleteItem",
+    "openLinkedClock",
+    "unlinkClock",
+    "deleteLinkedClock",
+  ]) {
+    assert.ok(baseActions.includes(action), `BaseDisjunctusActorSheet missing action: ${action}`);
+  }
+
+  // Verify all 4 tabbed Actor sheets use the shared sheet-tabs partial
+  for (const TabbedSheetCls of [CharacterSheet, FactionSheet, ZoneSheet, CrewSheet]) {
+    assert.equal(
+      TabbedSheetCls.PARTS.tabs.template,
+      "systems/disjunctus/templates/partials/sheet-tabs.hbs",
+      `${TabbedSheetCls.name} must use shared sheet-tabs partial`,
+    );
+  }
 });

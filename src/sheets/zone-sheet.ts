@@ -5,11 +5,8 @@ import {
   ZONE_MAX_WANTED,
   matchesActorRef,
 } from "../data/constants.js";
-import type { DisjunctusActor } from "../documents/actor.js";
 import { createCategorizedClock } from "../documents/clock.js";
 import { linkZoneToCrew, unlinkZoneFromCrew } from "../documents/relationships.js";
-import { getWorldBooleanSetting } from "../logging/settings.js";
-import { CLOCK_STYLE_CONFIG } from "../logic/clocks.js";
 import {
   partitionZoneUpgrades,
   removeZoneNpc,
@@ -22,20 +19,12 @@ import {
   getUpgradeSystem,
   getZoneSystem,
 } from "../types/system.js";
+import { BaseDisjunctusActorSheet } from "./base-actor-sheet.js";
 import {
-  bindAutoSizeInputs,
-  bindInlineClickEdits,
-  bindInteractiveClockClicks,
   buildUpgradeView,
-  deleteLinkedClockFromTarget,
-  openLinkedClockFromTarget,
   resolveLinkedClocks,
   toggleEmbeddedUpgradePip,
-  unlinkLinkedClockFromTarget,
 } from "./sheet-helpers.js";
-
-const { HandlebarsApplicationMixin } = foundry.applications.api;
-const { ActorSheetV2 } = foundry.applications.sheets;
 
 const ZONE_TRACK_MAX: Record<"heat" | "wanted" | "rep", number> = {
   heat: ZONE_MAX_HEAT,
@@ -63,26 +52,18 @@ interface ZoneFactionView {
  * Rep (0–6), Point of Contact, Zone Upgrades, Description, Clocks, Notes, and
  * connected Factions, NPCs (with Zone roles), and Crews.
  */
-export class ZoneSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
-  static DEFAULT_OPTIONS = {
-    classes: ["disjunctus", "sheet", "zone"],
+export class ZoneSheet extends BaseDisjunctusActorSheet {
+  static override DEFAULT_OPTIONS: foundry.applications.api.ApplicationConfiguration = {
+    classes: ["zone"],
     position: { width: 620, height: 720 },
-    window: { resizable: true },
-    form: { submitOnChange: true, closeOnSubmit: false },
     actions: {
       setZoneTrack: ZoneSheet.prototype._onSetZoneTrack,
-      openActor: ZoneSheet.prototype._onOpenActor,
       unlinkFaction: ZoneSheet.prototype._onUnlinkFaction,
       unlinkNpc: ZoneSheet.prototype._onUnlinkNpc,
       unlinkCrew: ZoneSheet.prototype._onUnlinkCrew,
       createZoneUpgrade: ZoneSheet.prototype._onCreateZoneUpgrade,
       setEmbeddedUpgradePip: ZoneSheet.prototype._onSetEmbeddedUpgradePip,
-      openItem: ZoneSheet.prototype._onOpenItem,
-      deleteItem: ZoneSheet.prototype._onDeleteItem,
       createZoneClock: ZoneSheet.prototype._onCreateZoneClock,
-      openLinkedClock: ZoneSheet.prototype._onOpenLinkedClock,
-      unlinkClock: ZoneSheet.prototype._onUnlinkClock,
-      deleteLinkedClock: ZoneSheet.prototype._onDeleteLinkedClock,
     },
   };
 
@@ -101,7 +82,7 @@ export class ZoneSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       template: "systems/disjunctus/templates/zone/header.hbs",
     },
     tabs: {
-      template: "systems/disjunctus/templates/character/tabs.hbs",
+      template: "systems/disjunctus/templates/partials/sheet-tabs.hbs",
     },
     details: {
       template: "systems/disjunctus/templates/zone/details.hbs",
@@ -112,10 +93,6 @@ export class ZoneSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       scrollable: [""],
     },
   };
-
-  get zone(): DisjunctusActor {
-    return this.actor as unknown as DisjunctusActor;
-  }
 
   override async _prepareContext(_options: Record<string, unknown>): Promise<Record<string, unknown>> {
     const sys = getZoneSystem(this.actor);
@@ -210,7 +187,6 @@ export class ZoneSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       partitionZoneUpgrades(zoneUpgrades);
 
     const linkedClocks = await resolveLinkedClocks(sys.clocks);
-    const isGM = game.user?.isGM === true;
 
     return {
       actor: this.actor,
@@ -230,11 +206,7 @@ export class ZoneSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       linkedNpcs,
       linkedCrews,
       linkedClocks,
-      canCreateClock: isGM || !getWorldBooleanSetting("restrictPlayerClocks"),
-      viewBoxSize: CLOCK_STYLE_CONFIG.viewBoxSize,
-      center: CLOCK_STYLE_CONFIG.center,
-      radius: CLOCK_STYLE_CONFIG.radius,
-      previewSize: CLOCK_STYLE_CONFIG.listPreviewSize,
+      ...this.prepareClockStyleContext(),
       editable: this.isEditable,
     };
   }
@@ -245,20 +217,9 @@ export class ZoneSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   ): Promise<void> {
     await super._onRender(context, options);
 
-    bindAutoSizeInputs(this.element, this.isEditable);
-    bindInlineClickEdits(this.element, this.isEditable);
-
-    this.element.querySelectorAll<HTMLElement>("[data-item-id]").forEach((el) => {
-      el.addEventListener("contextmenu", (ev) => {
-        ev.preventDefault();
-        const itemId = el.dataset.itemId;
-        if (itemId) this.actor.items.get(itemId)?.sheet?.render(true);
-      });
-    });
+    this.bindCommonEnhancements(this.element, { bindItemContextMenu: true });
 
     if (!this.isEditable) return;
-
-    bindInteractiveClockClicks(this.element);
 
     this.element.querySelectorAll<HTMLInputElement>(".zone-npc-role-input").forEach((input) => {
       if (input.dataset.roleBound === "true") return;
@@ -276,19 +237,11 @@ export class ZoneSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     });
   }
 
-  override _onChangeForm(formConfig: unknown, event: Event): void {
-    const target = event.target;
-    if (target instanceof HTMLElement && !target.getAttribute("name")) {
-      return;
-    }
-    super._onChangeForm(formConfig, event);
-  }
-
   override async _onDropActor(_event: DragEvent, actor: Actor): Promise<Actor | null> {
     if (!this.isEditable || actor.uuid === this.actor.uuid) return null;
 
     if (actor.type === "clock") {
-      await this.zone.linkClock(actor.uuid);
+      await this.disjunctusActor.linkClock(actor.uuid);
       return actor;
     }
     if (actor.type === "faction") {
@@ -332,15 +285,6 @@ export class ZoneSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     await this.actor.update({
       [`system.${field}`]: Math.max(0, Math.min(maxVal, next)),
     });
-  }
-
-  async _onOpenActor(_event: Event, target: HTMLElement): Promise<void> {
-    const uuid =
-      target.dataset.uuid ??
-      target.closest<HTMLElement>("[data-actor-uuid]")?.dataset.actorUuid;
-    if (!uuid) return;
-    const doc = await fromUuid(uuid);
-    doc?.sheet?.render(true);
   }
 
   async _onUnlinkFaction(_event: Event, target: HTMLElement): Promise<void> {
@@ -399,31 +343,8 @@ export class ZoneSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     }
   }
 
-  async _onOpenItem(_event: Event, target: HTMLElement): Promise<void> {
-    const itemId = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId;
-    this.actor.items.get(itemId ?? "")?.sheet?.render(true);
-  }
-
-  async _onDeleteItem(_event: Event, target: HTMLElement): Promise<void> {
-    if (!this.isEditable) return;
-    const itemId = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId;
-    if (itemId) await this.actor.deleteEmbeddedDocuments("Item", [itemId]);
-  }
-
   async _onCreateZoneClock(): Promise<void> {
-    const created = await createCategorizedClock("other", this.zone);
+    const created = await createCategorizedClock("other", this.disjunctusActor);
     created?.sheet?.render(true);
-  }
-
-  async _onOpenLinkedClock(_event: Event, target: HTMLElement): Promise<void> {
-    await openLinkedClockFromTarget(target);
-  }
-
-  async _onUnlinkClock(_event: Event, target: HTMLElement): Promise<void> {
-    await unlinkLinkedClockFromTarget(this.zone, target);
-  }
-
-  async _onDeleteLinkedClock(_event: Event, target: HTMLElement): Promise<void> {
-    await deleteLinkedClockFromTarget(this.zone, target);
   }
 }

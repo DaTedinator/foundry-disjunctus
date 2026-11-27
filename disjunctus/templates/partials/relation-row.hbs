@@ -1,0 +1,32 @@
+<li class="actor-link-row" data-actor-uuid="{{relation.uuid}}">
+  <img class="contact-thumb" src="{{relation.img}}" alt="{{relation.name}}" width="24" height="36" />
+  <div class="actor-link-info">
+    <a data-action="openActor"><strong>{{relation.name}}</strong></a>
+    <small class="muted">{{subtitle}}</small>
+  </div>
+  <div class="relation-status-controls">
+    <button
+      type="button"
+      class="icon-btn-subtle {{#if relation.relationGmOffline}}gm-offline{{/if}}"
+      data-action="adjustRelationStatus"
+      data-delta="-1"
+      data-status="{{relation.status}}"
+      {{#if relation.relationGmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Decrease Status"{{/if}}
+    >-</button>
+    <span class="relation-status-badge {{relation.statusClass}}">{{relation.statusLabel}}</span>
+    <button
+      type="button"
+      class="icon-btn-subtle {{#if relation.relationGmOffline}}gm-offline{{/if}}"
+      data-action="adjustRelationStatus"
+      data-delta="1"
+      data-status="{{relation.status}}"
+      {{#if relation.relationGmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Increase Status"{{/if}}
+    >+</button>
+  </div>
+  <button
+    type="button"
+    class="icon-btn-subtle {{#if relation.relationGmOffline}}gm-offline{{/if}}"
+    data-action="removeRelation"
+    {{#if relation.relationGmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Remove Relation"{{/if}}
+  ><i class="fas fa-unlink"></i></button>
+</li>

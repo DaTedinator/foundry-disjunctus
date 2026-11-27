@@ -127,31 +127,7 @@
               <button type="button" class="section-bar-btn" data-action="createNpcClock">+ New Clock</button>
             {{/if}}
           </header>
-          <ul class="clocks-grid">
-            {{#each linkedClocks}}
-              <li class="clock-entry" data-clock-uuid="{{this.uuid}}">
-                <div class="clock-header">
-                  <a class="clock-name" data-action="openLinkedClock">{{this.name}}</a>
-                  <span class="clock-counter muted">{{this.value}} / {{this.totalMax}}</span>
-                  <span class="clock-controls">
-                    <button type="button" class="icon-btn-subtle" data-action="unlinkClock" title="Unlink Clock"><i class="fas fa-unlink"></i></button>
-                    {{#if this.isOwner}}
-                      <button type="button" class="icon-btn-subtle danger-icon" data-action="deleteLinkedClock" title="Delete Clock"><i class="fas fa-trash"></i></button>
-                    {{/if}}
-                  </span>
-                </div>
-                <div
-                  class="clock-visuals interactive-clock {{#if this.gmOffline}}gm-offline{{/if}} clock-cat-{{this.category}}"
-                  data-clock-uuid="{{this.uuid}}"
-                  title="{{this.categoryLabel}} | {{#if this.gmOffline}}Requires an active GM online{{else}}Left-click: +1 | Right-click: -1{{/if}}"
-                >
-                  {{> disjunctus-clock-graphic}}
-                </div>
-              </li>
-            {{else}}
-              <li class="muted">Drop Clock Actors here or click + New Clock.</li>
-            {{/each}}
-          </ul>
+          {{> disjunctus-clock-list clocks=linkedClocks emptyText="Drop Clock Actors here or click + New Clock."}}
         </div>
       {{/if}}
 

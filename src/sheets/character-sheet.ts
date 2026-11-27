@@ -9,7 +9,6 @@ import {
   type AttributeKey,
   type Standing,
 } from "../data/constants.js";
-import type { DisjunctusActor } from "../documents/actor.js";
 import { createCategorizedClock } from "../documents/clock.js";
 import { resolveAutoContactFolder } from "../documents/folders.js";
 import { recordSheetChange } from "../logging/change-log.js";
@@ -18,7 +17,6 @@ import {
   getWorldNumberSetting,
   getWorldStringSetting,
 } from "../logging/settings.js";
-import { CLOCK_STYLE_CONFIG } from "../logic/clocks.js";
 import { transformCharacterSubmitData } from "../logic/sheet-submit.js";
 import { promptDarkSideCheck } from "../rolls/dark-side-check.js";
 import { openRollDialog } from "../rolls/roll-dialog.js";
@@ -29,6 +27,7 @@ import {
   getNpcSystem,
   getSkillSystem,
 } from "../types/system.js";
+import { BaseDisjunctusActorSheet } from "./base-actor-sheet.js";
 import {
   openAddArmorDialog,
   openAddHarmDialog,
@@ -53,27 +52,18 @@ import { handleCharacterActorDrop, handleCharacterItemDrop } from "./character-d
 import { getStandingDisplay } from "./contact-sheet.js";
 import { openFlashbackDialog, openInvokeDialog } from "./downtime-dialogs.js";
 import {
-  bindInteractiveClockClicks,
-  deleteLinkedClockFromTarget,
-  openLinkedClockFromTarget,
   removeArrayEntry,
   resolveLinkedClocks,
-  unlinkLinkedClockFromTarget,
   updateArrayEntry,
 } from "./sheet-helpers.js";
-
-const { HandlebarsApplicationMixin } = foundry.applications.api;
-const { ActorSheetV2 } = foundry.applications.sheets;
 
 /**
  * Character sheet for Player Characters (`character` Actors).
  */
-export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
-  static DEFAULT_OPTIONS = {
-    classes: ["disjunctus", "sheet", "character"],
+export class CharacterSheet extends BaseDisjunctusActorSheet {
+  static override DEFAULT_OPTIONS: foundry.applications.api.ApplicationConfiguration = {
+    classes: ["character"],
     position: { width: 840, height: 790 },
-    window: { resizable: true },
-    form: { submitOnChange: true, closeOnSubmit: false },
     actions: {
       rollAction: CharacterSheet.prototype._onRollAction,
       rollAttribute: CharacterSheet.prototype._onRollAttribute,
@@ -101,15 +91,10 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       clearLoad: CharacterSheet.prototype._onClearLoad,
       createGear: CharacterSheet.prototype._onCreateGear,
       toggleCarried: CharacterSheet.prototype._onToggleCarried,
-      openItem: CharacterSheet.prototype._onOpenItem,
-      deleteItem: CharacterSheet.prototype._onDeleteItem,
       clearPlaybook: CharacterSheet.prototype._onClearPlaybook,
       openCrew: CharacterSheet.prototype._onOpenCrew,
       clearCrew: CharacterSheet.prototype._onClearCrew,
       createLinkedClock: CharacterSheet.prototype._onCreateLinkedClock,
-      unlinkClock: CharacterSheet.prototype._onUnlinkClock,
-      deleteLinkedClock: CharacterSheet.prototype._onDeleteLinkedClock,
-      openLinkedClock: CharacterSheet.prototype._onOpenLinkedClock,
       reTenet: CharacterSheet.prototype._onReTenet,
       editTenet: CharacterSheet.prototype._onEditTenet,
       createLinkedContact: CharacterSheet.prototype._onCreateLinkedContact,
@@ -148,7 +133,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       template: "systems/disjunctus/templates/character/header.hbs",
     },
     tabs: {
-      template: "systems/disjunctus/templates/character/tabs.hbs",
+      template: "systems/disjunctus/templates/partials/sheet-tabs.hbs",
     },
     main: {
       template: "systems/disjunctus/templates/character/main.hbs",
@@ -176,12 +161,8 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     },
   };
 
-  get character(): DisjunctusActor {
-    return this.actor as unknown as DisjunctusActor;
-  }
-
   override async _prepareContext(_options: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const actor = this.character;
+    const actor = this.disjunctusActor;
     const sys = getCharacterSystem(actor);
     const derived = actor.derived;
     const forceSensitive = sys.forceSensitive;
@@ -414,14 +395,10 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       triggers,
       hasPendingXpEvents: triggers.some((t) => t.events.length > 0),
       isGM,
-      canCreateClock: isGM || !getWorldBooleanSetting("restrictPlayerClocks"),
       canCreateContact: isGM || !getWorldBooleanSetting("restrictPlayerContacts"),
       gmClockTemplate,
       gmContactTemplate,
-      viewBoxSize: CLOCK_STYLE_CONFIG.viewBoxSize,
-      center: CLOCK_STYLE_CONFIG.center,
-      radius: CLOCK_STYLE_CONFIG.radius,
-      previewSize: CLOCK_STYLE_CONFIG.listPreviewSize,
+      ...this.prepareClockStyleContext(),
       editable: this.isEditable,
       isUnlinkedToken: actor.isToken === true && actor.token?.actorLink === false,
     };
@@ -433,37 +410,22 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   ): Promise<void> {
     await super._onRender(context, options);
 
-    this.element.querySelectorAll<HTMLElement>("[data-item-id]").forEach((el) => {
-      el.addEventListener("contextmenu", (ev) => {
-        ev.preventDefault();
-        const itemId = el.dataset.itemId;
-        if (itemId) this.actor.items.get(itemId)?.sheet?.render(true);
-      });
+    this.bindCommonEnhancements(this.element, {
+      bindInlineEdits: false,
+      bindItemContextMenu: true,
     });
 
     if (!this.isEditable) return;
 
     this.element.querySelectorAll<HTMLElement>(".harm-row[data-harm-index]").forEach((el) => {
+      if (el.dataset.harmContextBound === "true") return;
+      el.dataset.harmContextBound = "true";
       el.addEventListener("contextmenu", (ev) => {
         ev.preventDefault();
         const idx = Number(el.dataset.harmIndex ?? -1);
-        if (idx >= 0) void openEditHarmDialog(this.character, idx);
+        if (idx >= 0) void openEditHarmDialog(this.disjunctusActor, idx);
       });
     });
-
-    bindInteractiveClockClicks(this.element);
-  }
-
-  override _onChangeForm(formConfig: unknown, event: Event): void {
-    const target = event.target;
-    if (
-      target instanceof HTMLElement &&
-      !target.getAttribute("name") &&
-      target.dataset.action
-    ) {
-      return;
-    }
-    super._onChangeForm(formConfig, event);
   }
 
   override _processFormData(
@@ -507,7 +469,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
   override async _onDropActor(_event: DragEvent, actor: Actor): Promise<Actor | null> {
     if (!this.isEditable) return null;
-    return handleCharacterActorDrop(this.character, actor);
+    return handleCharacterActorDrop(this.disjunctusActor, actor);
   }
 
   override async _onDropItem(event: DragEvent, item: Item): Promise<Item | null> {
@@ -515,41 +477,41 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     if (this.actor.uuid === item.parent?.uuid) {
       return super._onDropItem(event, item);
     }
-    return handleCharacterItemDrop(this.character, item);
+    return handleCharacterItemDrop(this.disjunctusActor, item);
   }
 
   async _onRollAction(_event: Event, target: HTMLElement): Promise<void> {
     const attrKey = target.dataset.attribute as AttributeKey | undefined;
     const actionKey = target.dataset.actionKey;
     if (attrKey && actionKey) {
-      await openRollDialog(this.character, "threat", `action:${attrKey}:${actionKey}`);
+      await openRollDialog(this.disjunctusActor, "threat", `action:${attrKey}:${actionKey}`);
     }
   }
 
   async _onRollAttribute(_event: Event, target: HTMLElement): Promise<void> {
     const attrKey = target.dataset.attribute as AttributeKey | undefined;
-    if (attrKey) await openRollDialog(this.character, "push", `attr:${attrKey}`);
+    if (attrKey) await openRollDialog(this.disjunctusActor, "push", `attr:${attrKey}`);
   }
 
   async _onRollLifestyle(): Promise<void> {
-    await openRollDialog(this.character, "threat", "lifestyle");
+    await openRollDialog(this.disjunctusActor, "threat", "lifestyle");
   }
 
   async _onRollFortune(): Promise<void> {
-    await openRollDialog(this.character, "fortune", "attr:resolve");
+    await openRollDialog(this.disjunctusActor, "fortune", "attr:resolve");
   }
 
   async _onFlashback(): Promise<void> {
-    await openFlashbackDialog(this.character);
+    await openFlashbackDialog(this.disjunctusActor);
   }
 
   async _onDarkSideCheck(): Promise<void> {
-    await promptDarkSideCheck(this.character);
+    await promptDarkSideCheck(this.disjunctusActor);
   }
 
   async _onEditAttribute(_event: Event, target: HTMLElement): Promise<void> {
     const attrKey = target.dataset.attribute as AttributeKey | undefined;
-    if (attrKey) await openEditAttributeDialog(this.character, attrKey);
+    if (attrKey) await openEditAttributeDialog(this.disjunctusActor, attrKey);
   }
 
   async #setActionPipField(
@@ -565,7 +527,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const current =
       getCharacterSystem(this.actor).attributes[attrKey].actions[actionKey]?.[field] ?? 0;
     const next = clickedVal === 1 && current === 1 ? 0 : clickedVal;
-    await this.character.updateLogged(
+    await this.disjunctusActor.updateLogged(
       "pips",
       `${actionKey} ${labelSuffix}: ${current} → ${next}`,
       `system.attributes.${attrKey}.actions.${actionKey}.${field}`,
@@ -585,14 +547,14 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const clickedVal = Number(target.dataset.value ?? 0);
     const current = getCharacterSystem(this.actor).stress.value;
     const next = clickedVal === 1 && current === 1 ? 0 : clickedVal;
-    await this.character.setStressValue(next);
+    await this.disjunctusActor.setStressValue(next);
   }
 
   async _onToggleCoin(_event: Event, target: HTMLElement): Promise<void> {
     const input = target as HTMLInputElement;
     const current = getCharacterSystem(this.actor).coin;
     const next = Math.max(0, Math.min(4, input.checked ? current + 1 : current - 1));
-    await this.character.updateLogged("coinStash", `Coin: ${current} → ${next}`, "system.coin", next);
+    await this.disjunctusActor.updateLogged("coinStash", `Coin: ${current} → ${next}`, "system.coin", next);
   }
 
   async _onSetStash(_event: Event, target: HTMLElement): Promise<void> {
@@ -600,27 +562,27 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     if (!clickedVal) return;
     const current = getCharacterSystem(this.actor).stash;
     const next = clickedVal <= current ? clickedVal - 1 : clickedVal;
-    await this.character.updateLogged("coinStash", `Stash: ${current} → ${next}`, "system.stash", next);
+    await this.disjunctusActor.updateLogged("coinStash", `Stash: ${current} → ${next}`, "system.stash", next);
   }
 
   async _onAddTraumaCondition(): Promise<void> {
-    await openAddTraumaDialog(this.character);
+    await openAddTraumaDialog(this.disjunctusActor);
   }
 
   async _onInvokeTrauma(_event: Event, target: HTMLElement): Promise<void> {
     const label = target.dataset.condition;
-    if (label) await openInvokeDialog(this.character, "Trauma", label);
+    if (label) await openInvokeDialog(this.disjunctusActor, "Trauma", label);
   }
 
   async _onAddHarm(): Promise<void> {
-    await openAddHarmDialog(this.character);
+    await openAddHarmDialog(this.disjunctusActor);
   }
 
   async _onInvokeHarm(_event: Event, target: HTMLElement): Promise<void> {
     const idx = Number(target.dataset.index ?? -1);
     const entry = getCharacterSystem(this.actor).harm.entries[idx];
     if (entry) {
-      await openInvokeDialog(this.character, "Harm", `L${entry.level} ${entry.label}`);
+      await openInvokeDialog(this.disjunctusActor, "Harm", `L${entry.level} ${entry.label}`);
     }
   }
 
@@ -629,7 +591,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     if (!clickedVal) return;
     const current = getCharacterSystem(this.actor).harm.healingValue;
     const next = clickedVal === 1 && current === 1 ? 0 : clickedVal;
-    await this.character.updateLogged(
+    await this.disjunctusActor.updateLogged(
       "harm",
       `Healing: ${current} → ${next}`,
       "system.harm.healingValue",
@@ -643,7 +605,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       ...e,
       toughedOut: !e.toughedOut,
     }));
-    if (next) await this.character.updateLogged("harm", "Toggled Harm Tough Out", "system.harm.entries", next);
+    if (next) await this.disjunctusActor.updateLogged("harm", "Toggled Harm Tough Out", "system.harm.entries", next);
   }
 
   async _onDeleteHarm(_event: Event, target: HTMLElement): Promise<void> {
@@ -651,7 +613,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const current = getCharacterSystem(this.actor).harm.entries;
     const next = removeArrayEntry(current, idx);
     if (next) {
-      await this.character.updateLogged(
+      await this.disjunctusActor.updateLogged(
         "harm",
         `Removed Harm: ${current[idx]?.label ?? ""}`,
         "system.harm.entries",
@@ -661,7 +623,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   }
 
   async _onAddArmor(): Promise<void> {
-    await openAddArmorDialog(this.character);
+    await openAddArmorDialog(this.disjunctusActor);
   }
 
   async _onToggleArmor(_event: Event, target: HTMLElement): Promise<void> {
@@ -670,13 +632,13 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       ...e,
       used: !e.used,
     }));
-    if (next) await this.character.updateLogged("armor", "Toggled Armor", "system.armor.entries", next);
+    if (next) await this.disjunctusActor.updateLogged("armor", "Toggled Armor", "system.armor.entries", next);
   }
 
   async _onDeleteArmor(_event: Event, target: HTMLElement): Promise<void> {
     const idx = Number(target.dataset.index ?? -1);
     const next = removeArrayEntry(getCharacterSystem(this.actor).armor.entries, idx);
-    if (next) await this.character.updateLogged("armor", "Removed Armor", "system.armor.entries", next);
+    if (next) await this.disjunctusActor.updateLogged("armor", "Removed Armor", "system.armor.entries", next);
   }
 
   async _onSelectLoad(_event: Event, target: HTMLElement): Promise<void> {
@@ -684,7 +646,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     if (!choice) return;
     const selected = getCharacterSystem(this.actor).load.selected;
     const next = selected === choice ? "" : choice;
-    await this.character.updateLogged("gear", `Load: ${next || "None"}`, "system.load.selected", next);
+    await this.disjunctusActor.updateLogged("gear", `Load: ${next || "None"}`, "system.load.selected", next);
   }
 
   async _onClearLoad(): Promise<void> {
@@ -694,7 +656,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     if (updates.length > 0) {
       await this.actor.updateEmbeddedDocuments("Item", updates);
     }
-    await this.character.updateLogged("gear", "Cleared Load", "system.load.selected", "");
+    await this.disjunctusActor.updateLogged("gear", "Cleared Load", "system.load.selected", "");
   }
 
   async _onCreateGear(_event: Event, target: HTMLElement): Promise<void> {
@@ -737,23 +699,13 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const item = itemId ? this.actor.items.get(itemId) : undefined;
     if (!item) return;
     const next = !getGearSystem(item).carried;
-    await this.character.updateLogged(
+    await this.disjunctusActor.updateLogged(
       "gear",
       `${next ? "Carried" : "Stowed"} ${item.name}`,
       "system.carried",
       next,
       item.id,
     );
-  }
-
-  async _onOpenItem(_event: Event, target: HTMLElement): Promise<void> {
-    const itemId = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId;
-    this.actor.items.get(itemId ?? "")?.sheet?.render(true);
-  }
-
-  async _onDeleteItem(_event: Event, target: HTMLElement): Promise<void> {
-    const itemId = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId;
-    if (itemId) await this.actor.deleteEmbeddedDocuments("Item", [itemId]);
   }
 
   async _onClearPlaybook(_event: Event, target: HTMLElement): Promise<void> {
@@ -777,26 +729,14 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
   async _onCreateLinkedClock(_event: Event, target: HTMLElement): Promise<void> {
     const category = normalizeClockCategory(target.dataset.category ?? "project");
-    const created = await createCategorizedClock(category, this.character);
+    const created = await createCategorizedClock(category, this.disjunctusActor);
     created?.sheet?.render(true);
-  }
-
-  async _onUnlinkClock(_event: Event, target: HTMLElement): Promise<void> {
-    await unlinkLinkedClockFromTarget(this.character, target);
-  }
-
-  async _onDeleteLinkedClock(_event: Event, target: HTMLElement): Promise<void> {
-    await deleteLinkedClockFromTarget(this.character, target);
-  }
-
-  async _onOpenLinkedClock(_event: Event, target: HTMLElement): Promise<void> {
-    await openLinkedClockFromTarget(target);
   }
 
   async _onReTenet(_event: Event, target: HTMLElement): Promise<void> {
     const idx = Number(target.dataset.index ?? -1);
     if (idx >= 0) {
-      await openTenetDialog(this.character, idx, false);
+      await openTenetDialog(this.disjunctusActor, idx, false);
       await this.render();
     }
   }
@@ -804,7 +744,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   async _onEditTenet(_event: Event, target: HTMLElement): Promise<void> {
     const idx = Number(target.dataset.index ?? -1);
     if (idx >= 0) {
-      await openTenetDialog(this.character, idx, true);
+      await openTenetDialog(this.disjunctusActor, idx, true);
       await this.render();
     }
   }
@@ -832,7 +772,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       },
     });
     if (created) {
-      await this.character.linkContact(created.uuid);
+      await this.disjunctusActor.linkContact(created.uuid);
       created.sheet?.render(true);
     }
   }
@@ -842,7 +782,7 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const rawCurrent = Number(target.dataset.standing ?? 0);
     if (!uuid) return;
     const next: Standing = rawCurrent === 0 ? 1 : rawCurrent === 1 ? -1 : 0;
-    await this.character.setContactStanding(uuid, next);
+    await this.disjunctusActor.setContactStanding(uuid, next);
   }
 
   async _onOpenContact(_event: Event, target: HTMLElement): Promise<void> {
@@ -854,51 +794,51 @@ export class CharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   async _onUnlinkContact(_event: Event, target: HTMLElement): Promise<void> {
     const uuid = target.closest<HTMLElement>("[data-contact-uuid]")?.dataset.contactUuid;
     if (uuid) {
-      await this.character.unlinkContact(uuid);
+      await this.disjunctusActor.unlinkContact(uuid);
     }
   }
 
   async _onIndulgeVice(): Promise<void> {
-    await handleIndulgeVice(this.character);
+    await handleIndulgeVice(this.disjunctusActor);
   }
 
   async _onResetDowntime(): Promise<void> {
-    await handleResetDowntime(this.character);
+    await handleResetDowntime(this.disjunctusActor);
   }
 
   async _onAcquire(): Promise<void> {
-    await handleAcquire(this.character);
+    await handleAcquire(this.disjunctusActor);
   }
 
   async _onWorkForCoin(): Promise<void> {
-    await handleWorkForCoin(this.character);
+    await handleWorkForCoin(this.disjunctusActor);
   }
 
   async _onWorkOnProject(): Promise<void> {
-    await handleWorkOnProject(this.character);
+    await handleWorkOnProject(this.disjunctusActor);
   }
 
   async _onRecover(): Promise<void> {
-    await handleRecover(this.character);
+    await handleRecover(this.disjunctusActor);
   }
 
   async _onTrain(): Promise<void> {
-    await handleTrain(this.character);
+    await handleTrain(this.disjunctusActor);
   }
 
   async _onAddXpEvent(_event: Event, target: HTMLElement): Promise<void> {
-    await handleAddXpEvent(this.character, Number(target.dataset.index ?? -1));
+    await handleAddXpEvent(this.disjunctusActor, Number(target.dataset.index ?? -1));
   }
 
   async _onRemoveXpEvent(_event: Event, target: HTMLElement): Promise<void> {
     await handleRemoveXpEvent(
-      this.character,
+      this.disjunctusActor,
       Number(target.dataset.triggerIndex ?? -1),
       Number(target.dataset.eventIndex ?? -1),
     );
   }
 
   async _onApplyXp(): Promise<void> {
-    await handleApplyXp(this.character);
+    await handleApplyXp(this.disjunctusActor);
   }
 }

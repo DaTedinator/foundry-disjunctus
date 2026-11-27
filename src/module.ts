@@ -24,6 +24,10 @@ import { handleDeleteChangeLogMessage, wireChangeLogMessage } from "./logging/ch
 import { registerSystemSettings } from "./logging/settings.js";
 import { shouldEnforceActorLink } from "./logic/actor-links.js";
 import { removeFactionRelation, removeZoneNpc } from "./logic/relations.js";
+import {
+  BaseDisjunctusActorSheet,
+  DISJUNCTUS_PARTIAL_TEMPLATES,
+} from "./sheets/base-actor-sheet.js";
 import { CharacterSheet } from "./sheets/character-sheet.js";
 import { ClockSheet } from "./sheets/clock-sheet.js";
 import { ClocksSidebarTab } from "./sheets/clocks-tab.js";
@@ -134,9 +138,7 @@ Hooks.once("init", () => {
 
   registerGmQueries();
 
-  void foundry.applications.handlebars.loadTemplates({
-    "disjunctus-clock-graphic": "systems/disjunctus/templates/partials/clock-graphic.hbs",
-  });
+  void foundry.applications.handlebars.loadTemplates(DISJUNCTUS_PARTIAL_TEMPLATES);
 
   for (const tab of DISJUNCTUS_SIDEBAR_TABS) {
     CONFIG.ui[tab.key] = tab.uiClass;
@@ -666,14 +668,7 @@ Hooks.on("deleteItem", (doc: unknown) => {
  * Flip `.gm-offline` controls live on open Actor sheets when a GM connects or disconnects.
  */
 Hooks.on("userConnected", () => {
-  rerenderOpenSheets(
-    (app) =>
-      app instanceof CharacterSheet ||
-      app instanceof ContactSheet ||
-      app instanceof FactionSheet ||
-      app instanceof ZoneSheet ||
-      app instanceof CrewSheet,
-  );
+  rerenderOpenSheets((app) => app instanceof BaseDisjunctusActorSheet);
 });
 
 for (const hookName of ["createFolder", "updateFolder", "deleteFolder"] as const) {

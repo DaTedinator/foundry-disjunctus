@@ -11,7 +11,6 @@ import {
   normalizeClockCategory,
   type Standing,
 } from "../data/constants.js";
-import type { DisjunctusActor } from "../documents/actor.js";
 import { createCategorizedClock } from "../documents/clock.js";
 import {
   getClientCrossActorEditState,
@@ -26,8 +25,6 @@ import {
   setSymmetricFactionRelation,
   unlinkZoneFromCrew,
 } from "../documents/relationships.js";
-import { getWorldBooleanSetting } from "../logging/settings.js";
-import { CLOCK_STYLE_CONFIG } from "../logic/clocks.js";
 import { computeAdvancementXp } from "../logic/downtime.js";
 import {
   clampRelationStatus,
@@ -45,6 +42,7 @@ import {
   getUpgradeSystem,
   getZoneSystem,
 } from "../types/system.js";
+import { BaseDisjunctusActorSheet } from "./base-actor-sheet.js";
 import {
   handleAddXpEvent,
   handleApplyXp,
@@ -53,22 +51,12 @@ import {
 } from "./character-downtime.js";
 import { getStandingDisplay } from "./contact-sheet.js";
 import {
-  bindAutoSizeInputs,
-  bindGmOfflineSelectGuards,
-  bindInlineClickEdits,
-  bindInteractiveClockClicks,
   buildUpgradeView,
-  deleteLinkedClockFromTarget,
-  openLinkedClockFromTarget,
   resolveLinkedClocks,
   toggleEmbeddedUpgradePip,
-  unlinkLinkedClockFromTarget,
   type LinkedClockView,
   type UpgradeView,
 } from "./sheet-helpers.js";
-
-const { HandlebarsApplicationMixin } = foundry.applications.api;
-const { ActorSheetV2 } = foundry.applications.sheets;
 
 const ZONE_TRACK_MAX: Record<"heat" | "wanted" | "rep", number> = {
   heat: ZONE_MAX_HEAT,
@@ -77,7 +65,7 @@ const ZONE_TRACK_MAX: Record<"heat" | "wanted" | "rep", number> = {
 };
 
 interface CrewClockView extends LinkedClockView {
-  readonly isCrewOwned: boolean;
+  readonly hideUnlink?: boolean;
   readonly fromPcName?: string;
 }
 
@@ -103,16 +91,11 @@ interface CrewZoneView {
  * Ship & Coin/Cred, linked Zones, aggregated Supply & Project Clocks, Members/Cohorts/
  * Contacts/Factions Relations, and 16-XP Advancement.
  */
-export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
-  static DEFAULT_OPTIONS = {
-    classes: ["disjunctus", "sheet", "crew"],
+export class CrewSheet extends BaseDisjunctusActorSheet {
+  static override DEFAULT_OPTIONS: foundry.applications.api.ApplicationConfiguration = {
+    classes: ["crew"],
     position: { width: 860, height: 790 },
-    window: { resizable: true },
-    form: { submitOnChange: true, closeOnSubmit: false },
     actions: {
-      openActor: CrewSheet.prototype._onOpenActor,
-      openItem: CrewSheet.prototype._onOpenItem,
-      deleteItem: CrewSheet.prototype._onDeleteItem,
       createCrewAbility: CrewSheet.prototype._onCreateCrewAbility,
       createShipUpgrade: CrewSheet.prototype._onCreateShipUpgrade,
       setEmbeddedUpgradePip: CrewSheet.prototype._onSetEmbeddedUpgradePip,
@@ -123,9 +106,6 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       setZoneUpgradePip: CrewSheet.prototype._onSetZoneUpgradePip,
       openZoneUpgrade: CrewSheet.prototype._onOpenZoneUpgrade,
       createLinkedClock: CrewSheet.prototype._onCreateLinkedClock,
-      openLinkedClock: CrewSheet.prototype._onOpenLinkedClock,
-      unlinkClock: CrewSheet.prototype._onUnlinkClock,
-      deleteLinkedClock: CrewSheet.prototype._onDeleteLinkedClock,
       unlinkCrewMember: CrewSheet.prototype._onUnlinkCrewMember,
       setCohortHarm: CrewSheet.prototype._onSetCohortHarm,
       toggleCohortArmor: CrewSheet.prototype._onToggleCohortArmor,
@@ -159,7 +139,7 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       template: "systems/disjunctus/templates/crew/header.hbs",
     },
     tabs: {
-      template: "systems/disjunctus/templates/character/tabs.hbs",
+      template: "systems/disjunctus/templates/partials/sheet-tabs.hbs",
     },
     abilities: {
       template: "systems/disjunctus/templates/crew/abilities.hbs",
@@ -186,10 +166,6 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       scrollable: [""],
     },
   };
-
-  get crew(): DisjunctusActor {
-    return this.actor as unknown as DisjunctusActor;
-  }
 
   override async _prepareContext(_options: Record<string, unknown>): Promise<Record<string, unknown>> {
     const sys = getCrewSystem(this.actor);
@@ -308,15 +284,11 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
     // Resolve Crew's own clocks + PC members' Supply clocks.
     const ownClocks = await resolveLinkedClocks(sys.clocks);
-    const supplyClocks: CrewClockView[] = ownClocks
-      .filter((c) => c.category === "supply")
-      .map((c) => ({ ...c, isCrewOwned: true }));
-    const projectClocks: CrewClockView[] = ownClocks
-      .filter((c) => c.category === "project")
-      .map((c) => ({ ...c, isCrewOwned: true }));
-    const otherClocks: CrewClockView[] = ownClocks
-      .filter((c) => c.category !== "supply" && c.category !== "project")
-      .map((c) => ({ ...c, isCrewOwned: true }));
+    const supplyClocks: CrewClockView[] = ownClocks.filter((c) => c.category === "supply");
+    const projectClocks: CrewClockView[] = ownClocks.filter((c) => c.category === "project");
+    const otherClocks: CrewClockView[] = ownClocks.filter(
+      (c) => c.category !== "supply" && c.category !== "project",
+    );
 
     for (const pc of pcMembers) {
       const pcClocks = await resolveLinkedClocks(getCharacterSystem(pc).clocks);
@@ -325,7 +297,7 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
         if (supplyClocks.some((existing) => existing.uuid === clk.uuid)) continue;
         supplyClocks.push({
           ...clk,
-          isCrewOwned: false,
+          hideUnlink: true,
           fromPcName: pc.name,
         });
       }
@@ -400,8 +372,6 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     }));
     const hasPendingXpEvents = computeAdvancementXp(triggers) > 0;
 
-    const isGM = game.user?.isGM === true;
-
     return {
       actor: this.actor,
       system: sys,
@@ -437,11 +407,7 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       readyToLevel: xp >= DEFAULT_CREW_XP_PER_LEVEL,
       triggers,
       hasPendingXpEvents,
-      canCreateClock: isGM || !getWorldBooleanSetting("restrictPlayerClocks"),
-      viewBoxSize: CLOCK_STYLE_CONFIG.viewBoxSize,
-      center: CLOCK_STYLE_CONFIG.center,
-      radius: CLOCK_STYLE_CONFIG.radius,
-      previewSize: CLOCK_STYLE_CONFIG.listPreviewSize,
+      ...this.prepareClockStyleContext(),
       editable: this.isEditable,
     };
   }
@@ -452,20 +418,16 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   ): Promise<void> {
     await super._onRender(context, options);
 
-    bindAutoSizeInputs(this.element, this.isEditable);
-    bindInlineClickEdits(this.element, this.isEditable, (raw, container) =>
-      container.classList.contains("crew-reputation-edit") ? formatReputationPhrase(raw) : raw,
-    );
-
-    this.element.querySelectorAll<HTMLElement>("[data-item-id]").forEach((el) => {
-      el.addEventListener("contextmenu", (ev) => {
-        ev.preventDefault();
-        const itemId = el.dataset.itemId;
-        if (itemId) this.actor.items.get(itemId)?.sheet?.render(true);
-      });
+    this.bindCommonEnhancements(this.element, {
+      bindItemContextMenu: true,
+      bindGmOfflineSelects: true,
+      formatInlineDisplay: (raw, container) =>
+        container.classList.contains("crew-reputation-edit") ? formatReputationPhrase(raw) : raw,
     });
 
     this.element.querySelectorAll<HTMLElement>("[data-zone-upgrade-id]").forEach((el) => {
+      if (el.dataset.zoneUpgradeContextBound === "true") return;
+      el.dataset.zoneUpgradeContextBound = "true";
       el.addEventListener("contextmenu", async (ev) => {
         ev.preventDefault();
         const zoneUuid = el.dataset.zoneUuid;
@@ -479,9 +441,6 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     });
 
     if (!this.isEditable) return;
-
-    bindInteractiveClockClicks(this.element);
-    bindGmOfflineSelectGuards(this.element);
 
     this.element.querySelectorAll<HTMLSelectElement>(".zone-poc-select").forEach((select) => {
       if (select.dataset.pocBound === "true") return;
@@ -502,14 +461,6 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     });
   }
 
-  override _onChangeForm(formConfig: unknown, event: Event): void {
-    const target = event.target;
-    if (target instanceof HTMLElement && !target.getAttribute("name")) {
-      return;
-    }
-    super._onChangeForm(formConfig, event);
-  }
-
   override async _onDropActor(_event: DragEvent, actor: Actor): Promise<Actor | null> {
     if (!this.isEditable || actor.uuid === this.actor.uuid) return null;
 
@@ -520,7 +471,7 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       return actor;
     }
     if (actor.type === "npc") {
-      await this.crew.linkContact(actor.uuid);
+      await this.disjunctusActor.linkContact(actor.uuid);
       return actor;
     }
     if (actor.type === "faction") {
@@ -532,7 +483,7 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       return actor;
     }
     if (actor.type === "clock") {
-      await this.crew.linkClock(actor.uuid);
+      await this.disjunctusActor.linkClock(actor.uuid);
       return actor;
     }
     return null;
@@ -553,28 +504,6 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
     ui.notifications.warn("Only Crew Abilities and Ship Upgrades can be added to a Crew sheet.");
     return null;
-  }
-
-  async _onOpenActor(_event: Event, target: HTMLElement): Promise<void> {
-    const uuid =
-      target.dataset.uuid ??
-      target.closest<HTMLElement>("[data-actor-uuid]")?.dataset.actorUuid ??
-      target.closest<HTMLElement>("[data-contact-uuid]")?.dataset.contactUuid ??
-      target.closest<HTMLElement>("[data-zone-uuid]")?.dataset.zoneUuid;
-    if (!uuid) return;
-    const doc = await fromUuid(uuid);
-    doc?.sheet?.render(true);
-  }
-
-  async _onOpenItem(_event: Event, target: HTMLElement): Promise<void> {
-    const itemId = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId;
-    this.actor.items.get(itemId ?? "")?.sheet?.render(true);
-  }
-
-  async _onDeleteItem(_event: Event, target: HTMLElement): Promise<void> {
-    if (!this.isEditable) return;
-    const itemId = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId;
-    if (itemId) await this.actor.deleteEmbeddedDocuments("Item", [itemId]);
   }
 
   async _onCreateCrewAbility(): Promise<void> {
@@ -686,20 +615,8 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
   async _onCreateLinkedClock(_event: Event, target: HTMLElement): Promise<void> {
     const category = normalizeClockCategory(target.dataset.category ?? "project");
-    const created = await createCategorizedClock(category, this.crew);
+    const created = await createCategorizedClock(category, this.disjunctusActor);
     created?.sheet?.render(true);
-  }
-
-  async _onOpenLinkedClock(_event: Event, target: HTMLElement): Promise<void> {
-    await openLinkedClockFromTarget(target);
-  }
-
-  async _onUnlinkClock(_event: Event, target: HTMLElement): Promise<void> {
-    await unlinkLinkedClockFromTarget(this.crew, target);
-  }
-
-  async _onDeleteLinkedClock(_event: Event, target: HTMLElement): Promise<void> {
-    await deleteLinkedClockFromTarget(this.crew, target);
   }
 
   async _onUnlinkCrewMember(_event: Event, target: HTMLElement): Promise<void> {
@@ -753,7 +670,7 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const rawCurrent = Number(target.dataset.standing ?? 0);
     if (!uuid) return;
     const next: Standing = rawCurrent === 0 ? 1 : rawCurrent === 1 ? -1 : 0;
-    await this.crew.setContactStanding(uuid, next);
+    await this.disjunctusActor.setContactStanding(uuid, next);
   }
 
   async _onUnlinkContact(_event: Event, target: HTMLElement): Promise<void> {
@@ -762,7 +679,7 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       target.closest<HTMLElement>("[data-contact-uuid]")?.dataset.contactUuid ??
       target.closest<HTMLElement>("[data-actor-uuid]")?.dataset.actorUuid;
     if (uuid) {
-      await this.crew.unlinkContact(uuid);
+      await this.disjunctusActor.unlinkContact(uuid);
     }
   }
 
@@ -797,22 +714,22 @@ export class CrewSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   }
 
   async _onAddXpEvent(_event: Event, target: HTMLElement): Promise<void> {
-    await handleAddXpEvent(this.crew, Number(target.dataset.index ?? -1));
+    await handleAddXpEvent(this.disjunctusActor, Number(target.dataset.index ?? -1));
   }
 
   async _onRemoveXpEvent(_event: Event, target: HTMLElement): Promise<void> {
     await handleRemoveXpEvent(
-      this.crew,
+      this.disjunctusActor,
       Number(target.dataset.triggerIndex ?? -1),
       Number(target.dataset.eventIndex ?? -1),
     );
   }
 
   async _onApplyXp(): Promise<void> {
-    await handleApplyXp(this.crew);
+    await handleApplyXp(this.disjunctusActor);
   }
 
   async _onTrain(): Promise<void> {
-    await handleTrain(this.crew);
+    await handleTrain(this.disjunctusActor);
   }
 }

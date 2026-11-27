@@ -1,23 +1,12 @@
 import { matchesActorRef, type Standing } from "../data/constants.js";
-import type { DisjunctusActor } from "../documents/actor.js";
 import { createCategorizedClock } from "../documents/clock.js";
-import { getWorldBooleanSetting } from "../logging/settings.js";
-import { CLOCK_STYLE_CONFIG } from "../logic/clocks.js";
 import { getCharacterSystem, getNpcSystem } from "../types/system.js";
+import { BaseDisjunctusActorSheet } from "./base-actor-sheet.js";
 import {
   addStringTag,
-  bindAutoSizeInputs,
-  bindInlineClickEdits,
-  bindInteractiveClockClicks,
-  deleteLinkedClockFromTarget,
-  openLinkedClockFromTarget,
   removeStringTag,
   resolveLinkedClocks,
-  unlinkLinkedClockFromTarget,
 } from "./sheet-helpers.js";
-
-const { HandlebarsApplicationMixin } = foundry.applications.api;
-const { ActorSheetV2 } = foundry.applications.sheets;
 
 /**
  * Return the Unicode triangle/rectangle symbol and CSS class for a Contact standing.
@@ -70,23 +59,18 @@ export function collectPcStandings(
  * Description, PC Standings, linked Clocks (defaulting new ones to NPC/violet), Notes,
  * Tags, and a collapsible Settings sidebar for clock folder sorting.
  */
-export class ContactSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
+export class ContactSheet extends BaseDisjunctusActorSheet {
   #settingsOpen = false;
 
-  static DEFAULT_OPTIONS = {
-    classes: ["disjunctus", "sheet", "contact"],
+  static override DEFAULT_OPTIONS: foundry.applications.api.ApplicationConfiguration = {
+    classes: ["contact"],
     position: { width: 580, height: 640 },
-    window: { resizable: true },
-    form: { submitOnChange: true, closeOnSubmit: false },
     actions: {
       toggleSettings: ContactSheet.prototype._onToggleSettings,
       openPc: ContactSheet.prototype._onOpenPc,
       addTag: ContactSheet.prototype._onAddTag,
       removeTag: ContactSheet.prototype._onRemoveTag,
       createNpcClock: ContactSheet.prototype._onCreateNpcClock,
-      openLinkedClock: ContactSheet.prototype._onOpenLinkedClock,
-      unlinkClock: ContactSheet.prototype._onUnlinkClock,
-      deleteLinkedClock: ContactSheet.prototype._onDeleteLinkedClock,
       setCohortHarm: ContactSheet.prototype._onSetCohortHarm,
       toggleCohortArmor: ContactSheet.prototype._onToggleCohortArmor,
     },
@@ -98,10 +82,6 @@ export class ContactSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       scrollable: [".sheet-body"],
     },
   };
-
-  get npc(): DisjunctusActor {
-    return this.actor as unknown as DisjunctusActor;
-  }
 
   override async _prepareContext(_options: Record<string, unknown>): Promise<Record<string, unknown>> {
     const sys = getNpcSystem(this.actor);
@@ -116,7 +96,6 @@ export class ContactSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const factionName = linkedFaction ? linkedFaction.name : sys.factionName;
 
     const linkedClocks = await resolveLinkedClocks(sys.clocks);
-    const isGM = game.user?.isGM === true;
     const factionRole = sys.factionRole.trim();
     const cohortHarmBoxes = [1, 2].map((value) => ({ value, filled: value <= sys.cohortHarm }));
 
@@ -138,12 +117,8 @@ export class ContactSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       cohortArmor: sys.cohortArmor,
       pcStandings,
       linkedClocks,
-      canCreateClock: isGM || !getWorldBooleanSetting("restrictPlayerClocks"),
       settingsOpen: this.#settingsOpen,
-      viewBoxSize: CLOCK_STYLE_CONFIG.viewBoxSize,
-      center: CLOCK_STYLE_CONFIG.center,
-      radius: CLOCK_STYLE_CONFIG.radius,
-      previewSize: CLOCK_STYLE_CONFIG.listPreviewSize,
+      ...this.prepareClockStyleContext(),
       editable: this.isEditable,
     };
   }
@@ -153,19 +128,13 @@ export class ContactSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     options: Record<string, unknown>,
   ): Promise<void> {
     await super._onRender(context, options);
-
-    bindAutoSizeInputs(this.element, this.isEditable);
-    bindInlineClickEdits(this.element, this.isEditable);
-
-    if (!this.isEditable) return;
-
-    bindInteractiveClockClicks(this.element);
+    this.bindCommonEnhancements(this.element);
   }
 
   override async _onDropActor(_event: DragEvent, actor: Actor): Promise<Actor | null> {
     if (!this.isEditable) return null;
     if (actor.type === "clock") {
-      await this.npc.linkClock(actor.uuid);
+      await this.disjunctusActor.linkClock(actor.uuid);
       return actor;
     }
     if (actor.type === "faction") {
@@ -199,20 +168,8 @@ export class ContactSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   }
 
   async _onCreateNpcClock(): Promise<void> {
-    const created = await createCategorizedClock("npc", this.npc);
+    const created = await createCategorizedClock("npc", this.disjunctusActor);
     created?.sheet?.render(true);
-  }
-
-  async _onOpenLinkedClock(_event: Event, target: HTMLElement): Promise<void> {
-    await openLinkedClockFromTarget(target);
-  }
-
-  async _onUnlinkClock(_event: Event, target: HTMLElement): Promise<void> {
-    await unlinkLinkedClockFromTarget(this.npc, target);
-  }
-
-  async _onDeleteLinkedClock(_event: Event, target: HTMLElement): Promise<void> {
-    await deleteLinkedClockFromTarget(this.npc, target);
   }
 
   async _onSetCohortHarm(_event: Event, target: HTMLElement): Promise<void> {

@@ -15,64 +15,7 @@
         {{/if}}
       </div>
 
-      <div class="zone-bars-row">
-        <div class="zone-track-group">
-          <div class="zone-track-head">
-            <span class="zone-track-label">Heat</span>
-            <span class="muted">{{heat}} / 8</span>
-          </div>
-          <div class="pip-row zone-track-pips">
-            {{#each heatBoxes}}
-              <button
-                type="button"
-                class="pip-dot heat-pip {{#if this.filled}}filled{{/if}}"
-                data-action="setZoneTrack"
-                data-field="heat"
-                data-value="{{this.value}}"
-                title="Heat {{this.value}} / 8"
-              ></button>
-            {{/each}}
-          </div>
-        </div>
-
-        <div class="zone-track-group">
-          <div class="zone-track-head">
-            <span class="zone-track-label">Wanted</span>
-            <span class="muted">{{wanted}} / 4</span>
-          </div>
-          <div class="pip-row zone-track-pips">
-            {{#each wantedBoxes}}
-              <button
-                type="button"
-                class="pip-dot wanted-pip {{#if this.filled}}filled{{/if}}"
-                data-action="setZoneTrack"
-                data-field="wanted"
-                data-value="{{this.value}}"
-                title="Wanted {{this.value}} / 4"
-              ></button>
-            {{/each}}
-          </div>
-        </div>
-      </div>
-
-      <div class="zone-track-group">
-        <div class="zone-track-head">
-          <span class="zone-track-label">Rep</span>
-          <span class="muted">{{rep}} / 6</span>
-        </div>
-        <div class="pip-row zone-track-pips">
-          {{#each repBoxes}}
-            <button
-              type="button"
-              class="pip-dot rep-pip {{#if this.filled}}filled{{/if}}"
-              data-action="setZoneTrack"
-              data-field="rep"
-              data-value="{{this.value}}"
-              title="Rep {{this.value}} / 6"
-            ></button>
-          {{/each}}
-        </div>
-      </div>
+      {{> disjunctus-zone-tracks heat=heat wanted=wanted rep=rep heatBoxes=heatBoxes wantedBoxes=wantedBoxes repBoxes=repBoxes}}
     </div>
 
     <div class="form-group">
@@ -91,22 +34,7 @@
           <h4 class="upgrade-sublabel">Unlocked</h4>
           <ul class="upgrade-list">
             {{#each unlockedUpgrades}}
-              <li class="upgrade-card unlocked" data-item-id="{{this.id}}">
-                <div class="upgrade-card-top">
-                  <div class="pip-row">
-                    {{#each this.installBoxes}}
-                      <button type="button" class="pip-dot {{#if this.filled}}filled{{/if}}" data-action="setEmbeddedUpgradePip" data-value="{{this.value}}"></button>
-                    {{/each}}
-                  </div>
-                  <a class="upgrade-title" data-action="openItem" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>
-                    {{#if this.fine}}Fine {{/if}}{{this.name}}{{#if this.selectedOptionLabel}} ({{this.selectedOptionLabel}}){{/if}}
-                  </a>
-                  <button type="button" class="subtle-x" data-action="deleteItem" title="Remove Upgrade">×</button>
-                </div>
-                {{#if this.activeEffect}}
-                  <div class="upgrade-active-effect">{{{this.activeEffect}}}</div>
-                {{/if}}
-              </li>
+              {{> disjunctus-upgrade-card item=this deleteTitle="Remove Upgrade"}}
             {{/each}}
           </ul>
         </div>
@@ -116,22 +44,7 @@
         {{#if unlockedUpgrades.length}}<h4 class="upgrade-sublabel">Available</h4>{{/if}}
         <ul class="upgrade-list">
           {{#each lockedUpgrades}}
-            <li class="upgrade-card locked" data-item-id="{{this.id}}">
-              <div class="upgrade-card-top">
-                <div class="pip-row">
-                  {{#each this.installBoxes}}
-                    <button type="button" class="pip-dot {{#if this.filled}}filled{{/if}}" data-action="setEmbeddedUpgradePip" data-value="{{this.value}}"></button>
-                  {{/each}}
-                </div>
-                <a class="upgrade-title" data-action="openItem" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>
-                  {{#if this.fine}}Fine {{/if}}{{this.name}}{{#if this.selectedOptionLabel}} ({{this.selectedOptionLabel}}){{/if}}
-                </a>
-                <button type="button" class="subtle-x" data-action="deleteItem" title="Remove Upgrade">×</button>
-              </div>
-              {{#if this.activeEffect}}
-                <div class="upgrade-active-effect">{{{this.activeEffect}}}</div>
-              {{/if}}
-            </li>
+            {{> disjunctus-upgrade-card item=this deleteTitle="Remove Upgrade"}}
           {{else}}
             {{#unless unlockedUpgrades.length}}
               <li class="muted">Drop Zone Upgrades here or click + New Upgrade.</li>
@@ -154,31 +67,7 @@
           {{/if}}
         </div>
       </header>
-      <ul class="clocks-grid">
-        {{#each linkedClocks}}
-          <li class="clock-entry" data-clock-uuid="{{this.uuid}}">
-            <div class="clock-header">
-              <a class="clock-name" data-action="openLinkedClock">{{this.name}}</a>
-              <span class="clock-counter muted">{{this.value}} / {{this.totalMax}}</span>
-              <span class="clock-controls">
-                <button type="button" class="icon-btn-subtle" data-action="unlinkClock" title="Unlink Clock"><i class="fas fa-unlink"></i></button>
-                {{#if this.isOwner}}
-                  <button type="button" class="icon-btn-subtle danger-icon" data-action="deleteLinkedClock" title="Delete Clock"><i class="fas fa-trash"></i></button>
-                {{/if}}
-              </span>
-            </div>
-            <div
-              class="clock-visuals interactive-clock {{#if this.gmOffline}}gm-offline{{/if}} clock-cat-{{this.category}}"
-              data-clock-uuid="{{this.uuid}}"
-              title="{{this.categoryLabel}} | {{#if this.gmOffline}}Requires an active GM online{{else}}Left-click: +1 | Right-click: -1{{/if}}"
-            >
-              {{> disjunctus-clock-graphic}}
-            </div>
-          </li>
-        {{else}}
-          <li class="muted">Drop Clock Actors here or click + New Clock.</li>
-        {{/each}}
-      </ul>
+      {{> disjunctus-clock-list clocks=linkedClocks emptyText="Drop Clock Actors here or click + New Clock."}}
     </div>
 
     <div class="form-group">

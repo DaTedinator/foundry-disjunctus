@@ -1,0 +1,48 @@
+{{#if zoneUuid}}
+  <li class="upgrade-card {{#if item.unlocked}}unlocked{{else}}locked{{/if}}" data-zone-uuid="{{zoneUuid}}" data-zone-upgrade-id="{{item.id}}">
+    <div class="upgrade-card-top">
+      <div class="pip-row">
+        {{#each item.installBoxes}}
+          <button
+            type="button"
+            class="pip-dot {{#if this.filled}}filled{{/if}} {{#if ../gmOffline}}gm-offline{{/if}}"
+            data-action="setZoneUpgradePip"
+            data-zone-uuid="{{../zoneUuid}}"
+            data-item-id="{{../item.id}}"
+            data-value="{{this.value}}"
+            {{#if ../gmOffline}}aria-disabled="true" title="Requires an active GM online"{{/if}}
+          ></button>
+        {{/each}}
+      </div>
+      <a
+        class="upgrade-title"
+        data-action="openZoneUpgrade"
+        data-zone-uuid="{{zoneUuid}}"
+        data-item-id="{{item.id}}"
+        {{#if item.summary}}data-tooltip-html="{{item.summary}}"{{/if}}
+      >
+        {{#if item.fine}}Fine {{/if}}{{item.name}}{{#if item.selectedOptionLabel}} ({{item.selectedOptionLabel}}){{/if}}
+      </a>
+    </div>
+    {{#if item.activeEffect}}
+      <div class="upgrade-active-effect">{{{item.activeEffect}}}</div>
+    {{/if}}
+  </li>
+{{else}}
+  <li class="upgrade-card {{#if item.unlocked}}unlocked{{else}}locked{{/if}}" data-item-id="{{item.id}}">
+    <div class="upgrade-card-top">
+      <div class="pip-row">
+        {{#each item.installBoxes}}
+          <button type="button" class="pip-dot {{#if this.filled}}filled{{/if}}" data-action="setEmbeddedUpgradePip" data-value="{{this.value}}"></button>
+        {{/each}}
+      </div>
+      <a class="upgrade-title" data-action="openItem" {{#if item.summary}}data-tooltip-html="{{item.summary}}"{{/if}}>
+        {{#if item.fine}}Fine {{/if}}{{item.name}}{{#if item.selectedOptionLabel}} ({{item.selectedOptionLabel}}){{/if}}
+      </a>
+      <button type="button" class="subtle-x" data-action="deleteItem" title="{{#if deleteTitle}}{{deleteTitle}}{{else}}Remove{{/if}}">×</button>
+    </div>
+    {{#if item.activeEffect}}
+      <div class="upgrade-active-effect">{{{item.activeEffect}}}</div>
+    {{/if}}
+  </li>
+{{/if}}

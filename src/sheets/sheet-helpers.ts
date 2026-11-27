@@ -99,6 +99,8 @@ export async function resolveLinkedClocks(clockUuids: unknown): Promise<LinkedCl
  */
 export function bindInteractiveClockClicks(root: HTMLElement): void {
   root.querySelectorAll<HTMLElement>(".interactive-clock[data-clock-uuid]").forEach((el) => {
+    if (el.dataset.clockBound === "true") return;
+    el.dataset.clockBound = "true";
     el.addEventListener("click", async () => {
       const uuid = el.dataset.clockUuid;
       const doc = uuid ? await fromUuid(uuid) : null;

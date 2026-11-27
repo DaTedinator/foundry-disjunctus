@@ -88,19 +88,7 @@
       <h3 class="section-bar-label">Factions</h3>
       <ul class="actor-link-list">
         {{#each factionRelations}}
-          <li class="actor-link-row" data-actor-uuid="{{this.uuid}}">
-            <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
-            <div class="actor-link-info">
-              <a data-action="openActor"><strong>{{this.name}}</strong></a>
-              <small class="muted">{{this.meta}}</small>
-            </div>
-            <div class="relation-status-controls">
-              <button type="button" class="icon-btn-subtle {{#if this.relationGmOffline}}gm-offline{{/if}}" data-action="adjustRelationStatus" data-delta="-1" data-status="{{this.status}}" {{#if this.relationGmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Decrease Status"{{/if}}>-</button>
-              <span class="relation-status-badge {{this.statusClass}}">{{this.statusLabel}}</span>
-              <button type="button" class="icon-btn-subtle {{#if this.relationGmOffline}}gm-offline{{/if}}" data-action="adjustRelationStatus" data-delta="1" data-status="{{this.status}}" {{#if this.relationGmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Increase Status"{{/if}}>+</button>
-            </div>
-            <button type="button" class="icon-btn-subtle {{#if this.relationGmOffline}}gm-offline{{/if}}" data-action="removeRelation" {{#if this.relationGmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Remove Relation"{{/if}}><i class="fas fa-unlink"></i></button>
-          </li>
+          {{> disjunctus-relation-row relation=this subtitle=this.meta}}
         {{else}}
           <li class="muted">Drop Faction Actors here to track Crew Standing (-3 to +3).</li>
         {{/each}}

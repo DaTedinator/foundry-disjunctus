@@ -3,7 +3,6 @@ import {
   FACTION_CATEGORY_LABELS,
   matchesActorRef,
 } from "../data/constants.js";
-import type { DisjunctusActor } from "../documents/actor.js";
 import { createCategorizedClock } from "../documents/clock.js";
 import { getClientCrossActorEditState, warnGmRequired } from "../documents/gm-queries.js";
 import {
@@ -13,22 +12,10 @@ import {
   setSymmetricFactionRelation,
   unlinkNpcFromFaction,
 } from "../documents/relationships.js";
-import { getWorldBooleanSetting } from "../logging/settings.js";
-import { CLOCK_STYLE_CONFIG } from "../logic/clocks.js";
 import { clampRelationStatus, formatRelationStatus } from "../logic/relations.js";
 import { getFactionSystem, getNpcSystem } from "../types/system.js";
-import {
-  bindAutoSizeInputs,
-  bindInlineClickEdits,
-  bindInteractiveClockClicks,
-  deleteLinkedClockFromTarget,
-  openLinkedClockFromTarget,
-  resolveLinkedClocks,
-  unlinkLinkedClockFromTarget,
-} from "./sheet-helpers.js";
-
-const { HandlebarsApplicationMixin } = foundry.applications.api;
-const { ActorSheetV2 } = foundry.applications.sheets;
+import { BaseDisjunctusActorSheet } from "./base-actor-sheet.js";
+import { resolveLinkedClocks } from "./sheet-helpers.js";
 
 interface FactionMemberView {
   readonly uuid: string;
@@ -55,23 +42,17 @@ interface FactionRelationView {
  * Parent/Children hierarchy, NPC Members & inline-editable Roles, linked Clocks,
  * and symmetric Faction/Crew relations (`-3..+3`).
  */
-export class FactionSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
-  static DEFAULT_OPTIONS = {
-    classes: ["disjunctus", "sheet", "faction"],
+export class FactionSheet extends BaseDisjunctusActorSheet {
+  static override DEFAULT_OPTIONS: foundry.applications.api.ApplicationConfiguration = {
+    classes: ["faction"],
     position: { width: 580, height: 680 },
-    window: { resizable: true },
-    form: { submitOnChange: true, closeOnSubmit: false },
     actions: {
-      openActor: FactionSheet.prototype._onOpenActor,
       clearParent: FactionSheet.prototype._onClearParent,
       unlinkChild: FactionSheet.prototype._onUnlinkChild,
       unlinkMember: FactionSheet.prototype._onUnlinkMember,
       adjustRelationStatus: FactionSheet.prototype._onAdjustRelationStatus,
       removeRelation: FactionSheet.prototype._onRemoveRelation,
       createFactionClock: FactionSheet.prototype._onCreateFactionClock,
-      openLinkedClock: FactionSheet.prototype._onOpenLinkedClock,
-      unlinkClock: FactionSheet.prototype._onUnlinkClock,
-      deleteLinkedClock: FactionSheet.prototype._onDeleteLinkedClock,
     },
   };
 
@@ -90,7 +71,7 @@ export class FactionSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       template: "systems/disjunctus/templates/faction/header.hbs",
     },
     tabs: {
-      template: "systems/disjunctus/templates/character/tabs.hbs",
+      template: "systems/disjunctus/templates/partials/sheet-tabs.hbs",
     },
     details: {
       template: "systems/disjunctus/templates/faction/details.hbs",
@@ -101,10 +82,6 @@ export class FactionSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       scrollable: [""],
     },
   };
-
-  get faction(): DisjunctusActor {
-    return this.actor as unknown as DisjunctusActor;
-  }
 
   override async _prepareContext(_options: Record<string, unknown>): Promise<Record<string, unknown>> {
     const sys = getFactionSystem(this.actor);
@@ -174,7 +151,6 @@ export class FactionSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     }
 
     const linkedClocks = await resolveLinkedClocks(sys.clocks);
-    const isGM = game.user?.isGM === true;
 
     return {
       actor: this.actor,
@@ -187,11 +163,7 @@ export class FactionSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       members,
       relations,
       linkedClocks,
-      canCreateClock: isGM || !getWorldBooleanSetting("restrictPlayerClocks"),
-      viewBoxSize: CLOCK_STYLE_CONFIG.viewBoxSize,
-      center: CLOCK_STYLE_CONFIG.center,
-      radius: CLOCK_STYLE_CONFIG.radius,
-      previewSize: CLOCK_STYLE_CONFIG.listPreviewSize,
+      ...this.prepareClockStyleContext(),
       editable: this.isEditable,
     };
   }
@@ -202,12 +174,9 @@ export class FactionSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   ): Promise<void> {
     await super._onRender(context, options);
 
-    bindAutoSizeInputs(this.element, this.isEditable);
-    bindInlineClickEdits(this.element, this.isEditable);
+    this.bindCommonEnhancements(this.element);
 
     if (!this.isEditable) return;
-
-    bindInteractiveClockClicks(this.element);
 
     this.element.querySelectorAll<HTMLInputElement>(".member-role-input").forEach((input) => {
       if (input.dataset.roleBound === "true") return;
@@ -223,19 +192,11 @@ export class FactionSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     });
   }
 
-  override _onChangeForm(formConfig: unknown, event: Event): void {
-    const target = event.target;
-    if (target instanceof HTMLElement && !target.getAttribute("name")) {
-      return;
-    }
-    super._onChangeForm(formConfig, event);
-  }
-
   override async _onDropActor(event: DragEvent, actor: Actor): Promise<Actor | null> {
     if (!this.isEditable || actor.uuid === this.actor.uuid) return null;
 
     if (actor.type === "clock") {
-      await this.faction.linkClock(actor.uuid);
+      await this.disjunctusActor.linkClock(actor.uuid);
       return actor;
     }
     if (actor.type === "npc") {
@@ -256,15 +217,6 @@ export class FactionSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       return actor;
     }
     return null;
-  }
-
-  async _onOpenActor(_event: Event, target: HTMLElement): Promise<void> {
-    const uuid =
-      target.dataset.uuid ??
-      target.closest<HTMLElement>("[data-actor-uuid]")?.dataset.actorUuid;
-    if (!uuid) return;
-    const doc = await fromUuid(uuid);
-    doc?.sheet?.render(true);
   }
 
   async _onClearParent(): Promise<void> {
@@ -328,19 +280,7 @@ export class FactionSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   }
 
   async _onCreateFactionClock(): Promise<void> {
-    const created = await createCategorizedClock("faction", this.faction);
+    const created = await createCategorizedClock("faction", this.disjunctusActor);
     created?.sheet?.render(true);
-  }
-
-  async _onOpenLinkedClock(_event: Event, target: HTMLElement): Promise<void> {
-    await openLinkedClockFromTarget(target);
-  }
-
-  async _onUnlinkClock(_event: Event, target: HTMLElement): Promise<void> {
-    await unlinkLinkedClockFromTarget(this.faction, target);
-  }
-
-  async _onDeleteLinkedClock(_event: Event, target: HTMLElement): Promise<void> {
-    await deleteLinkedClockFromTarget(this.faction, target);
   }
 }

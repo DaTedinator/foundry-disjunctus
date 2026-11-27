@@ -22,22 +22,7 @@
           </header>
           <ul class="upgrade-list">
             {{#each this.items}}
-              <li class="upgrade-card {{#if this.unlocked}}unlocked{{else}}locked{{/if}}" data-item-id="{{this.id}}">
-                <div class="upgrade-card-top">
-                  <div class="pip-row">
-                    {{#each this.installBoxes}}
-                      <button type="button" class="pip-dot {{#if this.filled}}filled{{/if}}" data-action="setEmbeddedUpgradePip" data-value="{{this.value}}"></button>
-                    {{/each}}
-                  </div>
-                  <a class="upgrade-title" data-action="openItem" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>
-                    {{#if this.fine}}Fine {{/if}}{{this.name}}{{#if this.selectedOptionLabel}} ({{this.selectedOptionLabel}}){{/if}}
-                  </a>
-                  <button type="button" class="subtle-x" data-action="deleteItem" title="Remove">×</button>
-                </div>
-                {{#if this.activeEffect}}
-                  <div class="upgrade-active-effect">{{{this.activeEffect}}}</div>
-                {{/if}}
-              </li>
+              {{> disjunctus-upgrade-card item=this deleteTitle="Remove"}}
             {{else}}
               <li class="muted">None</li>
             {{/each}}
