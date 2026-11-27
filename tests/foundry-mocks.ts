@@ -76,6 +76,9 @@ class StubDocumentSheetV2 extends StubApplicationV2 {
   get item(): unknown {
     return this.document;
   }
+  get isEditable(): boolean {
+    return Boolean((this.document as { isOwner?: boolean } | undefined)?.isOwner);
+  }
   _processFormData(
     _event: Event | null,
     _form: HTMLFormElement,

@@ -114,12 +114,14 @@ import {
   getActiveUpgradeEffect,
   isUpgradeUnlocked,
 } from "../src/logic/upgrades.js";
+import { DisjunctusRollDialog } from "../src/rolls/roll-dialog.js";
 import {
   BaseDisjunctusActorSheet,
   DISJUNCTUS_PARTIAL_TEMPLATES,
 } from "../src/sheets/base-actor-sheet.js";
 import { handleCharacterActorDrop, handleCharacterItemDrop } from "../src/sheets/character-drops.js";
 import { CharacterSheet } from "../src/sheets/character-sheet.js";
+import { ClockSheet } from "../src/sheets/clock-sheet.js";
 import { ClocksSidebarTab } from "../src/sheets/clocks-tab.js";
 import { collectPcStandings, ContactSheet } from "../src/sheets/contact-sheet.js";
 import { CrewSheet } from "../src/sheets/crew-sheet.js";
@@ -2199,4 +2201,773 @@ test("Phase 4: shared Handlebars partials & BaseDisjunctusActorSheet hierarchy",
       `${TabbedSheetCls.name} must use shared sheet-tabs partial`,
     );
   }
+});
+
+test("Phase 6: manifest, module registration, and partial loading wiring parity", () => {
+  const systemJson = JSON.parse(
+    fs.readFileSync(path.resolve("disjunctus/system.json"), "utf8"),
+  ) as {
+    esmodules: string[];
+    styles: string[];
+    languages: Array<{ lang: string; path: string }>;
+    documentTypes: { Actor: Record<string, unknown>; Item: Record<string, unknown> };
+  };
+
+  for (const esm of systemJson.esmodules) {
+    assert.ok(fs.existsSync(path.join("disjunctus", esm)), `Missing system esmodule: ${esm}`);
+  }
+  for (const css of systemJson.styles) {
+    assert.ok(fs.existsSync(path.join("disjunctus", css)), `Missing system style: ${css}`);
+  }
+  for (const lang of systemJson.languages) {
+    const langPath = path.join("disjunctus", lang.path);
+    assert.ok(fs.existsSync(langPath), `Missing language file: ${langPath}`);
+    assert.doesNotThrow(() => JSON.parse(fs.readFileSync(langPath, "utf8")));
+  }
+
+  const moduleSrc = fs.readFileSync("src/module.ts", "utf8");
+  assert.ok(
+    moduleSrc.includes("loadTemplates(DISJUNCTUS_PARTIAL_TEMPLATES)"),
+    "src/module.ts must load DISJUNCTUS_PARTIAL_TEMPLATES",
+  );
+
+  const actorModelMatch = moduleSrc.match(
+    /Object\.assign\(CONFIG\.Actor\.dataModels,\s*\{([\s\S]*?)\}\);/,
+  );
+  assert.ok(actorModelMatch?.[1], "Missing CONFIG.Actor.dataModels registration in src/module.ts");
+  const registeredActorModels = [...actorModelMatch[1].matchAll(/^\s*([a-zA-Z0-9_]+)\s*:/gm)].map(
+    (m) => m[1] ?? "",
+  );
+  assert.deepEqual(
+    registeredActorModels.sort(),
+    Object.keys(systemJson.documentTypes.Actor).sort(),
+    "CONFIG.Actor.dataModels keys must match system.json Actor types",
+  );
+
+  const itemModelMatch = moduleSrc.match(
+    /Object\.assign\(CONFIG\.Item\.dataModels,\s*\{([\s\S]*?)\}\);/,
+  );
+  assert.ok(itemModelMatch?.[1], "Missing CONFIG.Item.dataModels registration in src/module.ts");
+  const registeredItemModels = [...itemModelMatch[1].matchAll(/^\s*([a-zA-Z0-9_]+)\s*:/gm)].map(
+    (m) => m[1] ?? "",
+  );
+  assert.deepEqual(
+    registeredItemModels.sort(),
+    Object.keys(systemJson.documentTypes.Item).sort(),
+    "CONFIG.Item.dataModels keys must match system.json Item types",
+  );
+
+  const collectRegisteredSheetTypes = (kind: "Actors" | "Items"): string[] => {
+    const out: string[] = [];
+    const re = new RegExp(`${kind}\\.registerSheet\\([\\s\\S]*?types:\\s*\\[([^\\]]+)\\]`, "g");
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(moduleSrc))) {
+      for (const tm of (m[1] ?? "").matchAll(/["']([^"']+)["']/g)) {
+        out.push(tm[1] ?? "");
+      }
+    }
+    return out.sort();
+  };
+
+  assert.deepEqual(
+    collectRegisteredSheetTypes("Actors"),
+    Object.keys(systemJson.documentTypes.Actor).sort(),
+    "Actors.registerSheet types must match system.json Actor types",
+  );
+  assert.deepEqual(
+    collectRegisteredSheetTypes("Items"),
+    Object.keys(systemJson.documentTypes.Item).sort(),
+    "Items.registerSheet types must match system.json Item types",
+  );
+});
+
+test("Phase 6: template PARTS coverage, data-action <-> sheet action wiring, and chat button handlers", () => {
+  const sheetClasses = [
+    CharacterSheet,
+    ContactSheet,
+    ClockSheet,
+    FactionSheet,
+    ZoneSheet,
+    CrewSheet,
+    AbilitySheet,
+    ClassSheet,
+    GearSheet,
+    HeritageSheet,
+    SkillSheet,
+    UpgradeSheet,
+    DisjunctusRollDialog,
+  ];
+
+  const collectInheritedActions = (cls: unknown): Set<string> => {
+    const actions = new Set<string>();
+    let cur: unknown = cls;
+    while (cur && typeof cur === "function") {
+      const opts = (cur as { DEFAULT_OPTIONS?: { actions?: Record<string, unknown> } }).DEFAULT_OPTIONS;
+      if (opts?.actions) {
+        for (const key of Object.keys(opts.actions)) actions.add(key);
+      }
+      cur = Object.getPrototypeOf(cur);
+    }
+    return actions;
+  };
+
+  const upgradeCardSrc = fs.readFileSync("disjunctus/templates/partials/upgrade-card.hbs", "utf8");
+  const upgradeCardMatch = upgradeCardSrc.match(/\{\{#if zoneUuid\}\}([\s\S]*?)\{\{else\}\}([\s\S]*?)\{\{\/if\}\}/);
+  assert.ok(upgradeCardMatch?.[1] && upgradeCardMatch[2], "upgrade-card.hbs must preserve zoneUuid conditional branches");
+  const upgradeZoneBranch = upgradeCardMatch[1];
+  const upgradeEmbeddedBranch = upgradeCardMatch[2];
+
+  const collectActionsFromSrc = (src: string, visited: Set<string>): Set<string> => {
+    const actions = new Set<string>();
+    for (const m of src.matchAll(/data-action="([^"]+)"/g)) {
+      if (m[1]) actions.add(m[1]);
+    }
+    for (const m of src.matchAll(/\{\{>\s*["']?([a-zA-Z0-9_-]+)["']?([\s\S]*?)\}\}/g)) {
+      const partialName = m[1] ?? "";
+      const args = m[2] ?? "";
+      if (partialName === "disjunctus-upgrade-card") {
+        const branchSrc = /\bzoneUuid\s*=/.test(args) ? upgradeZoneBranch : upgradeEmbeddedBranch;
+        for (const bm of branchSrc.matchAll(/data-action="([^"]+)"/g)) {
+          if (bm[1]) actions.add(bm[1]);
+        }
+        continue;
+      }
+      const tplPath = DISJUNCTUS_PARTIAL_TEMPLATES[partialName as keyof typeof DISJUNCTUS_PARTIAL_TEMPLATES];
+      assert.ok(tplPath, `Unknown partial referenced: ${partialName}`);
+      const diskPath = path.normalize(tplPath.replace(/^systems\//, ""));
+      if (visited.has(diskPath)) continue;
+      visited.add(diskPath);
+      const partialSrc = fs.readFileSync(diskPath, "utf8");
+      for (const act of collectActionsFromSrc(partialSrc, visited)) {
+        actions.add(act);
+      }
+    }
+    return actions;
+  };
+
+  const builtinActions = new Set(["editImage", "tab"]);
+  const referencedTemplates = new Set<string>();
+
+  for (const SheetCls of sheetClasses) {
+    const parts = (SheetCls as { PARTS?: Record<string, { template?: string }> }).PARTS ?? {};
+    const templates = Object.values(parts).map((p) => p.template ?? "");
+    assert.ok(templates.length >= 1, `${SheetCls.name} must define PARTS templates`);
+
+    const declaredActions = collectInheritedActions(SheetCls);
+    const visitedPartials = new Set<string>();
+
+    for (const tpl of templates) {
+      assert.ok(
+        tpl.startsWith("systems/disjunctus/templates/"),
+        `${SheetCls.name}: unexpected template path ${tpl}`,
+      );
+      const diskPath = path.normalize(tpl.replace(/^systems\//, ""));
+      assert.ok(fs.existsSync(diskPath), `${SheetCls.name}: missing template ${diskPath}`);
+      referencedTemplates.add(diskPath);
+
+      const usedActions = collectActionsFromSrc(fs.readFileSync(diskPath, "utf8"), visitedPartials);
+      for (const action of usedActions) {
+        if (builtinActions.has(action)) continue;
+        assert.ok(
+          declaredActions.has(action),
+          `${SheetCls.name} (${diskPath}) references unregistered data-action="${action}"`,
+        );
+      }
+    }
+  }
+
+  const nonPartialTemplates = collectHbsTemplates("disjunctus/templates")
+    .map((p) => path.normalize(p))
+    .filter((p) => !p.startsWith(path.normalize("disjunctus/templates/partials/")));
+  for (const tplPath of nonPartialTemplates) {
+    assert.ok(
+      referencedTemplates.has(tplPath),
+      `Orphan non-partial template not referenced by any sheet PARTS: ${tplPath}`,
+    );
+  }
+
+  // Verify every chat card data-action emitted in roll-dialog.ts has a listener in module.ts
+  const rollDialogSrc = fs.readFileSync("src/rolls/roll-dialog.ts", "utf8");
+  const moduleSrc = fs.readFileSync("src/module.ts", "utf8");
+  const chatActions = [...rollDialogSrc.matchAll(/data-action="([^"]+)"/g)].map((m) => m[1] ?? "");
+  assert.deepEqual([...chatActions].sort(), [
+    "apply-push-stress",
+    "exit-temptation-trauma",
+    "grant-desperate-xp",
+  ]);
+  for (const action of chatActions) {
+    assert.ok(
+      moduleSrc.includes(`[data-action="${action}"]`),
+      `src/module.ts missing chat card click handler for data-action="${action}"`,
+    );
+  }
+});
+
+function makeMockItems<T>(items: T[]): T[] & { contents: T[] } {
+  return Object.assign([...items], { contents: items });
+}
+
+test("Phase 6: FactionSheet._prepareContext resolves hierarchy, members, relations, clocks, and GM-offline state", async () => {
+  const g = globalThis as unknown as {
+    fromUuid: (uuid: string) => Promise<unknown>;
+    game: {
+      user: { id: string; isGM: boolean; isActiveGM?: boolean; hasPermission?: (p: string) => boolean };
+      users: { activeGM: unknown };
+    };
+  };
+  const prevFromUuid = g.fromUuid;
+
+  const parentFac = { id: "pfac", uuid: "Actor.pfac", name: "Galactic Empire", type: "faction", img: "pfac.png", items: makeMockItems([]), system: {}, isOwner: false };
+  const fac1 = {
+    id: "fac1",
+    uuid: "Actor.fac1",
+    name: "Corellian Syndicate",
+    type: "faction",
+    img: "fac1.png",
+    isOwner: true,
+    items: makeMockItems([]),
+    system: {
+      tier: 3,
+      category: "criminal",
+      slug: "Smugglers",
+      parentUuid: "Actor.pfac",
+      relations: [{ actorUuid: "Actor.crew1", status: -2 }],
+      clocks: ["Actor.clk1"],
+    },
+  };
+  const childFac = {
+    id: "cfac",
+    uuid: "Actor.cfac",
+    name: "Dockside Ring",
+    type: "faction",
+    img: "cfac.png",
+    isOwner: false,
+    items: makeMockItems([]),
+    system: { tier: 1, parentUuid: "Actor.fac1" },
+  };
+  const memberNpc = {
+    id: "npc1",
+    uuid: "Actor.npc1",
+    name: "Voss",
+    type: "npc",
+    img: "npc1.png",
+    isOwner: true,
+    items: makeMockItems([]),
+    system: { slug: "Bruiser", factionUuid: "Actor.fac1", factionRole: "Enforcer" },
+  };
+  const partnerCrew = {
+    id: "crew1",
+    uuid: "Actor.crew1",
+    name: "Wayfarers",
+    type: "crew",
+    img: "crew1.png",
+    isOwner: false,
+    items: makeMockItems([]),
+    system: {},
+  };
+  const clk1 = {
+    id: "clk1",
+    uuid: "Actor.clk1",
+    name: "Expansion",
+    type: "clock",
+    isOwner: false,
+    items: makeMockItems([]),
+    system: { category: "faction", segments: 6, value: 2 },
+  };
+
+  mockState.actorStore.push(parentFac, fac1, childFac, memberNpc, partnerCrew, clk1);
+  g.fromUuid = async (uuid: string) => mockState.actorStore.find((a) => a.uuid === uuid) ?? null;
+  g.game.user.isGM = false;
+  g.game.user.isActiveGM = false;
+  g.game.users.activeGM = null;
+
+  try {
+    const sheet = new FactionSheet({ document: fac1 });
+    const ctxOffline = await sheet._prepareContext({});
+
+    assert.equal((ctxOffline.tabs as { details?: { active?: boolean } }).details?.active, true);
+    const catOpts = ctxOffline.categoryOptions as Array<{ value: string; selected: boolean }>;
+    assert.equal(catOpts.find((o) => o.selected)?.value, "criminal");
+    const tierOpts = ctxOffline.tierOptions as Array<{ value: number; selected: boolean }>;
+    assert.equal(tierOpts.find((o) => o.selected)?.value, 3);
+    assert.equal((ctxOffline.parentFaction as { uuid: string } | null)?.uuid, "Actor.pfac");
+
+    const children = ctxOffline.childFactions as Array<{ uuid: string; canEditChild: boolean }>;
+    assert.deepEqual(children.map((c) => ({ uuid: c.uuid, canEditChild: c.canEditChild })), [
+      { uuid: "Actor.cfac", canEditChild: false },
+    ]);
+
+    const members = ctxOffline.members as Array<{ uuid: string; factionRole: string; canEditNpc: boolean }>;
+    assert.deepEqual(members.map((m) => ({ uuid: m.uuid, factionRole: m.factionRole, canEditNpc: m.canEditNpc })), [
+      { uuid: "Actor.npc1", factionRole: "Enforcer", canEditNpc: true },
+    ]);
+
+    const relsOffline = ctxOffline.relations as Array<{ statusLabel: string; statusClass: string; relationGmOffline: boolean }>;
+    assert.equal(relsOffline.length, 1);
+    assert.equal(relsOffline[0]?.statusLabel, "-2");
+    assert.equal(relsOffline[0]?.statusClass, "status-neg");
+    assert.equal(relsOffline[0]?.relationGmOffline, true);
+
+    const clocksOffline = ctxOffline.linkedClocks as Array<{ uuid: string; gmOffline?: boolean }>;
+    assert.equal(clocksOffline.length, 1);
+    assert.equal(clocksOffline[0]?.gmOffline, true);
+    assert.equal(ctxOffline.editable, true);
+
+    // GM connects with QUERY_USER capability -> cross-actor controls leave gm-offline state
+    g.game.users.activeGM = { id: "gm-1" };
+    g.game.user.hasPermission = (perm: string) => perm === "QUERY_USER";
+    const ctxOnline = await sheet._prepareContext({});
+    assert.equal((ctxOnline.relations as Array<{ relationGmOffline: boolean }>)[0]?.relationGmOffline, false);
+    assert.equal((ctxOnline.linkedClocks as Array<{ gmOffline?: boolean }>)[0]?.gmOffline, false);
+  } finally {
+    g.fromUuid = prevFromUuid;
+  }
+});
+
+test("Phase 6: ZoneSheet._prepareContext builds tracks, PoC fallback, upgrade partitioning, and connections", async () => {
+  const g = globalThis as unknown as {
+    fromUuid: (uuid: string) => Promise<unknown>;
+  };
+  const prevFromUuid = g.fromUuid;
+
+  const npcInZone = {
+    id: "n1",
+    uuid: "Actor.n1",
+    name: "Mako",
+    type: "npc",
+    img: "n1.png",
+    isOwner: false,
+    items: makeMockItems([]),
+    system: { slug: "Fixer" },
+  };
+  const npcPocFallback = {
+    id: "n2",
+    uuid: "Actor.n2",
+    name: "Sera",
+    type: "npc",
+    img: "n2.png",
+    isOwner: false,
+    items: makeMockItems([]),
+    system: { slug: "Broker" },
+  };
+  const fac1 = {
+    id: "f1",
+    uuid: "Actor.f1",
+    name: "Sun Syndicate",
+    type: "faction",
+    img: "f1.png",
+    isOwner: false,
+    items: makeMockItems([]),
+    system: { tier: 4, category: "criminal" },
+  };
+  const clk1 = {
+    id: "c1",
+    uuid: "Actor.c1",
+    name: "Lockdown",
+    type: "clock",
+    isOwner: true,
+    items: makeMockItems([]),
+    system: { category: "mission-bad", segments: 4, value: 1 },
+  };
+  const crew1 = {
+    id: "crew1",
+    uuid: "Actor.crew1",
+    name: "Starlight Runners",
+    type: "crew",
+    img: "crew1.png",
+    isOwner: true,
+    items: makeMockItems([]),
+    system: { shipName: "Kestrel", zones: ["Actor.z1"] },
+  };
+  const zone1 = {
+    id: "z1",
+    uuid: "Actor.z1",
+    name: "Lower Wards",
+    type: "zone",
+    isOwner: true,
+    items: makeMockItems([
+      { id: "u1", name: "Safe House", type: "upgrade", system: { scope: "zone", boxes: 2, filledBoxes: 2 } },
+      { id: "u2", name: "Black Market", type: "upgrade", system: { scope: "zone", boxes: 3, filledBoxes: 1 } },
+      { id: "u3", name: "Laser Turret", type: "upgrade", system: { scope: "ship", boxes: 2, filledBoxes: 2 } },
+    ]),
+    system: {
+      heat: 5,
+      wanted: 2,
+      rep: 4,
+      npcs: [{ actorUuid: "Actor.n1", role: "Fixer" }],
+      pointOfContactUuid: "Actor.n2",
+      factions: ["Actor.f1"],
+      clocks: ["Actor.c1"],
+    },
+  };
+
+  mockState.actorStore.push(npcInZone, npcPocFallback, fac1, clk1, crew1, zone1);
+  g.fromUuid = async (uuid: string) => mockState.actorStore.find((a) => a.uuid === uuid) ?? null;
+
+  try {
+    const sheet = new ZoneSheet({ document: zone1 });
+    const ctx = await sheet._prepareContext({});
+
+    const heatBoxes = ctx.heatBoxes as Array<{ filled: boolean }>;
+    const wantedBoxes = ctx.wantedBoxes as Array<{ filled: boolean }>;
+    const repBoxes = ctx.repBoxes as Array<{ filled: boolean }>;
+    assert.equal(heatBoxes.length, 8);
+    assert.equal(heatBoxes.filter((b) => b.filled).length, 5);
+    assert.equal(wantedBoxes.length, 4);
+    assert.equal(wantedBoxes.filter((b) => b.filled).length, 2);
+    assert.equal(repBoxes.length, 6);
+    assert.equal(repBoxes.filter((b) => b.filled).length, 4);
+
+    assert.equal((ctx.pointOfContact as { uuid: string } | null)?.uuid, "Actor.n2");
+    const pocOptions = ctx.pocOptions as Array<{ value: string; selected: boolean }>;
+    assert.deepEqual(pocOptions.map((o) => o.value), ["", "Actor.n1", "Actor.n2"]);
+    assert.equal(pocOptions.find((o) => o.value === "Actor.n2")?.selected, true);
+
+    assert.equal((ctx.unlockedUpgrades as unknown[]).length, 1);
+    assert.equal((ctx.lockedUpgrades as unknown[]).length, 1);
+    const linkedFactions = ctx.linkedFactions as Array<{ meta: string }>;
+    assert.equal(linkedFactions.length, 1);
+    assert.ok(linkedFactions[0]?.meta.includes("Tier 4"));
+    assert.equal((ctx.linkedCrews as unknown[]).length, 1);
+    assert.equal((ctx.linkedClocks as unknown[]).length, 1);
+  } finally {
+    g.fromUuid = prevFromUuid;
+  }
+});
+
+test("Phase 6: CrewSheet._prepareContext aggregates Ship upgrades, Zones, PC Supply clocks, Cohorts/Contacts, Relations, and XP", async () => {
+  const g = globalThis as unknown as {
+    fromUuid: (uuid: string) => Promise<unknown>;
+    game: {
+      user: { id: string; isGM: boolean; isActiveGM?: boolean; hasPermission?: (p: string) => boolean };
+      users: { activeGM: unknown };
+    };
+  };
+  const prevFromUuid = g.fromUuid;
+
+  const clkSup = {
+    id: "cSup",
+    uuid: "Actor.cSup",
+    name: "Rations",
+    type: "clock",
+    isOwner: true,
+    items: makeMockItems([]),
+    system: { category: "supply", segments: 4, value: 1 },
+  };
+  const clkProj = {
+    id: "cProj",
+    uuid: "Actor.cProj",
+    name: "Transponder",
+    type: "clock",
+    isOwner: true,
+    items: makeMockItems([]),
+    system: { category: "project", segments: 6, value: 3 },
+  };
+  const clkPcSup = {
+    id: "cPcSup",
+    uuid: "Actor.cPcSup",
+    name: "Stimpacks",
+    type: "clock",
+    isOwner: true,
+    items: makeMockItems([]),
+    system: { category: "supply", segments: 4, value: 2 },
+  };
+  const clkPcProj = {
+    id: "cPcProj",
+    uuid: "Actor.cPcProj",
+    name: "Mod Rifle",
+    type: "clock",
+    isOwner: true,
+    items: makeMockItems([]),
+    system: { category: "project", segments: 6, value: 0 },
+  };
+  const pc1 = {
+    id: "pc1",
+    uuid: "Actor.pc1",
+    name: "Kael",
+    type: "character",
+    img: "pc1.png",
+    isOwner: true,
+    items: makeMockItems([
+      { id: "cls1", name: "Smuggler", type: "class", system: {} },
+      { id: "her1", name: "Corellian", type: "heritage", system: {} },
+    ]),
+    system: {
+      crewUuid: "Actor.crew1",
+      clocks: ["Actor.cSup", "Actor.cPcSup", "Actor.cPcProj"],
+    },
+  };
+  const zone1 = {
+    id: "z1",
+    uuid: "Actor.z1",
+    name: "Ord Mantell",
+    type: "zone",
+    isOwner: false,
+    items: makeMockItems([
+      { id: "zu1", name: "Fuel Cache", type: "upgrade", system: { scope: "zone", boxes: 1, filledBoxes: 1 } },
+    ]),
+    system: { location: "Mid Rim", heat: 2, wanted: 1, rep: 3, npcs: [], pointOfContactUuid: "" },
+  };
+  const coh1 = {
+    id: "coh1",
+    uuid: "Actor.coh1",
+    name: "R4-T8",
+    type: "npc",
+    img: "coh1.png",
+    isOwner: false,
+    items: makeMockItems([]),
+    system: { isCohort: true, cohortKind: "expert", cohortType: "Slicer", cohortHarm: 1, cohortArmor: true },
+  };
+  const con1 = {
+    id: "con1",
+    uuid: "Actor.con1",
+    name: "Juno",
+    type: "npc",
+    img: "con1.png",
+    isOwner: false,
+    items: makeMockItems([]),
+    system: { isCohort: false, slug: "Broker" },
+  };
+  const fac1 = {
+    id: "f1",
+    uuid: "Actor.f1",
+    name: "ISB",
+    type: "faction",
+    img: "f1.png",
+    isOwner: false,
+    items: makeMockItems([]),
+    system: { tier: 3, category: "isb" },
+  };
+  const crew1 = {
+    id: "crew1",
+    uuid: "Actor.crew1",
+    name: "Kestrel Crew",
+    type: "crew",
+    isOwner: true,
+    items: makeMockItems([
+      { id: "ca1", name: "Stuffed Packs", type: "ability", system: { crewAbility: true, summary: "Extra load" } },
+      { id: "ca2", name: "Lone Wolf", type: "ability", system: { crewAbility: false, summary: "PC only" } },
+      { id: "su1", name: "Quad Cannon", type: "upgrade", system: { scope: "ship", upgradeType: "weapon", boxes: 2, filledBoxes: 2 } },
+      { id: "su2", name: "Medbay", type: "upgrade", system: { scope: "ship", upgradeType: "room", boxes: 2, filledBoxes: 0 } },
+    ]),
+    system: {
+      reputation: "Elite",
+      tier: 2,
+      coin: 3,
+      cred: 1,
+      vault: 4,
+      bank: 2,
+      zones: ["Actor.z1"],
+      clocks: ["Actor.cSup", "Actor.cProj"],
+      contacts: [
+        { actorUuid: "Actor.coh1", standing: 0 },
+        { actorUuid: "Actor.con1", standing: 1 },
+      ],
+      relations: [{ actorUuid: "Actor.f1", status: 2 }],
+      levelUp: { level: 1, xp: 16, triggers: [] },
+    },
+  };
+
+  mockState.actorStore.push(clkSup, clkProj, clkPcSup, clkPcProj, pc1, zone1, coh1, con1, fac1, crew1);
+  g.fromUuid = async (uuid: string) => mockState.actorStore.find((a) => a.uuid === uuid) ?? null;
+  g.game.user.isGM = false;
+  g.game.user.isActiveGM = false;
+  g.game.users.activeGM = null;
+
+  try {
+    const sheet = new CrewSheet({ document: crew1 });
+    const ctxOffline = await sheet._prepareContext({});
+
+    assert.equal(ctxOffline.reputationPhrase, "An Elite Crew");
+    const coinBoxes = ctxOffline.coinBoxes as Array<{ checked: boolean }>;
+    const credBoxes = ctxOffline.credBoxes as Array<{ checked: boolean }>;
+    assert.equal(coinBoxes.length, 4);
+    assert.equal(coinBoxes.filter((b) => b.checked).length, 3);
+    assert.equal(credBoxes.length, 4);
+    assert.equal(credBoxes.filter((b) => b.checked).length, 1);
+
+    assert.equal((ctxOffline.crewAbilities as unknown[]).length, 1);
+    const shipGroups = ctxOffline.shipUpgradeGroups as Array<{ key: string; items: unknown[] }>;
+    assert.equal(shipGroups.find((grp) => grp.key === "weapon")?.items.length, 1);
+    assert.equal(shipGroups.find((grp) => grp.key === "room")?.items.length, 1);
+
+    const zones = ctxOffline.linkedZones as Array<{ zoneGmOffline: boolean; unlockedUpgrades: unknown[] }>;
+    assert.equal(zones.length, 1);
+    assert.equal(zones[0]?.zoneGmOffline, true);
+    assert.equal(zones[0]?.unlockedUpgrades.length, 1);
+
+    const supplyClocks = ctxOffline.supplyClocks as Array<{ uuid: string; hideUnlink?: boolean; fromPcName?: string }>;
+    assert.equal(supplyClocks.length, 2);
+    assert.equal(supplyClocks.find((c) => c.uuid === "Actor.cSup")?.hideUnlink, undefined);
+    const pcSupply = supplyClocks.find((c) => c.uuid === "Actor.cPcSup");
+    assert.equal(pcSupply?.hideUnlink, true);
+    assert.equal(pcSupply?.fromPcName, "Kael");
+    assert.equal((ctxOffline.projectClocks as unknown[]).length, 1);
+
+    const crewMembers = ctxOffline.crewMembers as Array<{ playbookLabel: string }>;
+    assert.equal(crewMembers.length, 1);
+    assert.equal(crewMembers[0]?.playbookLabel, "Smuggler / Corellian");
+
+    const cohorts = ctxOffline.cohorts as Array<{
+      kindLabel: string;
+      cohortGmOffline: boolean;
+      harmBoxes: Array<{ filled: boolean }>;
+    }>;
+    assert.equal(cohorts.length, 1);
+    assert.equal(cohorts[0]?.kindLabel, "Expert");
+    assert.equal(cohorts[0]?.cohortGmOffline, true);
+    assert.equal(cohorts[0]?.harmBoxes.filter((b) => b.filled).length, 1);
+
+    const contacts = ctxOffline.contacts as Array<{ standingSymbol: string }>;
+    assert.equal(contacts.length, 1);
+    assert.equal(contacts[0]?.standingSymbol, "▲");
+
+    const relations = ctxOffline.factionRelations as Array<{ statusLabel: string; relationGmOffline: boolean }>;
+    assert.equal(relations.length, 1);
+    assert.equal(relations[0]?.statusLabel, "+2");
+    assert.equal(relations[0]?.relationGmOffline, true);
+
+    assert.equal(ctxOffline.readyToLevel, true);
+    assert.equal((ctxOffline.triggers as unknown[]).length, 4);
+
+    // GM online with QUERY_USER -> cross-actor controls leave gm-offline state
+    g.game.users.activeGM = { id: "gm-1" };
+    g.game.user.hasPermission = (perm: string) => perm === "QUERY_USER";
+    const ctxOnline = await sheet._prepareContext({});
+    assert.equal((ctxOnline.linkedZones as Array<{ zoneGmOffline: boolean }>)[0]?.zoneGmOffline, false);
+    assert.equal((ctxOnline.cohorts as Array<{ cohortGmOffline: boolean }>)[0]?.cohortGmOffline, false);
+    assert.equal(
+      (ctxOnline.factionRelations as Array<{ relationGmOffline: boolean }>)[0]?.relationGmOffline,
+      false,
+    );
+  } finally {
+    g.fromUuid = prevFromUuid;
+  }
+});
+
+test("Phase 6: UpgradeSheet and AbilitySheet _prepareContext variants", async () => {
+  // UpgradeSheet: Ship Upgrade with selected option overriding base effect
+  const shipSheetSel = new UpgradeSheet({
+    document: {
+      id: "u1",
+      name: "Cannons",
+      type: "upgrade",
+      isOwner: true,
+      system: {
+        scope: "ship",
+        upgradeType: "weapon",
+        boxes: 3,
+        filledBoxes: 3,
+        effects: "Base",
+        options: [{ label: "Ion", effect: "Disable" }],
+        selectedOption: 0,
+      },
+    },
+  });
+  const ctxShipSel = await shipSheetSel._prepareContext({});
+  assert.equal(shipSheetSel.prettyType, "Ship Upgrade");
+  assert.equal(ctxShipSel.isShip, true);
+  assert.equal(ctxShipSel.isZone, false);
+  assert.equal(ctxShipSel.unlocked, true);
+  assert.equal((ctxShipSel.installBoxes as Array<{ filled: boolean }>).filter((b) => b.filled).length, 3);
+  assert.equal(ctxShipSel.noneSelected, false);
+  assert.equal(ctxShipSel.activeEffect, "Disable");
+
+  // UpgradeSheet: selectedOption -1 falls back to base effects
+  const shipSheetBase = new UpgradeSheet({
+    document: {
+      id: "u2",
+      name: "Cannons",
+      type: "upgrade",
+      isOwner: true,
+      system: {
+        scope: "ship",
+        upgradeType: "weapon",
+        boxes: 3,
+        filledBoxes: 3,
+        effects: "Base",
+        options: [{ label: "Ion", effect: "Disable" }],
+        selectedOption: -1,
+      },
+    },
+  });
+  const ctxShipBase = await shipSheetBase._prepareContext({});
+  assert.equal(ctxShipBase.noneSelected, true);
+  assert.equal(ctxShipBase.activeEffect, "Base");
+
+  // UpgradeSheet: Zone Upgrade
+  const zoneSheet = new UpgradeSheet({
+    document: {
+      id: "u3",
+      name: "Safehouse",
+      type: "upgrade",
+      isOwner: true,
+      system: { scope: "zone", boxes: 2, filledBoxes: 1 },
+    },
+  });
+  const ctxZone = await zoneSheet._prepareContext({});
+  assert.equal(zoneSheet.prettyType, "Zone Upgrade");
+  assert.equal(ctxZone.isShip, false);
+  assert.equal(ctxZone.isZone, true);
+  assert.equal(ctxZone.unlocked, false);
+
+  // AbilitySheet: Character Ability
+  const charAbSheet = new AbilitySheet({
+    document: {
+      id: "ab1",
+      name: "Cutthroat",
+      type: "ability",
+      isOwner: true,
+      system: { crewAbility: false, forcePower: false },
+    },
+  });
+  const ctxCharAb = await charAbSheet._prepareContext({});
+  assert.equal(charAbSheet.prettyType, "Ability");
+  assert.equal(ctxCharAb.isCrewAbility, false);
+  assert.equal(ctxCharAb.isForcePower, false);
+  assert.equal(
+    (ctxCharAb.abilityScopeOptions as Array<{ value: string; selected: boolean }>).find((o) => o.selected)?.value,
+    "character",
+  );
+
+  // AbilitySheet: Force Power with custom category fallback
+  const forceAbSheet = new AbilitySheet({
+    document: {
+      id: "ab2",
+      name: "Mind Trick",
+      type: "ability",
+      isOwner: true,
+      system: { crewAbility: false, forcePower: true, category: "Custom Tradition" },
+    },
+  });
+  const ctxForceAb = await forceAbSheet._prepareContext({});
+  assert.equal(forceAbSheet.prettyType, "Force Power");
+  assert.equal(ctxForceAb.isForcePower, true);
+  assert.equal(
+    (ctxForceAb.abilityScopeOptions as Array<{ value: string; selected: boolean }>).find((o) => o.selected)?.value,
+    "force",
+  );
+  assert.equal(
+    (ctxForceAb.categoryOptions as Array<{ value: string; selected: boolean }>).find((o) => o.selected)?.value,
+    "Custom Tradition",
+  );
+
+  // AbilitySheet: Crew Ability takes precedence over forcePower: true
+  const crewAbSheet = new AbilitySheet({
+    document: {
+      id: "ab3",
+      name: "Syndicate Ties",
+      type: "ability",
+      isOwner: true,
+      system: { crewAbility: true, forcePower: true },
+    },
+  });
+  const ctxCrewAb = await crewAbSheet._prepareContext({});
+  assert.equal(crewAbSheet.prettyType, "Crew Ability");
+  assert.equal(ctxCrewAb.isCrewAbility, true);
+  assert.equal(ctxCrewAb.isForcePower, false);
+  assert.equal(
+    (ctxCrewAb.abilityScopeOptions as Array<{ value: string; selected: boolean }>).find((o) => o.selected)?.value,
+    "crew",
+  );
 });
