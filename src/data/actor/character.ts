@@ -25,8 +25,6 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
       notes: new fields.HTMLField({ required: true, blank: true, initial: "" }),
       biography: new fields.HTMLField({ required: true, blank: true, initial: "" }),
 
-      classId: new fields.StringField({ required: true, blank: true, initial: "" }),
-      heritageId: new fields.StringField({ required: true, blank: true, initial: "" }),
       crewUuid: new fields.StringField({ required: true, blank: true, initial: "" }),
 
       // Controlled on the Character Settings tab; determines action pip caps and Force pip access.
@@ -62,18 +60,6 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
         value: new fields.NumberField({ required: true, integer: true, min: 0, initial: 0 }),
       }),
 
-      focus: new fields.SchemaField({
-        active: new fields.BooleanField({ required: true, initial: false }),
-        label: new fields.StringField({ required: true, blank: true, initial: "" }),
-        powerUuid: new fields.StringField({ required: true, blank: true, initial: "" }),
-      }),
-
-      concentrating: new fields.SchemaField({
-        active: new fields.BooleanField({ required: true, initial: false }),
-        label: new fields.StringField({ required: true, blank: true, initial: "" }),
-        powerUuid: new fields.StringField({ required: true, blank: true, initial: "" }),
-      }),
-
       harm: new fields.SchemaField({
         entries: new fields.ArrayField(
           new fields.SchemaField({
@@ -87,7 +73,6 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
             toughedOut: new fields.BooleanField({ required: true, initial: false }),
           }),
         ),
-        healingClockId: new fields.StringField({ required: true, blank: true, initial: "" }),
         healingValue: new fields.NumberField({ required: true, integer: true, min: 0, max: 4, initial: 0 }),
       }),
 

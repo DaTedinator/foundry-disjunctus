@@ -315,42 +315,4 @@ export class DisjunctusActor extends Actor {
       await this.update({ "system.contacts": next });
     }
   }
-
-  /**
-   * Clear Edge pool (typically at Downtime).
-   */
-  async clearEdge(): Promise<void> {
-    if (this.type !== "character") return;
-    const current = getCharacterSystem(this).edge.value;
-    await this.updateLogged("edge", `Edge cleared (${current} → 0)`, "system.edge.value", 0);
-  }
-
-  /**
-   * Sync `actor.name` with `system.trueName` or `system.alias` based on `system.useAliasAsName`,
-   * preserving both values without overwriting either.
-   */
-  async syncDisplayName(): Promise<void> {
-    if (this.type !== "character") return;
-    const sys = getCharacterSystem(this);
-    const alias = sys.alias.trim();
-    const trueName = sys.trueName.trim();
-
-    if (sys.useAliasAsName) {
-      const updates: Record<string, unknown> = {};
-      if (!trueName && this.name && this.name !== alias) {
-        updates["system.trueName"] = this.name;
-      }
-      if (alias && this.name !== alias) {
-        updates.name = alias;
-      }
-      if (Object.keys(updates).length > 0) {
-        await this.update(updates);
-      }
-      return;
-    }
-
-    if (trueName && this.name !== trueName) {
-      await this.update({ name: trueName });
-    }
-  }
 }

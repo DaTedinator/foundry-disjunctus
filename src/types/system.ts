@@ -154,20 +154,10 @@ export interface EdgeState {
 }
 
 /**
- * Active Focus or Concentrating sustained Force power metadata.
- */
-export interface SustainedPowerState {
-  readonly active: boolean;
-  readonly label: string;
-  readonly powerUuid: string;
-}
-
-/**
  * Character Harm list and healing clock progress (`0..4`).
  */
 export interface HarmState {
   readonly entries: readonly HarmEntry[];
-  readonly healingClockId: string;
   readonly healingValue: number;
 }
 
@@ -263,8 +253,6 @@ export interface CharacterSystem {
   readonly vice: string;
   readonly notes: string;
   readonly biography: string;
-  readonly classId: string;
-  readonly heritageId: string;
   readonly crewUuid: string;
   readonly forceSensitive: boolean;
   readonly autoSortClocks: boolean;
@@ -275,8 +263,6 @@ export interface CharacterSystem {
   readonly actualized: boolean;
   readonly trauma: TraumaState;
   readonly edge: EdgeState;
-  readonly focus: SustainedPowerState;
-  readonly concentrating: SustainedPowerState;
   readonly harm: HarmState;
   readonly armor: ArmorState;
   readonly load: LoadState;
@@ -755,8 +741,6 @@ export function getCharacterSystem(actor: SystemCarrier | null | undefined): Cha
   const rawStress = isRecord(sys.stress) ? sys.stress : {};
   const rawTrauma = isRecord(sys.trauma) ? sys.trauma : {};
   const rawEdge = isRecord(sys.edge) ? sys.edge : {};
-  const rawFocus = isRecord(sys.focus) ? sys.focus : {};
-  const rawConc = isRecord(sys.concentrating) ? sys.concentrating : {};
   const rawHarm = isRecord(sys.harm) ? sys.harm : {};
   const rawArmor = isRecord(sys.armor) ? sys.armor : {};
   const rawLoad = isRecord(sys.load) ? sys.load : {};
@@ -795,8 +779,6 @@ export function getCharacterSystem(actor: SystemCarrier | null | undefined): Cha
     vice: asString(sys.vice),
     notes: asString(sys.notes),
     biography: asString(sys.biography),
-    classId: asString(sys.classId),
-    heritageId: asString(sys.heritageId),
     crewUuid: asString(sys.crewUuid),
     forceSensitive: sys.forceSensitive === true,
     autoSortClocks: sys.autoSortClocks === true,
@@ -816,19 +798,8 @@ export function getCharacterSystem(actor: SystemCarrier | null | undefined): Cha
     edge: {
       value: asInt(rawEdge.value, 0, undefined, 0),
     },
-    focus: {
-      active: rawFocus.active === true,
-      label: asString(rawFocus.label),
-      powerUuid: asString(rawFocus.powerUuid),
-    },
-    concentrating: {
-      active: rawConc.active === true,
-      label: asString(rawConc.label),
-      powerUuid: asString(rawConc.powerUuid),
-    },
     harm: {
       entries: harmEntries,
-      healingClockId: asString(rawHarm.healingClockId),
       healingValue: asInt(rawHarm.healingValue, 0, 4, 0),
     },
     armor: {

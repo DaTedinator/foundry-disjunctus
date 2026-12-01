@@ -119,7 +119,6 @@ export class ClassSheet extends BaseDisjunctusItemSheet {
 
     return {
       ...this.prepareBaseContext(),
-      natureText: sys.nature.join(" & "),
       natureFirst,
       natureSecond,
       hasAnyNature,

@@ -389,7 +389,7 @@ function cloneKits(rawKits: unknown): NormalizedKit[] {
 
 /**
  * Transform expanded `FormDataExtended` submission data for an Item Document:
- * - Converts virtual `natureText` (`"A & B"`) or split `nature0`/`nature1` fields to `system.nature`.
+ * - Converts split `nature0`/`nature1` fields to `system.nature`.
  * - Converts virtual `kitName` into an immutable update on `system.kits[activeKitIndex]`.
  * - Coerces `system.load` to a finite number on `gear` items.
  * - Normalizes/switches `system.category` when `system.forcePower` toggles on `ability` items.
@@ -409,16 +409,6 @@ export function transformItemSubmitData(
   const result: Record<string, unknown> = { ...submitData };
   const sys: Record<string, unknown> = isRecord(submitData.system) ? { ...submitData.system } : {};
   let touchedSystem = isRecord(submitData.system);
-
-  if ("natureText" in result) {
-    const rawNature = result.natureText;
-    delete result.natureText;
-    sys.nature = String(rawNature ?? "")
-      .split("&")
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
-    touchedSystem = true;
-  }
 
   if ("nature0" in result || "nature1" in result) {
     const existing = Array.isArray(item.system.nature)

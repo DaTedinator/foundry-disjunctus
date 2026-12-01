@@ -275,24 +275,6 @@ export function groupShipUpgradesByType<T extends { readonly upgradeType: string
   }));
 }
 
-/**
- * Partition Zone Upgrades into unlocked (`unlocked === true`) and locked buckets.
- *
- * @param upgrades - Embedded Zone Upgrade view items.
- * @returns `{ unlocked, locked }` partition preserving item order.
- */
-export function partitionZoneUpgrades<T extends { readonly unlocked: boolean }>(
-  upgrades: ReadonlyArray<T>,
-): { readonly unlocked: T[]; readonly locked: T[] } {
-  const unlocked: T[] = [];
-  const locked: T[] = [];
-  for (const upgrade of upgrades) {
-    if (upgrade.unlocked) unlocked.push(upgrade);
-    else locked.push(upgrade);
-  }
-  return { unlocked, locked };
-}
-
 const ORDERED_ZONE_UPGRADE_GROUPS: ReadonlyArray<{
   readonly key: ZoneUpgradeType;
   readonly label: string;

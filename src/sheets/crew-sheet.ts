@@ -37,7 +37,6 @@ import {
   formatReputationPhrase,
   groupShipUpgradesByType,
   groupZoneUpgradesByType,
-  partitionZoneUpgrades,
 } from "../logic/relations.js";
 import { transformCrewSubmitData } from "../logic/sheet-submit.js";
 import { getUnlockedEnhancements, type EnhancementEntry } from "../logic/upgrades.js";
@@ -102,8 +101,6 @@ interface CrewZoneView {
   readonly repBoxes: ReadonlyArray<{ readonly value: number; readonly filled: boolean }>;
   readonly pointOfContact: { readonly uuid: string; readonly name: string } | null;
   readonly pocOptions: ReadonlyArray<{ readonly value: string; readonly label: string; readonly selected: boolean }>;
-  readonly unlockedUpgrades: readonly UpgradeView[];
-  readonly lockedUpgrades: readonly UpgradeView[];
   readonly upgradeGroups: readonly CrewZoneUpgradeGroupView[];
   readonly tutors: readonly CrewZoneTutorView[];
   readonly zoneGmOffline: boolean;
@@ -290,8 +287,6 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       const zUpgrades = zoneDoc.items
         .filter((i) => i.type === "upgrade" && getUpgradeSystem(i).scope === "zone")
         .map(buildUpgradeView);
-      const { unlocked: unlockedUpgrades, locked: lockedUpgrades } =
-        partitionZoneUpgrades(zUpgrades);
       const upgradeGroups = groupZoneUpgradesByType(zUpgrades).filter((g) => g.items.length > 0);
 
       const tutors: CrewZoneTutorView[] = [];
@@ -324,8 +319,6 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
         })),
         pointOfContact,
         pocOptions: zoneNpcOptions,
-        unlockedUpgrades,
-        lockedUpgrades,
         upgradeGroups,
         tutors,
         zoneGmOffline: getClientCrossActorEditState(zoneDoc) === "gm-offline",

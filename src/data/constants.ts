@@ -46,7 +46,6 @@ export const TRADITION_ATTRIBUTES: Record<Alignment, Record<AttributeKey, string
 
 export type TenetStatus = "intact" | "reinterpreted" | "rejected" | "replaced";
 export type AbilityType = "base" | "actualization" | "veteran" | "upgrade" | "unique";
-export type ForceDiscipline = "alter" | "control" | "sense" | "other";
 
 /**
  * Canonical category options for standard class abilities (`forcePower: false`).

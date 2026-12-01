@@ -35,7 +35,7 @@ import { ENSURE_AUTO_SORT_FOLDER_QUERY, resolveAutoContactFolder } from "./folde
 export const SYNC_FACTION_RELATION_QUERY = `${SYSTEM_ID}.syncFactionRelation` as const;
 export const UPDATE_COHORT_STATUS_QUERY = `${SYSTEM_ID}.updateCohortStatus` as const;
 export const UPDATE_ZONE_STATE_QUERY = `${SYSTEM_ID}.updateZoneState` as const;
-export const TOGGLE_ZONE_UPGRADE_PIP_QUERY = `${SYSTEM_ID}.toggleZoneUpgradePip` as const;
+export const TOGGLE_ZONE_UPGRADE_QUERY = `${SYSTEM_ID}.toggleZoneUpgrade` as const;
 export const TOGGLE_ZONE_TUTOR_QUERY = `${SYSTEM_ID}.toggleZoneTutor` as const;
 export const ADVANCE_CLOCK_QUERY = `${SYSTEM_ID}.advanceClock` as const;
 
@@ -266,10 +266,10 @@ export async function handleUpdateZoneStateQuery(
 }
 
 /**
- * GM query handler (`TOGGLE_ZONE_UPGRADE_PIP_QUERY`): toggles `unlocked` on
+ * GM query handler (`TOGGLE_ZONE_UPGRADE_QUERY`): toggles `unlocked` on
  * an embedded Zone Upgrade owned by a Zone linked to a caller-owned Crew.
  */
-export async function handleToggleZoneUpgradePipQuery(
+export async function handleToggleZoneUpgradeQuery(
   payload: unknown,
   context?: { user?: UserDocument },
 ): Promise<boolean> {
@@ -420,7 +420,7 @@ export function registerGmQueries(): void {
   CONFIG.queries[SYNC_FACTION_RELATION_QUERY] = handleSyncFactionRelationQuery;
   CONFIG.queries[UPDATE_COHORT_STATUS_QUERY] = handleUpdateCohortStatusQuery;
   CONFIG.queries[UPDATE_ZONE_STATE_QUERY] = handleUpdateZoneStateQuery;
-  CONFIG.queries[TOGGLE_ZONE_UPGRADE_PIP_QUERY] = handleToggleZoneUpgradePipQuery;
+  CONFIG.queries[TOGGLE_ZONE_UPGRADE_QUERY] = handleToggleZoneUpgradeQuery;
   CONFIG.queries[TOGGLE_ZONE_TUTOR_QUERY] = handleToggleZoneTutorQuery;
   CONFIG.queries[ADVANCE_CLOCK_QUERY] = handleAdvanceClockQuery;
   CONFIG.queries[ENSURE_AUTO_SORT_FOLDER_QUERY] = handleEnsureAutoSortFolderQuery;
@@ -492,7 +492,7 @@ export async function requestZoneUpgradeUnlocked(
     await toggleEmbeddedUpgradeUnlocked(zone, itemId);
     return true;
   }
-  const res = await dispatchGmQuery<boolean>(TOGGLE_ZONE_UPGRADE_PIP_QUERY, {
+  const res = await dispatchGmQuery<boolean>(TOGGLE_ZONE_UPGRADE_QUERY, {
     crewUuid: crew.uuid,
     zoneUuid: zone.uuid,
     itemId,

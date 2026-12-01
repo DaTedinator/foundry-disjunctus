@@ -42,7 +42,7 @@ import {
   handleEnsureAutoSortFolderQuery,
   handleSyncFactionRelationQuery,
   handleToggleZoneTutorQuery,
-  handleToggleZoneUpgradePipQuery,
+  handleToggleZoneUpgradeQuery,
   handleUpdateCohortStatusQuery,
   handleUpdateZoneStateQuery,
   requestAdvanceClock,
@@ -92,7 +92,6 @@ import {
   formatReputationPhrase,
   groupShipUpgradesByType,
   groupZoneUpgradesByType,
-  partitionZoneUpgrades,
   removeFactionRelation,
   removeZoneNpc,
   removeZoneTutor,
@@ -875,9 +874,9 @@ test("sheet submit transforms: Character, Clock, and Item forms normalize safely
   );
   assert.deepEqual(clockOut.system, { max: 12, count: 1, value: 12 });
 
-  // Item: natureText -> system.nature, kitName -> system.kits[idx], gear load coercion, forcePower category switch
+  // Item: split nature0/nature1 -> system.nature, kitName -> system.kits[idx], gear load coercion, forcePower category switch
   const classOut = transformItemSubmitData(
-    { natureText: " Bold & Daring & ", kitName: "Sniper Kit" },
+    { nature0: " Bold ", nature1: " Daring ", kitName: "Sniper Kit" },
     {
       type: "class",
       system: {
@@ -889,7 +888,8 @@ test("sheet submit transforms: Character, Clock, and Item forms normalize safely
     },
     0,
   );
-  assert.equal("natureText" in classOut, false);
+  assert.equal("nature0" in classOut, false);
+  assert.equal("nature1" in classOut, false);
   assert.equal("kitName" in classOut, false);
   assert.deepEqual((classOut.system as Record<string, unknown>).nature, ["Bold", "Daring"]);
   assert.equal(((classOut.system as Record<string, unknown>).kits as Array<{ name: string }>)[0]?.name, "Sniper Kit");
@@ -1417,13 +1417,6 @@ test("relations logic: status clamp/format, upsert/remove, parent cycles, reputa
       { key: "room", names: [] },
     ],
   );
-
-  const partitioned = partitionZoneUpgrades([
-    { name: "Hideout", unlocked: true },
-    { name: "Bikes", unlocked: false },
-  ]);
-  assert.deepEqual(partitioned.unlocked.map((u) => u.name), ["Hideout"]);
-  assert.deepEqual(partitioned.locked.map((u) => u.name), ["Bikes"]);
 });
 
 test("Milestones 3-5: ZoneData/CrewData migrateData, sheet PARTS/TABS, PC crew drop, and symmetric relations", async () => {
@@ -1950,14 +1943,14 @@ test("GM cross-actor query handlers validate activeGM, caller ownership, links, 
 
     // 4. Zone upgrade & tutor unlock: ship scope / unauthorized rejected; linked toggles boolean unlocked
     assert.equal(
-      await handleToggleZoneUpgradePipQuery(
+      await handleToggleZoneUpgradeQuery(
         { crewUuid: "Actor.crew1", zoneUuid: "Actor.zone1", itemId: "upShip" },
         { user: playerCaller },
       ),
       false,
     );
     assert.equal(
-      await handleToggleZoneUpgradePipQuery(
+      await handleToggleZoneUpgradeQuery(
         { crewUuid: "Actor.crew1", zoneUuid: "Actor.zone1", itemId: "upZone" },
         { user: playerCaller },
       ),
@@ -2801,9 +2794,10 @@ test("Phase 6: ZoneSheet._prepareContext builds tracks, PoC fallback, upgrade pa
     assert.deepEqual(pocOptions.map((o) => o.value), ["", "Actor.n1", "Actor.n2"]);
     assert.equal(pocOptions.find((o) => o.value === "Actor.n2")?.selected, true);
 
-    assert.equal((ctx.unlockedUpgrades as unknown[]).length, 1);
-    assert.equal((ctx.lockedUpgrades as unknown[]).length, 1);
-    assert.equal((ctx.zoneUpgradeGroups as Array<{ key: string; items: unknown[] }>).length, 3);
+    const zoneGroups = ctx.zoneUpgradeGroups as Array<{ key: string; items: unknown[] }>;
+    assert.equal(zoneGroups.length, 3);
+    assert.equal(zoneGroups.find((g) => g.key === "base")?.items.length, 1);
+    assert.equal(zoneGroups.find((g) => g.key === "general")?.items.length, 1);
     assert.deepEqual(
       (ctx.zoneTutors as Array<{ uuid: string; unlocked: boolean }>).map((t) => ({
         uuid: t.uuid,
@@ -2982,10 +2976,13 @@ test("Phase 6: CrewSheet._prepareContext aggregates Ship upgrades, Zones, PC Sup
     assert.equal(shipGroups.find((grp) => grp.key === "weapon")?.items.length, 1);
     assert.equal(shipGroups.find((grp) => grp.key === "room")?.items.length, 1);
 
-    const zones = ctxOffline.linkedZones as Array<{ zoneGmOffline: boolean; unlockedUpgrades: unknown[] }>;
+    const zones = ctxOffline.linkedZones as Array<{
+      zoneGmOffline: boolean;
+      upgradeGroups: Array<{ items: unknown[] }>;
+    }>;
     assert.equal(zones.length, 1);
     assert.equal(zones[0]?.zoneGmOffline, true);
-    assert.equal(zones[0]?.unlockedUpgrades.length, 1);
+    assert.equal(zones[0]?.upgradeGroups[0]?.items.length, 1);
 
     const supplyClocks = ctxOffline.supplyClocks as Array<{ uuid: string; hideUnlink?: boolean; fromPcName?: string }>;
     assert.equal(supplyClocks.length, 2);
@@ -3380,7 +3377,7 @@ test("Inline click-edit: nature0/nature1 transforms, ClassSheet nature context, 
     "systems/disjunctus/templates/partials/inline-edit.hbs",
   );
 
-  // transformItemSubmitData handles nature0/nature1 + keeps natureText backward compatible
+  // transformItemSubmitData handles nature0/nature1 cleanly
   const classDoc = { type: "class", system: { nature: ["Bold", "Reckless"] } };
   const bothPayload = transformItemSubmitData(
     { name: "Ace", nature0: " Calm ", nature1: " Focused " },
@@ -3399,9 +3396,6 @@ test("Inline click-edit: nature0/nature1 transforms, ClassSheet nature context, 
 
   const clearBoth = transformItemSubmitData({ nature0: "", nature1: " " }, classDoc, null);
   assert.deepEqual((clearBoth.system as { nature: string[] }).nature, []);
-
-  const legacyNature = transformItemSubmitData({ natureText: "Brave & Loyal" }, classDoc, null);
-  assert.deepEqual((legacyNature.system as { nature: string[] }).nature, ["Brave", "Loyal"]);
 
   // ClassSheet._prepareContext exposes natureFirst, natureSecond, and hasAnyNature cleanly
   const clsNone = new ClassSheet({

@@ -9,7 +9,6 @@ import { linkZoneToCrew, unlinkZoneFromCrew } from "../documents/relationships.j
 import {
   computeZoneHeatUpdate,
   groupZoneUpgradesByType,
-  partitionZoneUpgrades,
   removeZoneNpc,
   removeZoneTutor,
   toggleZoneTutorUnlocked,
@@ -194,8 +193,6 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
     const zoneUpgrades = this.actor.items
       .filter((i) => i.type === "upgrade" && getUpgradeSystem(i).scope === "zone")
       .map(buildUpgradeView);
-    const { unlocked: unlockedUpgrades, locked: lockedUpgrades } =
-      partitionZoneUpgrades(zoneUpgrades);
     const zoneUpgradeGroups = groupZoneUpgradesByType(zoneUpgrades);
 
     const zoneTutors: ZoneTutorView[] = [];
@@ -230,8 +227,6 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
       repBoxes,
       pointOfContact,
       pocOptions,
-      unlockedUpgrades,
-      lockedUpgrades,
       zoneUpgradeGroups,
       zoneTutors,
       linkedFactions,

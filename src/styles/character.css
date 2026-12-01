@@ -1390,14 +1390,6 @@
       display: flex;
       flex-direction: column;
       gap: 0.25rem;
-
-      .setting-field-head {
-        display: flex;
-        flex-direction: row;
-        align-items: baseline;
-        justify-content: space-between;
-        gap: 0.5rem;
-      }
     }
 
     .setting-hint {
@@ -1418,8 +1410,7 @@
   }
 }
 
-.disjunctus.sheet.character .fixed-header,
-.disjunctus-character-sheet .fixed-header {
+.disjunctus.sheet.character .fixed-header {
   display: flex;
   flex-direction: row;
   align-items: stretch;

@@ -106,7 +106,6 @@ export function mergeContactLinks(
 export type CrossActorEditState = "direct" | "gm-query" | "gm-offline";
 
 export const GM_REQUIRED_MESSAGE = "An active GM must be logged in to edit this.";
-export const GM_OFFLINE_TITLE = "Requires an active GM online";
 
 /**
  * Determine whether a control mutating `targetActor` should execute directly,

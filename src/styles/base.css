@@ -57,8 +57,7 @@
 
   .borderless-title,
   .borderless-subtitle,
-  .borderless-input,
-  .vice-line {
+  .borderless-input {
     border: none;
     background: transparent;
     box-shadow: none;
@@ -76,11 +75,6 @@
     font-size: 0.9rem;
     font-style: italic;
     color: var(--dj-text-muted);
-  }
-
-  .vice-line {
-    border-bottom: 1px solid var(--dj-border);
-    border-radius: 0;
   }
 
   .borderless-select {
@@ -230,13 +224,6 @@
         clip-path: inset(-10px -10px 0 -10px);
       }
     }
-  }
-
-  .form-grid {
-    display: grid;
-    gap: 0.5rem;
-
-    &.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 
   .sub-header {
@@ -615,7 +602,6 @@
 
 /* Uppercase Character Names Everywhere */
 .disjunctus.sheet.character .borderless-title,
-.disjunctus-character-sheet .borderless-title,
 .disjunctus-contact-sheet .borderless-title,
 .disjunctus-character-entry .entry-name,
 .disjunctus-log-group h4,
@@ -628,7 +614,6 @@
 .disjunctus.sheet.faction .window-content,
 .disjunctus.sheet.zone .window-content,
 .disjunctus.sheet.crew .window-content,
-.disjunctus-character-sheet,
 .disjunctus-clock-sheet,
 .disjunctus-contact-sheet,
 .disjunctus-item-sheet,

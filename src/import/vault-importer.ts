@@ -375,9 +375,7 @@ export async function importVaultData(): Promise<VaultImportSummary> {
         const cat =
           typeof e.system.category === "string" && e.system.category.trim()
             ? e.system.category
-            : typeof e.system.discipline === "string"
-              ? e.system.discipline
-              : "other";
+            : "other";
         return [formatFolderLabel(cat)];
       },
       "theForce",
