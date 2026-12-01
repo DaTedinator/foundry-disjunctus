@@ -9,13 +9,7 @@ export class AbilityData extends foundry.abstract.TypeDataModel {
     return {
       forcePower: new fields.BooleanField({ required: true, initial: false }),
       crewAbility: new fields.BooleanField({ required: true, initial: false }),
-      abilityType: new fields.StringField({
-        required: true,
-        initial: "base",
-        choices: ["base", "actualization", "veteran", "upgrade", "unique"],
-      }),
       category: new fields.StringField({ required: true, blank: true, initial: "" }),
-      subcategory: new fields.StringField({ required: true, blank: true, initial: "" }),
       rarity: new fields.StringField({
         required: true,
         initial: "common",

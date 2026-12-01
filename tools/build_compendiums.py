@@ -21,7 +21,6 @@ import yaml
 LOGGER = logging.getLogger("build_compendiums")
 
 VALID_ALIGNMENTS = {"light", "dark", "gray"}
-VALID_ABILITY_TYPES = {"base", "actualization", "veteran", "upgrade"}
 VALID_DISCIPLINES = {"alter", "control", "sense", "other"}
 VALID_RARITIES = {"universal", "common", "uncommon", "rare", "unusual", "unique", "special", "mythic"}
 
@@ -149,6 +148,28 @@ def markdown_to_html(text: str) -> str:
 
     flush_list()
     return "".join(blocks)
+
+
+def markdown_inline_to_html(text: str) -> str:
+    """Convert single-line Markdown bold/italic to inline HTML without `<p>` wrappers.
+
+    Falls back to `markdown_to_html` when multi-paragraph or bulleted content is present.
+
+    Args:
+        text: Cleaned Markdown string.
+
+    Returns:
+        Inline HTML string (or block HTML for multi-line lists/paragraphs).
+    """
+    if not text:
+        return ""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(lines) > 1 or any(line.startswith("- ") or line.startswith("* ") for line in lines):
+        return markdown_to_html(text)
+    line = lines[0]
+    line = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", line)
+    line = re.sub(r"\*(.+?)\*", r"<em>\1</em>", line)
+    return line
 
 
 def clean_string_list(value: Any) -> list[str]:
@@ -431,7 +452,7 @@ def parse_enhancements(raw_value: Any) -> list[dict[str, Any]]:
         if isinstance(item, dict):
             for key, val in item.items():
                 label = clean_text(key)
-                effect = markdown_to_html(clean_text(val))
+                effect = markdown_inline_to_html(clean_text(val))
                 if label or effect:
                     result.append({
                         "label": label or f"Enhancement {unnamed_counter}",
@@ -445,7 +466,7 @@ def parse_enhancements(raw_value: Any) -> list[dict[str, Any]]:
             if text:
                 result.append({
                     "label": f"Enhancement {unnamed_counter}",
-                    "effect": markdown_to_html(text),
+                    "effect": markdown_inline_to_html(text),
                     "unlocked": False,
                 })
                 unnamed_counter += 1
@@ -475,7 +496,7 @@ def parse_upgrade_options(raw_value: Any) -> list[dict[str, str]]:
         if isinstance(item, dict):
             for key, val in item.items():
                 label = clean_text(key)
-                effect = markdown_to_html(clean_text(val))
+                effect = markdown_inline_to_html(clean_text(val))
                 if label or effect:
                     result.append({
                         "label": label or f"Option {unnamed_counter}",
@@ -488,7 +509,7 @@ def parse_upgrade_options(raw_value: Any) -> list[dict[str, str]]:
             if text:
                 result.append({
                     "label": f"Option {unnamed_counter}",
-                    "effect": markdown_to_html(text),
+                    "effect": markdown_inline_to_html(text),
                 })
                 unnamed_counter += 1
     return result
@@ -602,9 +623,6 @@ def compile_vault(vault_dir: Path, out_file: Path, include_contacts: bool = Fals
             if rel_parts and rel_parts[0].lower() in {"crew abilities", "force powers"}:
                 continue
             category = normalize_ability_category(rel_parts[0]) if len(rel_parts) > 1 else ""
-            subcategory = clean_text(note.frontmatter.get("subcategory")) or (
-                normalize_ability_category(rel_parts[1]) if len(rel_parts) > 2 else ""
-            )
             known_names.add(note.name.lower())
             long_desc = clean_text(note.frontmatter.get("long_desc")) or note.body
 
@@ -616,14 +634,7 @@ def compile_vault(vault_dir: Path, out_file: Path, include_contacts: bool = Fals
                     system_data={
                         "forcePower": False,
                         "crewAbility": False,
-                        "abilityType": normalize_enum(
-                            note.frontmatter.get("ability_type"),
-                            VALID_ABILITY_TYPES,
-                            "base",
-                            str(path),
-                        ),
                         "category": category,
-                        "subcategory": subcategory,
                         "rarity": normalize_enum(
                             note.frontmatter.get("rarity"),
                             VALID_RARITIES,
@@ -652,9 +663,6 @@ def compile_vault(vault_dir: Path, out_file: Path, include_contacts: bool = Fals
             rel_parts = path.relative_to(powers_dir).parts
             raw_discipline = rel_parts[0].lower() if len(rel_parts) > 1 else "other"
             discipline = raw_discipline if raw_discipline in VALID_DISCIPLINES else "other"
-            subcategory = clean_text(note.frontmatter.get("subcategory")) or (
-                normalize_ability_category(rel_parts[1]) if len(rel_parts) > 2 else ""
-            )
             known_names.add(note.name.lower())
 
             force_powers.append(
@@ -665,14 +673,7 @@ def compile_vault(vault_dir: Path, out_file: Path, include_contacts: bool = Fals
                     system_data={
                         "forcePower": True,
                         "crewAbility": False,
-                        "abilityType": normalize_enum(
-                            note.frontmatter.get("ability_type"),
-                            VALID_ABILITY_TYPES,
-                            "base",
-                            str(path),
-                        ),
                         "category": discipline.capitalize(),
-                        "subcategory": subcategory,
                         "rarity": normalize_enum(
                             note.frontmatter.get("rarity"),
                             VALID_RARITIES,
@@ -704,14 +705,7 @@ def compile_vault(vault_dir: Path, out_file: Path, include_contacts: bool = Fals
                     system_data={
                         "forcePower": False,
                         "crewAbility": True,
-                        "abilityType": normalize_enum(
-                            note.frontmatter.get("ability_type"),
-                            VALID_ABILITY_TYPES,
-                            "base",
-                            str(path),
-                        ),
                         "category": "",
-                        "subcategory": clean_text(note.frontmatter.get("subcategory")),
                         "rarity": normalize_enum(
                             note.frontmatter.get("rarity"),
                             VALID_RARITIES,
@@ -839,7 +833,6 @@ def compile_vault(vault_dir: Path, out_file: Path, include_contacts: bool = Fals
                         "unlocked": False,
                         "fine": bool(note.frontmatter.get("fine", False)),
                         "summary": markdown_to_html(clean_text(note.frontmatter.get("summary"))),
-                        "effects": markdown_to_html(clean_text(note.frontmatter.get("effects"))),
                         "description": markdown_to_html(
                             clean_text(note.frontmatter.get("long_description")) or note.body
                         ),
@@ -875,7 +868,6 @@ def compile_vault(vault_dir: Path, out_file: Path, include_contacts: bool = Fals
                         "unlocked": False,
                         "fine": bool(note.frontmatter.get("fine", False)),
                         "summary": markdown_to_html(clean_text(note.frontmatter.get("summary"))),
-                        "effects": markdown_to_html(clean_text(note.frontmatter.get("effects"))),
                         "description": markdown_to_html(
                             clean_text(note.frontmatter.get("long_description")) or note.body
                         ),

@@ -1116,23 +1116,23 @@ test("upgrades logic: getActiveUpgradeImprovement, getActiveUpgradeEffect, getAc
     { label: "Blank", effect: "   " },
   ];
   assert.equal(
-    getActiveUpgradeEffect({ effects: "<p>Base</p>", options, selectedOption: -1 }),
+    getActiveUpgradeEffect({ summary: "<p>Base</p>", options, selectedOption: -1 }),
     "<p>Base</p>",
   );
   assert.equal(
-    getActiveUpgradeEffect({ effects: "<p>Base</p>", options, selectedOption: 0 }),
+    getActiveUpgradeEffect({ summary: "<p>Base</p>", options, selectedOption: 0 }),
     "<p>+1d engagement</p>",
   );
   assert.equal(
-    getActiveUpgradeEffect({ effects: "<p>Base</p>", options, selectedOption: 1 }),
+    getActiveUpgradeEffect({ summary: "<p>Base</p>", options, selectedOption: 1 }),
     "<p>Base</p>",
   );
   assert.equal(
-    getActiveUpgradeEffect({ effects: "<p>Base</p>", options, selectedOption: 9 }),
+    getActiveUpgradeEffect({ summary: "<p>Base</p>", options, selectedOption: 9 }),
     "<p>Base</p>",
   );
 
-  // Highest unlocked improvement tier overrides base options & base effects
+  // Highest unlocked improvement tier overrides base options & base summary
   const improvements = [
     {
       unlocked: true,
@@ -1151,7 +1151,7 @@ test("upgrades logic: getActiveUpgradeImprovement, getActiveUpgradeEffect, getAc
     effect: "<p>T1 Effect</p>",
   });
   assert.equal(
-    getActiveUpgradeEffect({ effects: "<p>Base</p>", options, selectedOption: 0, improvements }),
+    getActiveUpgradeEffect({ summary: "<p>Base</p>", options, selectedOption: 0, improvements }),
     "<p>T1 Effect</p>",
   );
   assert.equal(
@@ -1282,9 +1282,8 @@ test("actor links, drop guards, new TypeDataModels migrateData, UpgradeSheet/Abi
 
   const zonePartial = ZoneData.migrateData({ slug: "Outer Rim" });
   assert.deepEqual(zonePartial, { slug: "Outer Rim" });
-  assert.deepEqual(ZoneData.migrateData({ heat: 12, wanted: 2, rep: 9 }), {
+  assert.deepEqual(ZoneData.migrateData({ heat: 12, known: true, rep: 9 }), {
     heat: 8,
-    wanted: 2,
     known: true,
     rep: 6,
   });
@@ -1301,12 +1300,10 @@ test("actor links, drop guards, new TypeDataModels migrateData, UpgradeSheet/Abi
   const upgPartial = UpgradeData.migrateData({ fine: true });
   assert.deepEqual(upgPartial, { fine: true });
   assert.deepEqual(
-    UpgradeData.migrateData({ scope: "zone", upgradeType: "upgrade", boxes: 2, filledBoxes: 2, selectedOption: -4 }),
+    UpgradeData.migrateData({ scope: "zone", upgradeType: "upgrade", unlocked: true, selectedOption: -4 }),
     {
       scope: "zone",
       upgradeType: "general",
-      boxes: 2,
-      filledBoxes: 2,
       unlocked: true,
       selectedOption: -1,
     },
@@ -2209,7 +2206,7 @@ test("src/types/system.ts boundary accessors normalize defaults, bounds, and par
   const zone = getZoneSystem({
     system: {
       heat: 99,
-      wanted: 2,
+      known: true,
       rep: -5,
       npcs: [{ actorUuid: "Actor.n1", role: "Boss" }],
       tutors: [{ actorUuid: "Actor.t1", unlocked: true }],
@@ -2249,8 +2246,7 @@ test("src/types/system.ts boundary accessors normalize defaults, bounds, and par
   assert.equal(her.alignment, "gray");
   assert.equal(her.tenets[0]?.status, "rejected");
 
-  const ab = getAbilitySystem({ system: { abilityType: "veteran", rarity: "unknown", forcePower: true } });
-  assert.equal(ab.abilityType, "veteran");
+  const ab = getAbilitySystem({ system: { rarity: "unknown", forcePower: true } });
   assert.equal(ab.rarity, "common");
   assert.equal(ab.forcePower, true);
 
@@ -2275,10 +2271,10 @@ test("src/types/system.ts boundary accessors normalize defaults, bounds, and par
   assert.deepEqual(upg.enhancements, [{ label: "Drydock", effect: "-2 coin", unlocked: true }]);
 
   const upgInvalidType = getUpgradeSystem({
-    system: { scope: "zone", upgradeType: "weapon", boxes: 3, filledBoxes: 9 },
+    system: { scope: "zone", upgradeType: "weapon", unlocked: false },
   });
   assert.equal(upgInvalidType.upgradeType, "general");
-  assert.equal(upgInvalidType.unlocked, true);
+  assert.equal(upgInvalidType.unlocked, false);
 
   // Flags accessors
   assert.deepEqual(getDisjunctusChatFlags({ flags: { disjunctus: { desperateXpClaimed: true } } }), {
@@ -3045,7 +3041,7 @@ test("Phase 6: UpgradeSheet and AbilitySheet _prepareContext variants", async ()
         scope: "ship",
         upgradeType: "weapon",
         unlocked: true,
-        effects: "Base",
+        summary: "Base",
         options: [{ label: "Ion", effect: "Disable" }],
         selectedOption: 0,
       },
@@ -3059,7 +3055,7 @@ test("Phase 6: UpgradeSheet and AbilitySheet _prepareContext variants", async ()
   assert.equal(ctxShipSel.noneSelected, false);
   assert.equal(ctxShipSel.activeEffect, "Disable");
 
-  // UpgradeSheet: selectedOption -1 falls back to base effects
+  // UpgradeSheet: selectedOption -1 falls back to base summary
   const shipSheetBase = new UpgradeSheet({
     document: {
       id: "u2",
@@ -3070,7 +3066,7 @@ test("Phase 6: UpgradeSheet and AbilitySheet _prepareContext variants", async ()
         scope: "ship",
         upgradeType: "weapon",
         unlocked: true,
-        effects: "Base",
+        summary: "Base",
         options: [{ label: "Ion", effect: "Disable" }],
         selectedOption: -1,
       },
@@ -3339,7 +3335,6 @@ test("Phase 7: Observer sheets hide edit-only state, enrich rich text safely, an
         system: {
           scope: "ship",
           summary: "<p>Armor</p>",
-          effects: "<p></p>",
           description: '<section class="secret"><p>Secret spec</p></section>',
         },
       },
@@ -3347,7 +3342,6 @@ test("Phase 7: Observer sheets hide edit-only state, enrich rich text safely, an
     const upgCtx = await upgSheet._prepareContext({});
     assert.equal(upgCtx.editable, false);
     assert.equal((upgCtx.summaryField as RichTextFieldView).hasContent, true);
-    assert.equal((upgCtx.effectsField as RichTextFieldView).hasContent, false);
     assert.equal((upgCtx.descriptionField as RichTextFieldView).hasContent, false);
 
     const abSheet = new AbilitySheet({
@@ -3680,7 +3674,7 @@ test("Milestone A: Infamy, Heat->Known auto-flip, Tutors, Vault merge, Trauma un
     ]),
     system: {
       crewUuid: "Actor.crewT",
-      trauma: { value: 6, max: 4, conditions: ["Cold", "Haunted", "Obsessed", "Paranoid", "Soft", "Vicious"] },
+      trauma: { max: 4, conditions: ["Cold", "Haunted", "Obsessed", "Paranoid", "Soft", "Vicious"] },
       stress: { value: 0, max: 6 },
       harm: { entries: [], healingValue: 0 },
       armor: { entries: [] },
@@ -3746,4 +3740,26 @@ test("Milestone A: Infamy, Heat->Known auto-flip, Tutors, Vault merge, Trauma un
   } finally {
     g.fromUuid = prevFromUuid;
   }
+});
+
+test("Phase 1 legacy cleanup & inline HTML click-to-edit rows", () => {
+  const charSys = getCharacterSystem({
+    system: {
+      trauma: { value: 3, max: 4, conditions: ["Cold"] },
+      attributes: {
+        insight: { bonus: 1, pushBonus: 2, actions: { study: { pips: 1, visible: true } } },
+      },
+    },
+  });
+  assert.equal("value" in (charSys.trauma as unknown as Record<string, unknown>), false);
+  assert.deepEqual(charSys.trauma.conditions, ["Cold"]);
+  assert.equal("pushBonus" in (charSys.attributes.insight as unknown as Record<string, unknown>), false);
+  assert.equal(charSys.attributes.insight.bonus, 1);
+
+  const abTpl = fs.readFileSync("disjunctus/templates/items/ability-sheet.hbs", "utf8");
+  const upgTpl = fs.readFileSync("disjunctus/templates/items/upgrade-sheet.hbs", "utf8");
+  assert.equal(abTpl.includes("inline-html-row") && abTpl.includes("inline-html-editor"), true);
+  assert.equal(upgTpl.includes("inline-html-row") && upgTpl.includes("inline-html-editor"), true);
+  assert.equal(abTpl.includes("abilityType") || abTpl.includes("subcategory"), false);
+  assert.equal(upgTpl.includes("effectsField"), false);
 });

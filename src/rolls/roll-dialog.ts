@@ -20,7 +20,6 @@ interface RollStatOption {
   readonly group: "action" | "attribute" | "lifestyle";
   readonly normalPips: number;
   readonly forcePips: number;
-  readonly pushBonus: number;
 }
 
 const OUTCOME_LABELS: Record<RollOutcome, string> = {
@@ -76,14 +75,12 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
     for (const attrKey of ATTRIBUTE_KEYS) {
       const displayName = this.#actor.derived?.attributes[attrKey]?.displayName ?? attrKey;
       const rating = this.#actor.derived?.attributes[attrKey]?.rating ?? 0;
-      const pushBonus = sys.attributes[attrKey].pushBonus;
       options.push({
         value: `attr:${attrKey}`,
-        label: `${displayName} (${rating}d${pushBonus > 0 ? ` +${pushBonus} push` : ""})`,
+        label: `${displayName} (${rating}d)`,
         group: "attribute",
         normalPips: rating,
         forcePips: 0,
-        pushBonus,
       });
     }
 
@@ -100,7 +97,6 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
           group: "action",
           normalPips: pips,
           forcePips,
-          pushBonus: 0,
         });
       }
     }
@@ -112,7 +108,6 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
       group: "lifestyle",
       normalPips: lifestyle,
       forcePips: 0,
-      pushBonus: 0,
     });
 
     return options;
@@ -360,7 +355,7 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
   }
 
   async #runPushRoll(opt: RollStatOption): Promise<void> {
-    const baseDice = opt.normalPips + (opt.group === "attribute" ? opt.pushBonus : 0);
+    const baseDice = opt.normalPips;
     const pool = computeThreatDicePool(baseDice, 0, true, this.#extraDice, 0);
     const { dieResults, diceGroupsHtml } = await this.#evaluateAndFormatDice(pool.formula, false);
     const { outcome, stressCost } = evaluatePushRoll(dieResults, pool.isZeroDice);

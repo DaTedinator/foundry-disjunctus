@@ -28,6 +28,7 @@ import {
   BaseDisjunctusActorSheet,
   DISJUNCTUS_PARTIAL_TEMPLATES,
 } from "./sheets/base-actor-sheet.js";
+import { openAddTraumaDialog } from "./sheets/character-dialogs.js";
 import { CharacterSheet } from "./sheets/character-sheet.js";
 import { ClockSheet } from "./sheets/clock-sheet.js";
 import { ClocksSidebarTab } from "./sheets/clocks-tab.js";
@@ -757,6 +758,7 @@ Hooks.on("renderChatMessageHTML", (message: unknown, html: unknown) => {
       if (actor?.isOwner) {
         await actor.exitTemptationWithTrauma();
         traumaBtn.disabled = true;
+        void openAddTraumaDialog(actor);
       }
     });
   }

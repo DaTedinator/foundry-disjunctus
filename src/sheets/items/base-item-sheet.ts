@@ -7,6 +7,7 @@ import {
 } from "../../types/system.js";
 import {
   bindInlineClickEdits,
+  bindInlineHtmlRows,
   removeArrayEntry,
   resolveWorldItem,
   updateArrayEntry,
@@ -184,6 +185,7 @@ export abstract class BaseDisjunctusItemSheet extends HandlebarsApplicationMixin
   ): Promise<void> {
     await super._onRender(context, options);
     bindInlineClickEdits(this.element, this.isEditable);
+    bindInlineHtmlRows(this.element, this.isEditable);
   }
 
   override _processFormData(

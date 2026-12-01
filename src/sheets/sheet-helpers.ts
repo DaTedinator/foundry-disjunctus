@@ -390,6 +390,99 @@ export function bindInlineClickEdits(
 }
 
 /**
+ * Bind inline HTML click-to-edit behavior to `.inline-html-row` containers.
+ *
+ * Displays rendered HTML (`.inline-html-display`) by default; clicking swaps in the
+ * label `<input>` + effect `<textarea>` editor (`.inline-html-editor`). Leaving the
+ * editor collapses back to formatted HTML while letting `submitOnChange` persist changes.
+ *
+ * @param root - Rendered sheet root element.
+ * @param isEditable - Whether the sheet is currently editable by the user.
+ */
+export function bindInlineHtmlRows(root: HTMLElement, isEditable: boolean): void {
+  root.querySelectorAll<HTMLElement>(".inline-html-row").forEach((container) => {
+    container.classList.toggle("is-editable", isEditable);
+    const display = container.querySelector<HTMLElement>(".inline-html-display");
+    const editor = container.querySelector<HTMLElement>(".inline-html-editor");
+    const labelInput = container.querySelector<HTMLInputElement>(".inline-html-label");
+    const effectInput = container.querySelector<HTMLTextAreaElement>(".inline-html-effect");
+    if (!display || !editor || !labelInput || !effectInput || !isEditable) return;
+    if (container.dataset.inlineHtmlBound === "true") return;
+    container.dataset.inlineHtmlBound = "true";
+
+    let isEditing = !editor.hidden;
+    let origLabel = labelInput.value;
+    let origEffect = effectInput.value;
+
+    const renderPreview = (): void => {
+      const label = labelInput.value.trim();
+      const effect = effectInput.value.trim();
+      if (!label && !effect) {
+        display.innerHTML = `<span class="muted">Click to edit...</span>`;
+      } else if (label && effect) {
+        display.innerHTML = `<strong>${escapeHtml(label)}</strong>: ${effect}`;
+      } else if (label) {
+        display.innerHTML = `<strong>${escapeHtml(label)}</strong>`;
+      } else {
+        display.innerHTML = effect;
+      }
+    };
+
+    const activate = (): void => {
+      if (isEditing) return;
+      isEditing = true;
+      origLabel = labelInput.value;
+      origEffect = effectInput.value;
+      display.hidden = true;
+      editor.hidden = false;
+      labelInput.focus();
+      labelInput.select();
+    };
+
+    const finish = (save: boolean): void => {
+      if (!isEditing) return;
+      isEditing = false;
+      if (!save) {
+        labelInput.value = origLabel;
+        effectInput.value = origEffect;
+      }
+      renderPreview();
+      editor.hidden = true;
+      display.hidden = false;
+    };
+
+    display.addEventListener("click", activate);
+    display.addEventListener("keydown", (event: KeyboardEvent) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        activate();
+      }
+    });
+
+    const handleKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        finish(false);
+      }
+    };
+    labelInput.addEventListener("keydown", handleKey);
+    effectInput.addEventListener("keydown", handleKey);
+
+    const doneBtn = editor.querySelector<HTMLButtonElement>(".inline-html-done");
+    doneBtn?.addEventListener("click", () => {
+      finish(true);
+    });
+
+    editor.addEventListener("focusout", (event: FocusEvent) => {
+      const related = event.relatedTarget as Node | null;
+      if (related && editor.contains(related)) return;
+      finish(true);
+    });
+  });
+}
+
+/**
  * View model for an embedded Ship or Zone `upgrade` Item displayed on a sheet.
  */
 export interface UpgradeView {

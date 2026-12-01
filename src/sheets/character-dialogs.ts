@@ -104,7 +104,7 @@ export async function openEditAttributeDialog(
 }
 
 /**
- * Prompt to add or remove a Trauma condition (standard or custom) and update `trauma.value`.
+ * Prompt to add or remove a Trauma condition (standard or custom) in `trauma.conditions`.
  *
  * @param actor - Target Character Actor.
  */
@@ -153,7 +153,6 @@ export async function openAddTraumaDialog(actor: DisjunctusActor): Promise<void>
           if (!condition) return;
           const latest = getCharacterSystem(actor).trauma.conditions;
           const next = latest.filter((c) => c !== condition);
-          await actor.update({ "system.trauma.value": next.length });
           await actor.updateLogged(
             "trauma",
             `Removed Trauma: ${condition}`,
@@ -185,7 +184,6 @@ export async function openAddTraumaDialog(actor: DisjunctusActor): Promise<void>
   if (latestTrauma.includes(chosen)) return;
 
   const next = [...latestTrauma, chosen];
-  await actor.update({ "system.trauma.value": next.length });
   await actor.updateLogged("trauma", `Added Trauma: ${chosen}`, "system.trauma.conditions", next);
 }
 

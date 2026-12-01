@@ -24,7 +24,6 @@ export interface AttributeState {
   readonly customLabel?: string;
   readonly reclaimed: boolean;
   readonly bonus?: number;
-  readonly pushBonus: number;
   readonly actions: Record<string, ActionState>;
 }
 

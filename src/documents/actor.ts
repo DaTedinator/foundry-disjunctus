@@ -158,18 +158,15 @@ export class DisjunctusActor extends Actor {
   }
 
   /**
-   * Exit Temptation and increment Trauma by 1 (e.g., when using the Force while Tempted).
+   * Exit Temptation (e.g., when using the Force while Tempted) and clear Stress to 0
+   * so the player can select a new Trauma condition.
    */
   async exitTemptationWithTrauma(): Promise<void> {
     if (this.type !== "character") return;
-    const sys = getCharacterSystem(this);
-    const currentTrauma = sys.trauma.value;
-    const nextTrauma = Math.min(sys.trauma.max, currentTrauma + 1);
 
     await this.update({
       "system.tempted": false,
       "system.stress.value": 0,
-      "system.trauma.value": nextTrauma,
     });
 
     await recordSheetChange(
@@ -180,15 +177,7 @@ export class DisjunctusActor extends Actor {
       true,
       false,
     );
-    await recordSheetChange(
-      "trauma",
-      this,
-      `Trauma: ${currentTrauma} → ${nextTrauma}`,
-      "system.trauma.value",
-      currentTrauma,
-      nextTrauma,
-    );
-    ui.notifications.warn(`${this.name} exited Temptation and suffered 1 Trauma.`);
+    ui.notifications.warn(`${this.name} exited Temptation and suffers 1 Trauma — choose a condition.`);
   }
 
   /**

@@ -58,9 +58,6 @@ export class ZoneData extends foundry.abstract.TypeDataModel {
     if (source.heat !== undefined) {
       source.heat = clampInt(source.heat, 0, ZONE_MAX_HEAT);
     }
-    if (source.known === undefined && source.wanted !== undefined) {
-      source.known = Number(source.wanted) > 0;
-    }
     if (source.rep !== undefined) {
       source.rep = clampInt(source.rep, 0, ZONE_MAX_REP);
     }

@@ -58,13 +58,13 @@ export function getActiveUpgradeImprovement(
  * Precedence:
  * 1. Highest unlocked improvement tier's selected choice effect (if non-empty).
  * 2. Selected base option's `effect` (if non-empty).
- * 3. Base `effects` fallback.
+ * 3. Base `summary` fallback.
  *
- * @param upgrade - Upgrade effect, option, and improvement tier fields.
+ * @param upgrade - Upgrade summary, option, and improvement tier fields.
  * @returns Active effect string.
  */
 export function getActiveUpgradeEffect(upgrade: {
-  readonly effects?: string;
+  readonly summary?: string;
   readonly options?: readonly UpgradeOption[];
   readonly selectedOption?: number;
   readonly improvements?: readonly UpgradeImprovementTier[];
@@ -84,7 +84,7 @@ export function getActiveUpgradeEffect(upgrade: {
   if (selected && selected.effect.trim().length > 0) {
     return selected.effect;
   }
-  return upgrade.effects ?? "";
+  return upgrade.summary ?? "";
 }
 
 /**

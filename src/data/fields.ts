@@ -22,7 +22,7 @@ export function createActionField(): foundry.data.fields.SchemaField<Record<stri
  *
  * @param key - Canonical Attribute key.
  * @returns SchemaField containing `key`, `traditionLabel`, `labelMode`, `customLabel`,
- * `reclaimed`, `bonus`, `pushBonus`, and `actions`.
+ * `reclaimed`, `bonus`, and `actions`.
  */
 export function createAttributeField(
   key: AttributeKey,
@@ -47,7 +47,6 @@ export function createAttributeField(
     customLabel: new fields.StringField({ required: true, blank: true, initial: "" }),
     reclaimed: new fields.BooleanField({ required: true, initial: false }),
     bonus: new fields.NumberField({ required: true, integer: true, min: 0, max: 2, initial: 0 }),
-    pushBonus: new fields.NumberField({ required: true, integer: true, min: 0, initial: 0 }),
     actions: new fields.SchemaField(actionFields),
   });
 }

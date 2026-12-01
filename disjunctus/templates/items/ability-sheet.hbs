@@ -28,27 +28,46 @@
         </header>
         <div class="upgrade-options-list">
           {{#each enhancements}}
-            <div class="enhancement-row">
+            <div class="enhancement-row inline-html-row">
               <input
                 type="checkbox"
                 name="enhancement_unlocked_{{this.index}}"
                 {{#if this.unlocked}}checked{{/if}}
                 title="Unlocked"
               />
-              <input
-                type="text"
-                class="upgrade-option-label"
-                name="enhancement_label_{{this.index}}"
-                value="{{this.label}}"
-                placeholder="Enhancement name"
-              />
-              <input
-                type="text"
-                class="upgrade-option-effect"
-                name="enhancement_effect_{{this.index}}"
-                value="{{this.effect}}"
-                placeholder="Enhancement effect"
-              />
+              <div class="inline-html-body">
+                <div
+                  class="inline-html-display"
+                  {{#if ../editable}}role="button" tabindex="0" title="Click to edit Enhancement"{{/if}}
+                  {{#if (and ../editable (not this.label) (not this.effect))}}hidden{{/if}}
+                >
+                  {{#if (or this.label this.effect)}}
+                    {{#if this.label}}<strong>{{this.label}}</strong>{{/if}}{{#if (and this.label this.effect)}}: {{/if}}{{{this.effect}}}
+                  {{else}}
+                    <span class="muted">Click to edit...</span>
+                  {{/if}}
+                </div>
+                {{#if ../editable}}
+                  <div class="inline-html-editor" {{#unless (and (not this.label) (not this.effect))}}hidden{{/unless}}>
+                    <input
+                      type="text"
+                      class="upgrade-option-label inline-html-label"
+                      name="enhancement_label_{{this.index}}"
+                      value="{{this.label}}"
+                      placeholder="Enhancement name"
+                    />
+                    <div class="inline-html-effect-row">
+                      <textarea
+                        class="upgrade-option-effect inline-html-effect"
+                        name="enhancement_effect_{{this.index}}"
+                        rows="2"
+                        placeholder="Enhancement effect (HTML allowed)"
+                      >{{this.effect}}</textarea>
+                      <button type="button" class="icon-btn-subtle inline-html-done" title="Done editing">✓</button>
+                    </div>
+                  </div>
+                {{/if}}
+              </div>
               {{#if ../editable}}
                 <button
                   type="button"
@@ -77,13 +96,6 @@
     </div>
 
     <footer class="item-bottom-meta small-meta">
-      <label>Type
-        <select class="borderless-select" name="system.abilityType">
-          {{#each abilityTypeOptions}}
-            <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
-          {{/each}}
-        </select>
-      </label>
       {{#unless isCrewAbility}}
         <label>Category
           <select class="borderless-select" name="system.category">
@@ -92,7 +104,6 @@
             {{/each}}
           </select>
         </label>
-        <label>Subcategory <input type="text" class="borderless-subtitle" name="system.subcategory" value="{{system.subcategory}}" placeholder="—" /></label>
       {{/unless}}
       <label>Rarity
         <select class="borderless-select" name="system.rarity">

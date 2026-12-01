@@ -10,19 +10,6 @@ import { BaseDisjunctusItemSheet, type SelectOptionView } from "./base-item-shee
 
 type AbilityScope = "character" | "force" | "crew";
 
-const ABILITY_TYPES_STANDARD: ReadonlyArray<{ readonly value: string; readonly label: string }> = [
-  { value: "base", label: "Base" },
-  { value: "upgrade", label: "Upgrade" },
-  { value: "veteran", label: "Veteran" },
-  { value: "unique", label: "Unique" },
-];
-
-const ABILITY_TYPES_FORCE: ReadonlyArray<{ readonly value: string; readonly label: string }> = [
-  { value: "base", label: "Base" },
-  { value: "upgrade", label: "Upgrade" },
-  { value: "actualization", label: "Actualization" },
-];
-
 const STANDARD_RARITIES: readonly string[] = ["common", "uncommon", "rare", "unique", "special"];
 const FORCE_RARITIES: readonly string[] = ["common", "uncommon", "rare", "mythic"];
 
@@ -46,8 +33,8 @@ function buildSelectOptionsWithFallback(
 }
 
 /**
- * Item sheet for `ability` Items (Class Abilities & Force Powers) supporting
- * Force Power toggle, discipline/category, ability type, subcategory, and rarity.
+ * Item sheet for `ability` Items (Class Abilities, Force Powers, & Crew Abilities)
+ * supporting Scope, discipline/category, rarity, and additive Enhancements.
  */
 export class AbilitySheet extends BaseDisjunctusItemSheet {
   static override DEFAULT_OPTIONS: foundry.applications.api.ApplicationConfiguration = {
@@ -80,11 +67,6 @@ export class AbilitySheet extends BaseDisjunctusItemSheet {
       normalized,
       true,
     );
-  }
-
-  #buildAbilityTypeOptions(isForcePower: boolean, current: string): SelectOptionView[] {
-    const base = isForcePower ? ABILITY_TYPES_FORCE : ABILITY_TYPES_STANDARD;
-    return buildSelectOptionsWithFallback(base, current, capitalizeLabel(current));
   }
 
   #buildAbilityRarityOptions(isForcePower: boolean, current: string): SelectOptionView[] {
@@ -125,7 +107,6 @@ export class AbilitySheet extends BaseDisjunctusItemSheet {
         { value: "crew", label: "Crew Ability", selected: abilityScope === "crew" },
       ],
       categoryOptions: this.#buildCategoryOptions(isForce, sys.category),
-      abilityTypeOptions: this.#buildAbilityTypeOptions(isForce, sys.abilityType),
       abilityRarityOptions: this.#buildAbilityRarityOptions(isForce, sys.rarity),
     };
   }

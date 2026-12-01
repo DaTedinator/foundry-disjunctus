@@ -30,7 +30,6 @@ export class UpgradeData extends foundry.abstract.TypeDataModel {
       unlocked: new fields.BooleanField({ required: true, initial: false }),
       fine: new fields.BooleanField({ required: true, initial: false }),
       summary: new fields.HTMLField({ required: true, blank: true, initial: "" }),
-      effects: new fields.HTMLField({ required: true, blank: true, initial: "" }),
       description: new fields.HTMLField({ required: true, blank: true, initial: "" }),
       options: new fields.ArrayField(
         new fields.SchemaField({
@@ -67,14 +66,6 @@ export class UpgradeData extends foundry.abstract.TypeDataModel {
   }
 
   static override migrateData(source: Record<string, unknown>): Record<string, unknown> {
-    if (
-      source.unlocked === undefined &&
-      (typeof source.filledBoxes === "number" || typeof source.boxes === "number")
-    ) {
-      const boxes = Math.max(1, Number(source.boxes ?? 1));
-      const filled = Math.max(0, Number(source.filledBoxes ?? 0));
-      source.unlocked = filled >= boxes;
-    }
     if (
       source.scope === "zone" &&
       (typeof source.upgradeType !== "string" ||

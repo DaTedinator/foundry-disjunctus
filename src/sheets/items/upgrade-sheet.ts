@@ -53,7 +53,6 @@ export class UpgradeSheet extends BaseDisjunctusItemSheet {
       selectedOption,
       improvements: rawImprovements,
       enhancements: rawEnhancements,
-      effects: baseEffects,
     } = sys;
     const isShip = scope === "ship";
 
@@ -104,16 +103,14 @@ export class UpgradeSheet extends BaseDisjunctusItemSheet {
       unlocked: enh.unlocked,
     }));
 
-    const [summaryField, effectsField, descriptionField] = await Promise.all([
+    const [summaryField, descriptionField] = await Promise.all([
       enrichRichTextField(sys.summary, this.item, this.isEditable),
-      enrichRichTextField(baseEffects, this.item, this.isEditable),
       enrichRichTextField(sys.description, this.item, this.isEditable),
     ]);
 
     return {
       ...this.prepareBaseContext(),
       summaryField,
-      effectsField,
       descriptionField,
       scope,
       isShip,

@@ -51,7 +51,6 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
       actualized: new fields.BooleanField({ required: true, initial: false }),
 
       trauma: new fields.SchemaField({
-        value: new fields.NumberField({ required: true, integer: true, min: 0, initial: 0 }),
         max: new fields.NumberField({ required: true, integer: true, min: 1, initial: MAX_TRAUMA }),
         conditions: new fields.ArrayField(new fields.StringField({ blank: false })),
       }),

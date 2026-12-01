@@ -15,7 +15,6 @@ import {
   normalizeClockCategory,
   normalizeFactionCategory,
   normalizeUpgradeTypeForScope,
-  type AbilityType,
   type Alignment,
   type AttributeKey,
   type ClockCategory,
@@ -50,7 +49,6 @@ import type {
 } from "../logic/upgrades.js";
 
 export type {
-  AbilityType,
   ActionState,
   Alignment,
   AttributeKey,
@@ -138,10 +136,9 @@ export interface StressState {
 }
 
 /**
- * Character Trauma counter and unlocked condition tags.
+ * Character Trauma cap and unlocked condition tags.
  */
 export interface TraumaState {
-  readonly value: number;
   readonly max: number;
   readonly conditions: readonly string[];
 }
@@ -401,9 +398,7 @@ export interface HeritageSystem {
 export interface AbilitySystem {
   readonly forcePower: boolean;
   readonly crewAbility: boolean;
-  readonly abilityType: AbilityType;
   readonly category: string;
-  readonly subcategory: string;
   readonly rarity: Rarity;
   readonly summary: string;
   readonly longDesc: string;
@@ -445,7 +440,6 @@ export interface UpgradeSystem {
   readonly unlocked: boolean;
   readonly fine: boolean;
   readonly summary: string;
-  readonly effects: string;
   readonly description: string;
   readonly options: readonly UpgradeOption[];
   readonly selectedOption: number;
@@ -519,14 +513,6 @@ const RARITIES: readonly Rarity[] = [
   "unique",
   "special",
   "mythic",
-] as const;
-
-const ABILITY_TYPES: readonly AbilityType[] = [
-  "base",
-  "actualization",
-  "veteran",
-  "upgrade",
-  "unique",
 ] as const;
 
 const ALIGNMENTS: readonly Alignment[] = ["light", "dark", "gray"] as const;
@@ -701,7 +687,6 @@ function normalizeAttributes(raw: unknown): CharacterAttributesMap {
       customLabel: asString(rawAttr.customLabel),
       reclaimed: rawAttr.reclaimed === true,
       bonus: asInt(rawAttr.bonus, 0, 2, 0),
-      pushBonus: asInt(rawAttr.pushBonus, 0, undefined, 0),
       actions,
     };
   }
@@ -791,7 +776,6 @@ export function getCharacterSystem(actor: SystemCarrier | null | undefined): Cha
     tempted: sys.tempted === true,
     actualized: sys.actualized === true,
     trauma: {
-      value: asInt(rawTrauma.value, 0, undefined, 0),
       max: asInt(rawTrauma.max, 1, undefined, MAX_TRAUMA),
       conditions: asStringList(rawTrauma.conditions, true),
     },
@@ -921,13 +905,11 @@ export function getZoneSystem(actor: SystemCarrier | null | undefined): ZoneSyst
         }))
         .filter((e) => e.actorUuid.length > 0)
     : [];
-  const legacyKnown = sys.known === undefined && Number(sys.wanted ?? 0) > 0;
-
   return {
     slug: asString(sys.slug),
     location: asString(sys.location),
     heat: asInt(sys.heat, 0, ZONE_MAX_HEAT, 0),
-    known: sys.known === true || legacyKnown,
+    known: sys.known === true,
     rep: asInt(sys.rep, 0, ZONE_MAX_REP, 0),
     pointOfContactUuid: asString(sys.pointOfContactUuid),
     factions: asStringList(sys.factions),
@@ -1089,9 +1071,7 @@ export function getAbilitySystem(item: SystemCarrier | null | undefined): Abilit
   return {
     forcePower: sys.forcePower === true,
     crewAbility: sys.crewAbility === true,
-    abilityType: normalizeChoice(sys.abilityType, ABILITY_TYPES, "base"),
     category: asString(sys.category),
-    subcategory: asString(sys.subcategory),
     rarity: normalizeChoice(sys.rarity, RARITIES, "common"),
     summary: asString(sys.summary),
     longDesc: asString(sys.longDesc),
@@ -1147,14 +1127,6 @@ export function getSkillSystem(item: SystemCarrier | null | undefined): SkillSys
 export function getUpgradeSystem(item: SystemCarrier | null | undefined): UpgradeSystem {
   const sys = readRawSystem(item);
   const scope = normalizeChoice(sys.scope, UPGRADE_SCOPES, "ship");
-  const legacyBoxes = asInt(sys.boxes, 1, 6, 1);
-  const legacyFilled = asInt(sys.filledBoxes, 0, legacyBoxes, 0);
-  const unlocked =
-    typeof sys.unlocked === "boolean"
-      ? sys.unlocked
-      : typeof sys.filledBoxes === "number" || typeof sys.boxes === "number"
-        ? legacyFilled >= legacyBoxes
-        : false;
   const options = normalizeUpgradeOptions(sys.options);
   const rawSel = Number(sys.selectedOption ?? -1);
   const selectedOption =
@@ -1165,10 +1137,9 @@ export function getUpgradeSystem(item: SystemCarrier | null | undefined): Upgrad
   return {
     scope,
     upgradeType: normalizeUpgradeTypeForScope(scope, sys.upgradeType),
-    unlocked,
+    unlocked: sys.unlocked === true,
     fine: sys.fine === true,
     summary: asString(sys.summary),
-    effects: asString(sys.effects),
     description: asString(sys.description),
     options,
     selectedOption,
