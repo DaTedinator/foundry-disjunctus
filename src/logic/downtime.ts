@@ -281,3 +281,16 @@ export function pickRandomContactsByTags(
 
   return picked;
 }
+
+/**
+ * Adjust a Character or Crew's XP total by a signed integer `delta`, clamped cleanly at `>= 0`.
+ *
+ * @param currentXp - Current XP value.
+ * @param delta - Positive award or negative adjustment.
+ * @returns Non-negative integer XP total.
+ */
+export function computeAdjustedXp(currentXp: number, delta: number): number {
+  const base = Number.isFinite(currentXp) ? Math.max(0, Math.trunc(currentXp)) : 0;
+  if (!Number.isFinite(delta)) return base;
+  return Math.max(0, base + Math.trunc(delta));
+}

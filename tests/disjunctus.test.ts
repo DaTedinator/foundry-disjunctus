@@ -75,6 +75,7 @@ import {
 } from "../src/logic/clocks.js";
 import {
   applyRecoveryOutcome,
+  computeAdjustedXp,
   computeAdvancementXp,
   computeCoinPayment,
   computeIndulgeVice,
@@ -165,6 +166,7 @@ import { ClocksSidebarTab } from "../src/sheets/clocks-tab.js";
 import { collectPcStandings, ContactSheet } from "../src/sheets/contact-sheet.js";
 import { CrewSheet } from "../src/sheets/crew-sheet.js";
 import { shouldRefreshDirectoriesOnUpdate } from "../src/sheets/directory-meta.js";
+import { openGrantXpDialog } from "../src/sheets/downtime-dialogs.js";
 import { EventWindow } from "../src/sheets/event-window.js";
 import { FactionSheet } from "../src/sheets/faction-sheet.js";
 import { AbilitySheet } from "../src/sheets/items/ability-sheet.js";
@@ -4189,5 +4191,77 @@ test("Milestone B: ClockSheet GM-only completionEvent, EventWindow context, and 
     assert.equal(clockDoc.system.completionTriggered, false);
   } finally {
     (g.game as { users: unknown }).users = prevUsers;
+  }
+});
+
+test("GM-only Award XP: computeAdjustedXp, template guards, and non-GM dialog guard", async () => {
+  mockState.reset();
+  assert.equal(computeAdjustedXp(5, 3), 8);
+  assert.equal(computeAdjustedXp(2, -5), 0);
+  assert.equal(computeAdjustedXp(4, Number.NaN), 4);
+
+  const g = globalThis as Record<string, unknown>;
+  const gmUser = { id: "gm-1", isGM: true, isActiveGM: true };
+  const playerUser = { id: "player-1", isGM: false, isActiveGM: false };
+  const api = (g.foundry as { applications: { api: { DialogV2: { wait: (...args: unknown[]) => Promise<unknown> } } } }).applications.api;
+  const origWait = api.DialogV2.wait;
+  let dialogCalled = 0;
+  let updateCalled = 0;
+
+  try {
+    const ownedPc = {
+      id: "pc-xp",
+      uuid: "Actor.pc-xp",
+      name: "Vex",
+      type: "character",
+      isOwner: true,
+      items: { contents: [], filter: () => [] },
+      system: {
+        levelUp: { level: 1, xp: 3, pendingDraws: 0, triggers: [] },
+        attributes: {},
+      },
+      async update() {
+        updateCalled += 1;
+        return this;
+      },
+    };
+
+    // Non-GM owner cannot trigger openGrantXpDialog and sees isGM: false
+    (g.game as { user: unknown }).user = playerUser;
+    api.DialogV2.wait = async () => {
+      dialogCalled += 1;
+      return { delta: 5, reason: "" };
+    };
+    await openGrantXpDialog(ownedPc as unknown as never);
+    assert.equal(dialogCalled, 0);
+    assert.equal(updateCalled, 0);
+
+    const playerCharSheet = new CharacterSheet({ document: ownedPc });
+    const playerCtx = await playerCharSheet._prepareContext({});
+    assert.equal(playerCtx.isGM, false);
+
+    (g.game as { user: unknown }).user = gmUser;
+    const gmCharSheet = new CharacterSheet({ document: ownedPc });
+    const gmCtx = await gmCharSheet._prepareContext({});
+    assert.equal(gmCtx.isGM, true);
+
+    await openGrantXpDialog(ownedPc as unknown as never);
+    assert.equal(dialogCalled, 1);
+    assert.equal(updateCalled, 1);
+
+    // Templates wrap grantXp inside {{#if isGM}}
+    for (const relPath of [
+      "disjunctus/templates/character/header.hbs",
+      "disjunctus/templates/character/downtime.hbs",
+      "disjunctus/templates/crew/advancement.hbs",
+    ]) {
+      const tpl = fs.readFileSync(relPath, "utf8");
+      const idx = tpl.indexOf('data-action="grantXp"');
+      assert.ok(idx >= 0, `${relPath} must render grantXp action`);
+      const before = tpl.slice(0, idx);
+      assert.ok(before.includes("{{#if isGM}}"), `${relPath} must guard grantXp inside {{#if isGM}}`);
+    }
+  } finally {
+    api.DialogV2.wait = origWait;
   }
 });

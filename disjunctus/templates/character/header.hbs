@@ -104,6 +104,9 @@
         {{#if forceSensitive}}
           <button type="button" data-action="darkSideCheck" title="Dark Side Act Check"><i class="fas fa-skull"></i></button>
         {{/if}}
+        {{#if isGM}}
+          <button type="button" class="gm-xp-header-btn" data-action="grantXp" title="Award XP (GM)">+XP</button>
+        {{/if}}
       </div>
     {{/if}}
   </header>

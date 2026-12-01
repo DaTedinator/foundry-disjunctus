@@ -55,7 +55,7 @@ import {
 } from "./character-downtime.js";
 import { handleCharacterActorDrop, handleCharacterItemDrop } from "./character-drops.js";
 import { getStandingDisplay } from "./contact-sheet.js";
-import { openFlashbackDialog, openInvokeDialog } from "./downtime-dialogs.js";
+import { openFlashbackDialog, openGrantXpDialog, openInvokeDialog } from "./downtime-dialogs.js";
 import { openEventBuilderDialog } from "./event-dialogs.js";
 import { EventWindow } from "./event-window.js";
 import {
@@ -121,6 +121,7 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       train: CharacterSheet.prototype._onTrain,
       openPendingEvents: CharacterSheet.prototype._onOpenPendingEvents,
       createAdHocEvent: CharacterSheet.prototype._onCreateAdHocEvent,
+      grantXp: CharacterSheet.prototype._onGrantXp,
       addXpEvent: CharacterSheet.prototype._onAddXpEvent,
       removeXpEvent: CharacterSheet.prototype._onRemoveXpEvent,
       applyXp: CharacterSheet.prototype._onApplyXp,
@@ -951,6 +952,11 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
     if (this.actor.isOwner) {
       await EventWindow.openForActor(this.disjunctusActor);
     }
+  }
+
+  async _onGrantXp(): Promise<void> {
+    if (game.user?.isGM !== true) return;
+    await openGrantXpDialog(this.disjunctusActor);
   }
 
   async _onAddXpEvent(_event: Event, target: HTMLElement): Promise<void> {

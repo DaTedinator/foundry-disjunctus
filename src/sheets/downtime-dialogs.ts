@@ -12,6 +12,7 @@ import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
 import type { ClockViewData } from "../logic/clocks.js";
 import {
   applyRecoveryOutcome,
+  computeAdjustedXp,
   computeCoinPayment,
   computeRecoveryPreview,
   computeWorkProjectTicks,
@@ -641,5 +642,95 @@ export async function openXpTriggerEventDialog(
     "xp",
     actor,
     `XP Trigger (#${triggerIndex + 1}): ${escapeHtml(eventText)}`,
+  );
+}
+
+/**
+ * Prompt the GM to award or adjust XP directly on a Character or Crew Actor.
+ * Strictly guarded so non-GM clients cannot invoke it.
+ *
+ * @param actor - Target Character or Crew Actor.
+ */
+export async function openGrantXpDialog(actor: DisjunctusActor): Promise<void> {
+  if (game.user?.isGM !== true) return;
+
+  const { xp: currentXp } = getAdvancementSystem(actor);
+  const presets = [1, 2, 4, 6];
+  const presetsHtml = presets
+    .map(
+      (val) =>
+        `<button type="button" class="gm-xp-preset-btn" data-xp-preset="${val}">+${val}</button>`,
+    )
+    .join("");
+
+  const content = `
+    <form class="disjunctus-roll-dialog">
+      <p><strong>${escapeHtml(actor.name)}</strong> — Current XP: <strong>${currentXp}</strong></p>
+      <div class="form-group">
+        <label>Quick Presets</label>
+        <div class="gm-xp-presets">${presetsHtml}</div>
+      </div>
+      <div class="form-group">
+        <label>XP Amount</label>
+        <input type="number" name="amount" value="1" step="1" />
+      </div>
+      <div class="form-group">
+        <label>Reason (Optional)</label>
+        <input type="text" name="reason" placeholder="e.g., Great RP, Quest milestone..." />
+      </div>
+    </form>
+  `;
+
+  interface GrantXpResult {
+    readonly delta: number;
+    readonly reason: string;
+  }
+
+  const result = (await foundry.applications.api.DialogV2.wait({
+    window: { title: `Award XP: ${actor.name}` },
+    content,
+    render: (_ev, dialog) => {
+      const amountInput = dialog.element.querySelector<HTMLInputElement>('input[name="amount"]');
+      dialog.element.querySelectorAll<HTMLButtonElement>("[data-xp-preset]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          if (!amountInput) return;
+          amountInput.value = btn.dataset.xpPreset ?? "1";
+          amountInput.focus();
+        });
+      });
+    },
+    buttons: [
+      {
+        action: "award",
+        label: "Award XP",
+        default: true,
+        callback: (_ev, _btn, dialog): GrantXpResult | null => {
+          const rawAmount = Number(
+            dialog.element.querySelector<HTMLInputElement>('input[name="amount"]')?.value ?? "0",
+          );
+          if (!Number.isFinite(rawAmount) || Math.trunc(rawAmount) === 0) return null;
+          const reason =
+            dialog.element.querySelector<HTMLInputElement>('input[name="reason"]')?.value.trim() ??
+            "";
+          return { delta: Math.trunc(rawAmount), reason };
+        },
+      },
+      { action: "cancel", label: "Cancel" },
+    ],
+    rejectClose: false,
+  })) as GrantXpResult | string | null;
+
+  if (!result || typeof result !== "object") return;
+
+  const nextXp = computeAdjustedXp(currentXp, result.delta);
+  await actor.update({ "system.levelUp.xp": nextXp });
+
+  const actionLabel =
+    result.delta > 0 ? `GM awarded +${result.delta} XP` : `GM adjusted XP by ${result.delta}`;
+  const reasonSuffix = result.reason ? ` — ${escapeHtml(result.reason)}` : "";
+  await recordLogNote(
+    "xp",
+    actor,
+    `${actionLabel} (${currentXp} → ${nextXp})${reasonSuffix}`,
   );
 }

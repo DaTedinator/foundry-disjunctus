@@ -345,3 +345,31 @@
   justify-content: flex-start;
   margin-top: 0.25rem;
 }
+
+.gm-xp-header-btn {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--dj-accent);
+}
+
+.gm-xp-presets {
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.gm-xp-preset-btn {
+  background: var(--dj-btn-bg);
+  color: var(--dj-text);
+  border: 1px solid var(--dj-border);
+  border-radius: 3px;
+  padding: 0.2rem 0.55rem;
+  font-size: 0.82rem;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--dj-btn-hover);
+    border-color: var(--dj-accent);
+  }
+}

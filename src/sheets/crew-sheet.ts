@@ -58,6 +58,7 @@ import {
   handleTrain,
 } from "./character-downtime.js";
 import { getStandingDisplay } from "./contact-sheet.js";
+import { openGrantXpDialog } from "./downtime-dialogs.js";
 import { openEventBuilderDialog } from "./event-dialogs.js";
 import { EventWindow } from "./event-window.js";
 import {
@@ -148,6 +149,7 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       train: CrewSheet.prototype._onTrain,
       openPendingEvents: CrewSheet.prototype._onOpenPendingEvents,
       createAdHocEvent: CrewSheet.prototype._onCreateAdHocEvent,
+      grantXp: CrewSheet.prototype._onGrantXp,
     },
   };
 
@@ -897,5 +899,10 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
     if (this.actor.isOwner) {
       await EventWindow.openForActor(this.disjunctusActor);
     }
+  }
+
+  async _onGrantXp(): Promise<void> {
+    if (game.user?.isGM !== true) return;
+    await openGrantXpDialog(this.disjunctusActor);
   }
 }
