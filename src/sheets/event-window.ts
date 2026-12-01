@@ -9,6 +9,7 @@ import {
   describeEventReward,
   type PendingEvent,
 } from "../logic/events.js";
+import { escapeHtml } from "../logic/text.js";
 import { getCharacterSystem, getCrewSystem } from "../types/system.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
@@ -25,18 +26,36 @@ interface ActionChoiceContext {
   readonly candidates: ReadonlyArray<{ readonly action: string; readonly label: string }>;
 }
 
+interface BonusGrantView {
+  readonly label: string;
+  readonly detailHtml: string;
+}
+
 interface EventOptionView {
   readonly id: string;
   readonly title: string;
   readonly subtitle: string;
-  readonly description: string;
+  readonly descriptionHtml: string;
   readonly badge: string;
   readonly isRare: boolean;
   readonly isMythic: boolean;
+  readonly bonusItems: readonly string[];
   readonly disabled: boolean;
   readonly disabledReason: string;
   readonly rewardSummaries: readonly string[];
   readonly actionChoice: ActionChoiceContext | null;
+}
+
+async function formatEventHtml(raw: string, relativeTo?: Actor): Promise<string> {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (/<[a-z][\s\S]*>/i.test(trimmed)) {
+    return foundry.applications.ux.TextEditor.enrichHTML(trimmed, {
+      secrets: false,
+      ...(relativeTo ? { relativeTo } : {}),
+    });
+  }
+  return escapeHtml(trimmed).replace(/\r?\n/g, "<br/>");
 }
 
 /**
@@ -174,38 +193,63 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
       active: activeEvent?.id === ev.id,
     }));
 
-    const bonusGrants = (activeEvent?.bonusGrants ?? []).map((r) => describeEventReward(r));
+    const relativeActor = isGmTarget ? undefined : this.#target;
+    const activeEventDescriptionHtml = activeEvent?.description
+      ? await formatEventHtml(activeEvent.description, relativeActor)
+      : "";
 
-    const options: EventOptionView[] = (activeEvent?.options ?? []).map((opt) => {
-      let actionChoice: ActionChoiceContext | null = null;
-      const rewardSummaries: string[] = [];
-      for (const reward of opt.rewards) {
-        if (reward.kind === "chooseFirstActionPip" && !actionChoice) {
-          actionChoice = {
-            attributeLabel: reward.attributeLabel,
-            candidates: reward.candidates,
-          };
-        }
-        const summary = describeEventReward(reward);
-        if (reward.kind !== "customText" || summary !== opt.description.trim()) {
+    const bonusGrants: BonusGrantView[] = await Promise.all(
+      (activeEvent?.bonusGrants ?? []).map(async (r) => {
+        const rawDetail =
+          r.kind === "unlockEnhancement"
+            ? r.enhancementEffect
+            : r.kind === "addAbility" || r.kind === "addSkill"
+              ? r.summary ?? ""
+              : "";
+        return {
+          label: describeEventReward(r),
+          detailHtml: rawDetail ? await formatEventHtml(rawDetail, relativeActor) : "",
+        };
+      }),
+    );
+
+    const options: EventOptionView[] = await Promise.all(
+      (activeEvent?.options ?? []).map(async (opt) => {
+        let actionChoice: ActionChoiceContext | null = null;
+        const bonusSet = new Set(opt.bonusItems ?? []);
+        const rewardSummaries: string[] = [];
+        for (const reward of opt.rewards) {
+          if (reward.kind === "chooseFirstActionPip" && !actionChoice) {
+            actionChoice = {
+              attributeLabel: reward.attributeLabel,
+              candidates: reward.candidates,
+            };
+          }
+          const summary = describeEventReward(reward);
+          if (bonusSet.has(summary)) continue;
+          if (reward.kind === "customText" && summary === opt.description.trim()) continue;
+          if (reward.kind === "addAbility" || reward.kind === "unlockEnhancement" || reward.kind === "addSkill") {
+            continue;
+          }
           rewardSummaries.push(summary);
         }
-      }
 
-      return {
-        id: opt.id,
-        title: opt.title,
-        subtitle: opt.subtitle ?? "",
-        description: opt.description,
-        badge: opt.badge ?? "",
-        isRare: opt.highlightRarity === "rare",
-        isMythic: opt.highlightRarity === "mythic",
-        disabled: opt.disabled === true,
-        disabledReason: opt.disabledReason ?? "",
-        rewardSummaries,
-        actionChoice,
-      };
-    });
+        return {
+          id: opt.id,
+          title: opt.title,
+          subtitle: opt.subtitle ?? "",
+          descriptionHtml: await formatEventHtml(opt.description, relativeActor),
+          badge: opt.badge ?? "",
+          isRare: opt.highlightRarity === "rare",
+          isMythic: opt.highlightRarity === "mythic",
+          bonusItems: opt.bonusItems ?? [],
+          disabled: opt.disabled === true,
+          disabledReason: opt.disabledReason ?? "",
+          rewardSummaries,
+          actionChoice,
+        };
+      }),
+    );
 
     const isSingleGrant = options.length === 1 && !options[0]?.disabled;
 
@@ -219,6 +263,7 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
       hasMultipleEvents: events.length > 1,
       eventTabs,
       activeEvent,
+      activeEventDescriptionHtml,
       hasBonusGrants: bonusGrants.length > 0,
       bonusGrants,
       options,

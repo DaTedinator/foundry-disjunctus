@@ -1,9 +1,10 @@
-import { CLOCK_CATEGORY_META } from "../data/constants.js";
+import { CLOCK_CATEGORY_META, matchesActorRef } from "../data/constants.js";
+import type { DisjunctusActor } from "../documents/actor.js";
 import { advanceWorldClock } from "../documents/clock.js";
 import { CLOCK_STYLE_CONFIG, toClockViewData } from "../logic/clocks.js";
 import { describeEventReward } from "../logic/events.js";
 import { transformClockSubmitData } from "../logic/sheet-submit.js";
-import { getClockSystem } from "../types/system.js";
+import { getCharacterSystem, getClockSystem, getCrewSystem } from "../types/system.js";
 import { openEventBuilderDialog } from "./event-dialogs.js";
 import { enrichRichTextField } from "./sheet-helpers.js";
 
@@ -49,6 +50,7 @@ export class ClockSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
             hasCompletionEvent: true,
             completionEventTitle: sys.completionEvent.title,
             completionEventOptionCount: sys.completionEvent.options.length,
+            completionDeletesClock: sys.completionEvent.deleteSourceClock === true,
             completionEventPreview: sys.completionEvent.dynamicCategoryDraw
               ? `Draw ${sys.completionEvent.dynamicCategoryDraw.count} from ${sys.completionEvent.dynamicCategoryDraw.category}`
               : sys.completionEvent.options
@@ -65,6 +67,7 @@ export class ClockSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
               hasCompletionEvent: false,
               completionEventTitle: "",
               completionEventOptionCount: 0,
+              completionDeletesClock: false,
               completionEventPreview: "",
               completionTriggered: sys.completionTriggered,
             }
@@ -131,10 +134,24 @@ export class ClockSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
   async _onEditCompletionEvent(): Promise<void> {
     if (game.user?.isGM !== true) return;
     const current = getClockSystem(this.actor).completionEvent;
+    const linkedOwners = game.actors.contents.filter((a) => {
+      if (a.type === "character") {
+        return getCharacterSystem(a).clocks.some((c) => matchesActorRef(c, this.actor));
+      }
+      if (a.type === "crew") {
+        return getCrewSystem(a).clocks.some((c) => matchesActorRef(c, this.actor));
+      }
+      return false;
+    });
+    const targetActor =
+      linkedOwners.length === 1 ? (linkedOwners[0] as DisjunctusActor) : null;
+
     const blueprint = await openEventBuilderDialog({
       dialogTitle: `On Completion Event: ${this.actor.name}`,
       submitLabel: "Save Event",
       initialBlueprint: current,
+      targetActor,
+      showDeleteClockOption: true,
     });
     if (!blueprint) return;
     await this.actor.update({

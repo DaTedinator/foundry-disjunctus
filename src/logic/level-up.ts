@@ -15,7 +15,7 @@ import {
   type EventReward,
   type PendingEvent,
 } from "./events.js";
-import { capitalizeLabel } from "./text.js";
+import { capitalizeLabel, escapeHtml } from "./text.js";
 import type { CharacterAttributesMap } from "../types/system.js";
 
 /**
@@ -130,6 +130,193 @@ export interface LevelUpEngineInput {
   readonly catalogAbilities: readonly LevelUpAbilitySnapshot[];
   readonly catalogSkills: readonly LevelUpSkillSnapshot[];
   readonly tutor?: LevelUpTutorSnapshot | null;
+  readonly pendingProjectRewards?: readonly EventReward[];
+  readonly pendingCategoryDraws?: readonly DynamicCategoryDrawSpec[];
+}
+
+interface EffectiveLevelUpState {
+  readonly input: LevelUpEngineInput;
+  readonly usedKeys: Set<string>;
+}
+
+function cloneAttributesMap(
+  attrs: CharacterAttributesMap,
+): Record<AttributeKey, CharacterAttributesMap[AttributeKey]> {
+  return {
+    insight: {
+      ...attrs.insight,
+      actions: { ...attrs.insight.actions },
+    },
+    prowess: {
+      ...attrs.prowess,
+      actions: { ...attrs.prowess.actions },
+    },
+    resolve: {
+      ...attrs.resolve,
+      actions: { ...attrs.resolve.actions },
+    },
+  };
+}
+
+/**
+ * Project rewards from incomplete linked Project clocks onto an immutable copy
+ * of `input` and pre-seed `usedKeys`, invalidating duplicate draws as if those
+ * projects had already been completed.
+ *
+ * @param input - Raw `LevelUpEngineInput` snapshot.
+ * @returns Normalized effective input and initial `usedKeys` set.
+ */
+export function buildEffectiveLevelUpState(input: LevelUpEngineInput): EffectiveLevelUpState {
+  const usedKeys = new Set<string>();
+  const pendingRewards = input.pendingProjectRewards ?? [];
+  const pendingCategoryDraws = input.pendingCategoryDraws ?? [];
+  if (pendingRewards.length === 0 && pendingCategoryDraws.length === 0) {
+    return { input, usedKeys };
+  }
+
+  const nextAttrs = cloneAttributesMap(input.attributes);
+  const nextOwned: LevelUpOwnedItemSnapshot[] = input.ownedItems.map((item) => ({
+    ...item,
+    enhancements: item.enhancements.map((e) => ({ ...e })),
+  }));
+  const nextContacts = input.contacts.map((c) => ({ ...c }));
+
+  for (const spec of pendingCategoryDraws) {
+    usedKeys.add(`ltp-cat:${spec.forcePower ? "fp" : "ab"}:${spec.category.toLowerCase()}`);
+  }
+
+  for (const reward of pendingRewards) {
+    switch (reward.kind) {
+      case "addAbility": {
+        const key = normalizeNameKey(reward.itemName);
+        usedKeys.add(`ab:${key}`);
+        usedKeys.add(`ltp-rare:${key}`);
+        nextOwned.push({
+          id: `proj-${key}`,
+          uuid: reward.itemUuid,
+          type: "ability",
+          name: reward.itemName,
+          category: reward.category,
+          rarity: reward.rarity,
+          forcePower: reward.forcePower,
+          crewAbility: reward.crewAbility === true,
+          forceSkill: false,
+          enhancements: [],
+        });
+        break;
+      }
+      case "unlockEnhancement": {
+        const nameNeedle = normalizeNameKey(reward.itemName);
+        for (let i = 0; i < nextOwned.length; i += 1) {
+          const owned = nextOwned[i]!;
+          if (
+            (reward.itemId && owned.id === reward.itemId) ||
+            normalizeNameKey(owned.name) === nameNeedle
+          ) {
+            usedKeys.add(`enh:${owned.id}:${reward.enhancementIndex}`);
+            nextOwned[i] = {
+              ...owned,
+              enhancements: owned.enhancements.map((e, idx) =>
+                idx === reward.enhancementIndex ? { ...e, unlocked: true } : e,
+              ),
+            };
+          }
+        }
+        break;
+      }
+      case "addSkill": {
+        const key = normalizeNameKey(reward.itemName);
+        usedKeys.add(`skill:${key}`);
+        nextOwned.push({
+          id: `proj-sk-${key}`,
+          uuid: reward.itemUuid,
+          type: "skill",
+          name: reward.itemName,
+          category: "",
+          rarity: "common",
+          forcePower: false,
+          crewAbility: false,
+          forceSkill: reward.forceSkill,
+          enhancements: [],
+        });
+        break;
+      }
+      case "addActionPip": {
+        const attr = nextAttrs[reward.attribute];
+        const prev = attr.actions[reward.action] ?? { pips: 0, forcePips: 0, visible: true };
+        nextAttrs[reward.attribute] = {
+          ...attr,
+          actions: {
+            ...attr.actions,
+            [reward.action]: {
+              ...prev,
+              pips: Math.min(3, prev.pips + 1),
+              visible: reward.setVisible !== false ? true : prev.visible,
+            },
+          },
+        };
+        usedKeys.add(`act-pip:${reward.attribute}:${reward.action}`);
+        usedKeys.add(`act-ltp:${reward.attribute}:${reward.action}`);
+        break;
+      }
+      case "addAttributeBonus": {
+        const attr = nextAttrs[reward.attribute];
+        nextAttrs[reward.attribute] = {
+          ...attr,
+          bonus: Math.min(2, attr.bonus + reward.amount),
+        };
+        usedKeys.add(`attr-bonus:${reward.attribute}`);
+        break;
+      }
+      case "replaceAttributeBonus": {
+        const attr = nextAttrs[reward.attribute];
+        const prev = attr.actions[reward.action] ?? { pips: 0, forcePips: 0, visible: true };
+        nextAttrs[reward.attribute] = {
+          ...attr,
+          bonus: Math.max(0, attr.bonus - 1),
+          actions: {
+            ...attr.actions,
+            [reward.action]: {
+              ...prev,
+              pips: Math.min(3, prev.pips + 1),
+              visible: true,
+            },
+          },
+        };
+        usedKeys.add(`act-replace:${reward.attribute}:${reward.action}`);
+        break;
+      }
+      case "revealAction": {
+        const attr = nextAttrs[reward.attribute];
+        const prev = attr.actions[reward.action] ?? { pips: 0, forcePips: 0, visible: false };
+        nextAttrs[reward.attribute] = {
+          ...attr,
+          actions: {
+            ...attr.actions,
+            [reward.action]: { ...prev, visible: true },
+          },
+        };
+        usedKeys.add(`bonus-reveal:${reward.attribute}:${reward.action}`);
+        break;
+      }
+      case "contactStanding": {
+        usedKeys.add(`contact:${reward.actorUuid}`);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  return {
+    input: {
+      ...input,
+      attributes: nextAttrs,
+      ownedItems: nextOwned,
+      contacts: nextContacts,
+    },
+    usedKeys,
+  };
 }
 
 /**
@@ -275,6 +462,7 @@ interface DrawResult {
   readonly description: string;
   readonly badge?: string;
   readonly highlightRarity?: "rare" | "mythic";
+  readonly bonusItems?: readonly string[];
   readonly rewards: readonly EventReward[];
 }
 
@@ -329,10 +517,12 @@ function tryAbilityLikeDraw(
       if (!picked) continue;
       usedKeys.add(`ab:${normalizeNameKey(picked.name)}`);
       const highlight = highlightForRarity(picked.rarity);
+      const cat = normalizeAbilityCategory(picked.category);
       return {
         title: picked.name,
-        subtitle: `${kindLabel} • ${normalizeAbilityCategory(picked.category)} (${capitalizeLabel(picked.rarity)})`,
-        description: picked.summary || `Gain the ${picked.name} ${kindLabel.toLowerCase()}.`,
+        subtitle: `${cat} • ${capitalizeLabel(picked.rarity)}`,
+        badge: kindLabel,
+        description: picked.summary || `Gain ${picked.name}.`,
         ...(highlight ? { highlightRarity: highlight } : {}),
         rewards: [
           {
@@ -340,7 +530,7 @@ function tryAbilityLikeDraw(
             itemUuid: picked.uuid,
             itemName: picked.name,
             rarity: picked.rarity,
-            category: normalizeAbilityCategory(picked.category),
+            category: cat,
             forcePower,
             ...(picked.summary ? { summary: picked.summary } : {}),
           },
@@ -359,17 +549,19 @@ function tryAbilityLikeDraw(
       );
       if (!picked) continue;
       usedKeys.add(`ab:${normalizeNameKey(picked.name)}`);
+      const cat = normalizeAbilityCategory(picked.category);
       return {
         title: picked.name,
-        subtitle: `${kindLabel} • ${normalizeAbilityCategory(picked.category)} (Common)`,
-        description: picked.summary || `Gain the common ${picked.name} ${kindLabel.toLowerCase()}.`,
+        subtitle: `${cat} • Common`,
+        badge: kindLabel,
+        description: picked.summary || `Gain ${picked.name}.`,
         rewards: [
           {
             kind: "addAbility",
             itemUuid: picked.uuid,
             itemName: picked.name,
             rarity: picked.rarity,
-            category: normalizeAbilityCategory(picked.category),
+            category: cat,
             forcePower,
             ...(picked.summary ? { summary: picked.summary } : {}),
           },
@@ -400,9 +592,10 @@ function tryAbilityLikeDraw(
       };
       const clockName = `${pickedCat.cat} ${forcePower ? "Meditation" : "Training"}`;
       return {
-        title: `Project: ${pickedCat.cat} Study`,
-        subtitle: "Easy Long-Term Project (4-Clock)",
-        description: `Start a 4-clock to draw 3 ${pickedCat.cat} ${kindLabel.toLowerCase()}s and choose 1 when completed.`,
+        title: `${pickedCat.cat} Study`,
+        subtitle: `Draw 3 ${pickedCat.cat} ${kindLabel.toLowerCase()}s, pick 1`,
+        badge: "4-Clock Project",
+        description: `Start a 4-clock to draw 3 ${pickedCat.cat} ${kindLabel.toLowerCase()}s and choose 1 on completion.`,
         rewards: [
           {
             kind: "startProject",
@@ -411,6 +604,7 @@ function tryAbilityLikeDraw(
             completionEvent: {
               title: `${pickedCat.cat} Study Complete`,
               description: `Choose one of these drawn ${pickedCat.cat} ${kindLabel.toLowerCase()}s.`,
+              deleteSourceClock: true,
               options: [],
               dynamicCategoryDraw: spec,
             },
@@ -434,10 +628,15 @@ function tryAbilityLikeDraw(
       if (!picked) continue;
       usedKeys.add(`ltp-rare:${normalizeNameKey(picked.name)}`);
       const highlight = highlightForRarity(picked.rarity);
+      const cat = normalizeAbilityCategory(picked.category);
+      const previewHtml = picked.summary
+        ? `<div class="event-ability-preview">${picked.summary}</div>`
+        : "";
       return {
-        title: `Project: ${picked.name}`,
-        subtitle: `Long-Term Project (8-Clock • ${capitalizeLabel(picked.rarity)} ${kindLabel})`,
-        description: `Start an 8-clock to unlock ${picked.name} (${normalizeAbilityCategory(picked.category)}) on completion.`,
+        title: picked.name,
+        subtitle: `${cat} • ${capitalizeLabel(picked.rarity)} ${kindLabel}`,
+        badge: "8-Clock Project",
+        description: `<p>Start an 8-clock project to learn <strong>${escapeHtml(picked.name)}</strong>.</p>${previewHtml}`,
         rewards: [
           {
             kind: "startProject",
@@ -446,11 +645,13 @@ function tryAbilityLikeDraw(
             completionEvent: {
               title: `Mastered ${picked.name}`,
               description: `Your long-term project completes, granting ${picked.name}.`,
+              deleteSourceClock: true,
               options: [
                 {
                   id: "grant-1",
                   title: picked.name,
-                  subtitle: `${kindLabel} • ${normalizeAbilityCategory(picked.category)} (${capitalizeLabel(picked.rarity)})`,
+                  subtitle: `${cat} • ${capitalizeLabel(picked.rarity)}`,
+                  badge: kindLabel,
                   description: picked.summary || `Gain ${picked.name}.`,
                   ...(highlight ? { highlightRarity: highlight } : {}),
                   rewards: [
@@ -459,7 +660,7 @@ function tryAbilityLikeDraw(
                       itemUuid: picked.uuid,
                       itemName: picked.name,
                       rarity: picked.rarity,
-                      category: normalizeAbilityCategory(picked.category),
+                      category: cat,
                       forcePower,
                       ...(picked.summary ? { summary: picked.summary } : {}),
                     },
@@ -504,8 +705,10 @@ function tryAbilityLikeDraw(
       usedKeys.add(`enh:${picked.itemId}:${picked.enhancementIndex}`);
       return {
         title: `${picked.itemName}: ${picked.label}`,
-        subtitle: `${kindLabel} Enhancement + 6 XP`,
-        description: picked.effect || `Unlock ${picked.label} on ${picked.itemName} and gain +6 XP.`,
+        subtitle: `${kindLabel} Upgrade`,
+        badge: "Enhancement",
+        description: picked.effect || `Unlock ${picked.label} on ${picked.itemName}.`,
+        bonusItems: ["+6 XP"],
         rewards: [
           {
             kind: "unlockEnhancement",
@@ -591,9 +794,11 @@ function tryActionDraw(
         .filter((a) => a.pips === 0)
         .map((a) => ({ action: a.key, label: a.label }));
       return {
-        title: `1st ${attrLabel} Action (+6 XP)`,
-        subtitle: "Action Draw • Player Choice",
-        description: `Add 1 pip to any 0-pip ${attrLabel} action on your sheet and gain +6 XP.`,
+        title: `New ${attrLabel} Action`,
+        subtitle: "Choose a 0-pip action",
+        badge: "Action",
+        description: `Add 1 pip to any 0-pip ${attrLabel} action on your sheet.`,
+        bonusItems: ["+6 XP"],
         rewards: [
           {
             kind: "chooseFirstActionPip",
@@ -630,8 +835,9 @@ function tryActionDraw(
       if (!picked) continue;
       usedKeys.add(`act-pip:${picked.attrKey}:${picked.action}`);
       return {
-        title: `+1 Pip: ${picked.actionLabel}`,
+        title: `${picked.actionLabel} (0 → 1)`,
         subtitle: `2nd ${picked.attrLabel} Action`,
+        badge: "Action",
         description: `Gain your first pip in ${picked.actionLabel} (${picked.attrLabel}).`,
         rewards: [
           {
@@ -668,9 +874,10 @@ function tryActionDraw(
       if (!picked) continue;
       usedKeys.add(`act-ltp:${picked.attrKey}:${picked.action}`);
       return {
-        title: `Project: Train ${picked.actionLabel}`,
-        subtitle: `Long-Term Project (8-Clock • ${picked.attrLabel})`,
-        description: `Start an 8-clock to gain your first pip in ${picked.actionLabel} when completed.`,
+        title: `${picked.actionLabel} (0 → 1)`,
+        subtitle: `3rd+ ${picked.attrLabel} Action`,
+        badge: "8-Clock Project",
+        description: `Start an 8-clock project to gain your first pip in ${picked.actionLabel}.`,
         rewards: [
           {
             kind: "startProject",
@@ -679,11 +886,13 @@ function tryActionDraw(
             completionEvent: {
               title: `${picked.actionLabel} Training Complete`,
               description: `Gain +1 pip in ${picked.actionLabel}.`,
+              deleteSourceClock: true,
               options: [
                 {
                   id: "grant-1",
-                  title: `+1 Pip: ${picked.actionLabel}`,
+                  title: `${picked.actionLabel} (0 → 1)`,
                   subtitle: picked.attrLabel,
+                  badge: "Action",
                   description: `Increase ${picked.actionLabel} from 0 to 1 pip.`,
                   rewards: [
                     {
@@ -722,8 +931,9 @@ function tryActionDraw(
       if (!picked) continue;
       usedKeys.add(`act-pip:${picked.attrKey}:${picked.action}`);
       return {
-        title: `+1 Pip: ${picked.actionLabel} (to 2)`,
-        subtitle: `2nd Pip • ${picked.attrLabel}`,
+        title: `${picked.actionLabel} (1 → 2)`,
+        subtitle: picked.attrLabel,
+        badge: "Action",
         description: `Raise ${picked.actionLabel} (${picked.attrLabel}) from 1 pip to 2 pips.`,
         rewards: [
           {
@@ -737,12 +947,12 @@ function tryActionDraw(
     }
 
     if (subDraw === 5) {
-      // 5. +1 to rolls with a specific attribute whose base visible-action rating is 3
+      // 5. +1 to rolls with a specific attribute whose base visible-action rating is 3 (only if no +1 bonus yet)
       const candidates = ATTRIBUTE_KEYS.filter((k) => {
         const attr = input.attributes[k];
         return (
           computeVisibleBaseRating(attr) === 3 &&
-          (attr.bonus ?? 0) < 2 &&
+          (attr.bonus ?? 0) < 1 &&
           !usedKeys.has(`attr-bonus:${k}`)
         );
       });
@@ -752,7 +962,8 @@ function tryActionDraw(
       const attrLabel = getAttributeDisplayName(input.attributes[attrKey]);
       return {
         title: `+1 ${attrLabel} Bonus`,
-        subtitle: "Attribute Resistance / Push Bonus",
+        subtitle: "Resistance & Push Rolls",
+        badge: "Attribute",
         description: `Gain +1 bonus die to ${attrLabel} rolls (requires base Attribute rating 3).`,
         rewards: [
           {
@@ -787,8 +998,9 @@ function tryActionDraw(
       if (!picked) continue;
       usedKeys.add(`act-replace:${picked.attrKey}:${picked.action}`);
       return {
-        title: `${picked.actionLabel} (Trade ${picked.attrLabel} +1)`,
-        subtitle: "Replace Attribute Bonus",
+        title: `${picked.actionLabel} (0 → 1)`,
+        subtitle: `Trades +1 ${picked.attrLabel} Bonus`,
+        badge: "Action",
         description: `Trade -1 ${picked.attrLabel} roll bonus to add ${picked.actionLabel} to your sheet with 1 pip.`,
         rewards: [
           {
@@ -836,8 +1048,9 @@ function tryBonusDraw(
       if (!picked) continue;
       usedKeys.add(`bonus-reveal:${picked.attrKey}:${picked.action}`);
       return {
-        title: `Unlock Action: ${picked.actionLabel}`,
-        subtitle: `Bonus • ${picked.attrLabel}`,
+        title: `Add ${picked.actionLabel} (0 pips)`,
+        subtitle: picked.attrLabel,
+        badge: "Bonus",
         description: `Add ${picked.actionLabel} to your sheet at 0 pips.`,
         rewards: [
           {
@@ -865,7 +1078,8 @@ function tryBonusDraw(
       usedKeys.add(`skill:${normalizeNameKey(picked.name)}`);
       return {
         title: picked.name,
-        subtitle: wantForce ? "Bonus • Force Talent" : "Bonus • Skill",
+        subtitle: wantForce ? "Force Talent" : "Skill",
+        badge: "Bonus",
         description: picked.summary || `Gain ${picked.name}.`,
         rewards: [
           {
@@ -887,8 +1101,9 @@ function tryBonusDraw(
       if (!picked) continue;
       usedKeys.add(`contact:${picked.actorUuid}`);
       return {
-        title: `Bond: ${picked.name}`,
-        subtitle: "Bonus • Contact Standing",
+        title: `+1 Standing: ${picked.name}`,
+        subtitle: "Contact Bond",
+        badge: "Bonus",
         description: `Improve your standing with ${picked.name} by +1.`,
         rewards: [
           {
@@ -925,16 +1140,33 @@ function tryBonusDraw(
   return null;
 }
 
+function resolveTutorRefNames(
+  refs: readonly string[],
+  catalogAbilities: readonly LevelUpAbilitySnapshot[],
+): { readonly uuids: ReadonlySet<string>; readonly names: ReadonlySet<string> } {
+  const uuids = new Set<string>();
+  const names = new Set<string>();
+  for (const ref of refs) {
+    const trimmed = ref.trim();
+    if (!trimmed) continue;
+    uuids.add(trimmed);
+    const catalogMatch = catalogAbilities.find(
+      (ab) => ab.uuid === trimmed || ab.id === trimmed || normalizeNameKey(ab.name) === normalizeNameKey(trimmed),
+    );
+    if (catalogMatch) {
+      names.add(normalizeNameKey(catalogMatch.name));
+    } else if (!trimmed.startsWith("Item.") && !trimmed.startsWith("Compendium.") && !trimmed.includes(".Item.")) {
+      names.add(normalizeNameKey(trimmed));
+    }
+  }
+  return { uuids, names };
+}
+
 function matchesTutorAbility(
   ability: Pick<LevelUpAbilitySnapshot, "uuid" | "name">,
-  refs: readonly string[],
+  resolved: { readonly uuids: ReadonlySet<string>; readonly names: ReadonlySet<string> },
 ): boolean {
-  const nameKey = normalizeNameKey(ability.name);
-  return refs.some((ref) => {
-    const trimmed = ref.trim();
-    if (!trimmed) return false;
-    return trimmed === ability.uuid || normalizeNameKey(trimmed) === nameKey;
-  });
+  return resolved.uuids.has(ability.uuid) || resolved.names.has(normalizeNameKey(ability.name));
 }
 
 function tryTutorDraws(
@@ -948,6 +1180,7 @@ function tryTutorDraws(
   const tutor = input.tutor;
   if (!tutor || tutor.abilityRefs.length === 0) return {};
 
+  const resolvedRefs = resolveTutorRefNames(tutor.abilityRefs, input.catalogAbilities);
   const ownedNames = findOwnedAbilityNames(input);
 
   const tryTutorOption = (): DrawResult | null => {
@@ -957,7 +1190,7 @@ function tryTutorDraws(
         (!ab.forcePower || input.forceSensitive) &&
         !ownedNames.has(normalizeNameKey(ab.name)) &&
         !usedKeys.has(`ab:${normalizeNameKey(ab.name)}`) &&
-        matchesTutorAbility(ab, tutor.abilityRefs),
+        matchesTutorAbility(ab, resolvedRefs),
     );
     const picked = pickWeighted(
       candidates.map((item) => ({ item, weight: TUTOR_RARITY_WEIGHTS[item.rarity] ?? 4 })),
@@ -966,9 +1199,10 @@ function tryTutorDraws(
     if (!picked) return null;
     usedKeys.add(`ab:${normalizeNameKey(picked.name)}`);
     const highlight = highlightForRarity(picked.rarity);
+    const cat = normalizeAbilityCategory(picked.category);
     return {
       title: picked.name,
-      subtitle: `Tutor (${tutor.name}) • ${normalizeAbilityCategory(picked.category)} (${capitalizeLabel(picked.rarity)})`,
+      subtitle: `${cat} • ${capitalizeLabel(picked.rarity)}`,
       description: picked.summary || `${tutor.name} can teach you ${picked.name}.`,
       badge: `Tutor: ${tutor.name}`,
       ...(highlight ? { highlightRarity: highlight } : {}),
@@ -978,7 +1212,7 @@ function tryTutorDraws(
           itemUuid: picked.uuid,
           itemName: picked.name,
           rarity: picked.rarity,
-          category: normalizeAbilityCategory(picked.category),
+          category: cat,
           forcePower: picked.forcePower,
           ...(picked.summary ? { summary: picked.summary } : {}),
         },
@@ -990,7 +1224,7 @@ function tryTutorDraws(
     const candidates: EventReward[] = [];
     for (const owned of input.ownedItems) {
       if (owned.type !== "ability" || owned.crewAbility) continue;
-      if (!matchesTutorAbility({ uuid: owned.uuid, name: owned.name }, tutor.abilityRefs)) {
+      if (!matchesTutorAbility({ uuid: owned.uuid, name: owned.name }, resolvedRefs)) {
         continue;
       }
       owned.enhancements.forEach((enh, idx) => {
@@ -1210,13 +1444,19 @@ function resolveSlotOption(
     };
   }
 
-  // Both succeeded: combine into a single option card
+  // Both succeeded: keep primary title & description, attach Bonus rewards as highlighted bonusItems
+  const bonusItems = [
+    ...(primary!.bonusItems ?? []),
+    ...bonus!.rewards.map(describeEventReward),
+  ];
   return {
     id: nextOptId("combo", usedIds),
-    title: `${primary!.title} + ${bonus!.title}`,
-    subtitle: `Bonus + ${primaryLabel}`,
-    description: `${primary!.description}\nBonus: ${bonus!.rewards.map(describeEventReward).join(", ")}`,
+    title: primary!.title,
+    subtitle: primary!.subtitle,
+    ...(primary!.badge ? { badge: primary!.badge } : {}),
+    description: primary!.description,
     ...(primary!.highlightRarity ? { highlightRarity: primary!.highlightRarity } : {}),
+    ...(bonusItems.length > 0 ? { bonusItems } : {}),
     rewards: [...primary!.rewards, ...bonus!.rewards],
   };
 }
@@ -1234,28 +1474,28 @@ export function generateLevelUpEvent(
   options?: { readonly id?: string; readonly now?: number; readonly rng?: () => number },
 ): PendingEvent {
   const rng = options?.rng ?? Math.random;
-  const eligibleHands = HAND_TEMPLATES.filter((h) => input.forceSensitive || !h.requiresForce);
+  const { input: effectiveInput, usedKeys } = buildEffectiveLevelUpState(input);
+  const eligibleHands = HAND_TEMPLATES.filter((h) => effectiveInput.forceSensitive || !h.requiresForce);
   const chosenHand =
     pickWeighted(
       eligibleHands.map((h) => ({ item: h, weight: RARITY_WEIGHTS[h.rarity] })),
       rng,
     ) ?? HAND_TEMPLATES[0]!;
 
-  const usedKeys = new Set<string>();
   const usedIds = new Set<string>();
 
   const bonusGrants: EventReward[] = [];
   if (chosenHand.grantAutoBonus) {
-    const autoBonus = tryBonusDraw(input, usedKeys, rng);
+    const autoBonus = tryBonusDraw(effectiveInput, usedKeys, rng);
     if (autoBonus) bonusGrants.push(...autoBonus.rewards);
   }
 
   const cardOptions: EventOption[] = chosenHand.slots.map((slot) =>
-    resolveSlotOption(slot, input, usedKeys, usedIds, rng),
+    resolveSlotOption(slot, effectiveInput, usedKeys, usedIds, rng),
   );
 
-  if (input.tutor) {
-    const tutorDraw = tryTutorDraws(input, usedKeys, rng);
+  if (effectiveInput.tutor) {
+    const tutorDraw = tryTutorDraws(effectiveInput, usedKeys, rng);
     if (tutorDraw.bonusGrant) {
       bonusGrants.push(...tutorDraw.bonusGrant);
     }
@@ -1303,9 +1543,10 @@ export function generateCategoryDrawEvent(
   },
 ): PendingEvent {
   const rng = options?.rng ?? Math.random;
-  const ownedNames = findOwnedAbilityNames(input);
+  const { input: effectiveInput } = buildEffectiveLevelUpState(input);
+  const ownedNames = findOwnedAbilityNames(effectiveInput);
   const targetCat = spec.category.toLowerCase();
-  const pool = input.catalogAbilities.filter(
+  const pool = effectiveInput.catalogAbilities.filter(
     (ab) =>
       ab.forcePower === spec.forcePower &&
       isEligibleNormalDrawAbility(ab) &&
@@ -1329,7 +1570,8 @@ export function generateCategoryDrawEvent(
     drawn.push({
       id: `draw-${i + 1}`,
       title: picked.name,
-      subtitle: `${kindLabel} • ${spec.category} (${capitalizeLabel(picked.rarity)})`,
+      subtitle: `${spec.category} • ${capitalizeLabel(picked.rarity)}`,
+      badge: kindLabel,
       description: picked.summary || `Gain ${picked.name}.`,
       ...(highlight ? { highlightRarity: highlight } : {}),
       rewards: [

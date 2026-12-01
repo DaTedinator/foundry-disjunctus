@@ -63,6 +63,9 @@
               {{#if completionEventPreview}}
                 <p class="clock-completion-preview muted">{{completionEventPreview}}</p>
               {{/if}}
+              {{#if completionDeletesClock}}
+                <p class="clock-completion-status muted">Deletes clock when resolved</p>
+              {{/if}}
               {{#if completionTriggered}}
                 <p class="clock-completion-status muted">Already triggered (rewind &lt; max to re-arm)</p>
               {{/if}}

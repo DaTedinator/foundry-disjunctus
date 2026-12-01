@@ -384,12 +384,18 @@
   .inline-click-edit {
     display: inline-flex;
     align-items: center;
+    min-width: 0;
     max-width: 100%;
 
     .inline-click-display {
       border-bottom: 1px dashed transparent;
       padding: 0.05rem 0.15rem;
       border-radius: 2px;
+      min-width: 0;
+      max-width: 100%;
+      overflow-wrap: break-word;
+      word-break: break-word;
+      line-height: 1.3;
 
       &.muted {
         font-family: inherit;
@@ -461,7 +467,31 @@
       flex-direction: column;
       flex: 1 1 auto;
       min-width: 0;
+
+      small.muted {
+        line-height: 1.25;
+        overflow-wrap: break-word;
+      }
     }
+
+    > button,
+    > .inline-click-edit {
+      flex-shrink: 0;
+    }
+  }
+
+  .zone-tutor-identity {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 0.08rem;
+  }
+
+  .zone-tutor-slug {
+    font-size: 0.78rem;
+    line-height: 1.25;
+    overflow-wrap: break-word;
   }
 
   .relation-status-controls {

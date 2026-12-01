@@ -21,8 +21,8 @@
             <span class="event-source-pill">{{activeEvent.sourceLabel}}</span>
           {{/if}}
         </div>
-        {{#if activeEvent.description}}
-          <p class="event-description">{{activeEvent.description}}</p>
+        {{#if activeEventDescriptionHtml}}
+          <div class="event-description">{{{activeEventDescriptionHtml}}}</div>
         {{/if}}
       </header>
 
@@ -49,7 +49,12 @@
           <strong class="event-bonus-title">Automatic Bonus Granted</strong>
           <ul class="event-bonus-list">
             {{#each bonusGrants}}
-              <li>{{this}}</li>
+              <li>
+                <span>{{this.label}}</span>
+                {{#if this.detailHtml}}
+                  <div class="event-bonus-detail">{{{this.detailHtml}}}</div>
+                {{/if}}
+              </li>
             {{/each}}
           </ul>
         </div>
@@ -59,20 +64,29 @@
         {{#each options}}
           <article class="event-card {{#if this.isRare}}event-card--rare{{/if}} {{#if this.isMythic}}event-card--mythic{{/if}} {{#if this.disabled}}event-card--disabled{{/if}}">
             <header class="event-card-head">
-              <div class="event-card-titles">
+              <div class="event-card-head-top">
                 <h3 class="event-card-title">{{this.title}}</h3>
-                {{#if this.subtitle}}
-                  <span class="event-card-subtitle">{{this.subtitle}}</span>
+                {{#if this.badge}}
+                  <span class="event-card-badge">{{this.badge}}</span>
                 {{/if}}
               </div>
-              {{#if this.badge}}
-                <span class="event-card-badge">{{this.badge}}</span>
+              {{#if this.subtitle}}
+                <span class="event-card-subtitle">{{this.subtitle}}</span>
               {{/if}}
             </header>
 
             <div class="event-card-body">
-              {{#if this.description}}
-                <p class="event-card-desc">{{this.description}}</p>
+              {{#if this.descriptionHtml}}
+                <div class="event-card-desc">{{{this.descriptionHtml}}}</div>
+              {{/if}}
+
+              {{#if this.bonusItems.length}}
+                <div class="event-card-bonus-box">
+                  <strong class="event-card-bonus-label">+ Bonus</strong>
+                  {{#each this.bonusItems}}
+                    <span class="event-card-bonus-chip">{{this}}</span>
+                  {{/each}}
+                </div>
               {{/if}}
 
               {{#if this.rewardSummaries.length}}

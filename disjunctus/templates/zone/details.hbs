@@ -77,8 +77,10 @@
                   <span class="pip-dot {{#if this.unlocked}}filled{{/if}}"></span>
                 {{/if}}
               </div>
-              <a class="upgrade-title" data-action="openActor" data-uuid="{{this.uuid}}">{{this.name}}</a>
-              {{#if this.slug}}<small class="muted">{{this.slug}}</small>{{/if}}
+              <div class="zone-tutor-identity">
+                <a class="upgrade-title" data-action="openActor" data-uuid="{{this.uuid}}">{{this.name}}</a>
+                {{#if this.slug}}<small class="muted zone-tutor-slug">{{this.slug}}</small>{{/if}}
+              </div>
               {{#if @root.editable}}
                 <button type="button" class="subtle-x" data-action="unlinkZoneTutor" data-tutor-uuid="{{this.uuid}}" title="Unlink Tutor">×</button>
               {{/if}}

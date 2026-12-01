@@ -28,6 +28,7 @@ import {
   handleGrantContactObserverQuery,
 } from "../src/documents/actor-links.js";
 import { createCategorizedClock, resolveAutoClockFolder } from "../src/documents/clock.js";
+import { applyEventOption } from "../src/documents/events.js";
 import {
   ENSURE_AUTO_SORT_FOLDER_QUERY,
   findExistingFolderPath,
@@ -117,6 +118,7 @@ import {
 import {
   RARITY_WEIGHTS,
   TUTOR_RARITY_WEIGHTS,
+  buildEffectiveLevelUpState,
   generateCategoryDrawEvent,
   generateLevelUpEvent,
   getAccessedAbilityCategories,
@@ -4263,5 +4265,321 @@ test("GM-only Award XP: computeAdjustedXp, template guards, and non-GM dialog gu
     }
   } finally {
     api.DialogV2.wait = origWait;
+  }
+});
+
+test("TODO fixes: Tutor embedded UUID matching, Bonus cap 1, Project draw invalidation, HTML summaries, Crew Ability routing, and Clock deletion", async () => {
+  mockState.reset();
+  const g = globalThis as Record<string, unknown>;
+  const prevFromUuid = g.fromUuid;
+
+  try {
+    // 1. Action Draw #5 must NOT grant +1 bonus if attribute already has bonus >= 1
+    // 2. Tutor enhancement matches embedded owned ability UUID (Actor.pc1.Item.abc) against Tutor world Item UUID (Item.makashi)
+    // 3. Pending Project clock invalidates drawing the same ability / enhancement again
+    const attrs = getCharacterSystem({
+      system: {
+        attributes: {
+          insight: {
+            bonus: 1,
+            actions: {
+              doctor: { pips: 1, visible: true },
+              investigate: { pips: 1, visible: true },
+              network: { pips: 1, visible: true },
+              repair: { pips: 0, visible: false },
+              slice: { pips: 0, visible: false },
+            },
+          },
+          prowess: {
+            bonus: 0,
+            actions: {
+              hunt: { pips: 1, visible: true },
+              pilot: { pips: 1, visible: true },
+              prowl: { pips: 1, visible: true },
+              skirmish: { pips: 0, visible: true },
+              wreck: { pips: 0, visible: false },
+            },
+          },
+          resolve: {
+            bonus: 0,
+            actions: {
+              clash: { pips: 2, visible: true },
+              conceal: { pips: 2, visible: true },
+              persuade: { pips: 2, visible: true },
+              provoke: { pips: 2, visible: true },
+              rush: { pips: 2, visible: true },
+            },
+          },
+        },
+      },
+    }).attributes;
+
+    const input: LevelUpEngineInput = {
+      actorName: "Sera",
+      forceSensitive: false,
+      attributes: attrs,
+      ownedItems: [
+        {
+          id: "embMakashi",
+          uuid: "Actor.sera.Item.embMakashi",
+          type: "ability",
+          name: "Form II: Makashi",
+          category: "Lightsaber Form",
+          rarity: "uncommon",
+          forcePower: false,
+          crewAbility: false,
+          forceSkill: false,
+          enhancements: [{ label: "Riposte", effect: "<p>+1d counter</p>", unlocked: false }],
+        },
+      ],
+      contacts: [],
+      catalogAbilities: [
+        {
+          id: "makashiWorld",
+          uuid: "Item.makashiWorld",
+          name: "Form II: Makashi",
+          category: "Lightsaber Form",
+          rarity: "uncommon",
+          forcePower: false,
+          crewAbility: false,
+          summary: "<p>Dueling precision</p>",
+          enhancements: [{ label: "Riposte", effect: "<p>+1d counter</p>", unlocked: false }],
+        },
+        {
+          id: "ironWill",
+          uuid: "Item.ironWill",
+          name: "Iron Will",
+          category: "General",
+          rarity: "common",
+          forcePower: false,
+          crewAbility: false,
+          summary: "<p>Resilient focus.</p>",
+          enhancements: [],
+        },
+        {
+          id: "rareArt",
+          uuid: "Item.rareArt",
+          name: "Rare Form",
+          category: "Lightsaber Form",
+          rarity: "rare",
+          forcePower: false,
+          crewAbility: false,
+          summary: "<p>Strike <strong>decisively</strong>.</p>",
+          enhancements: [],
+        },
+      ],
+      catalogSkills: [],
+      tutor: {
+        name: "Krell",
+        // Tutor only stores world Item UUID, NOT embedded Actor item UUID
+        abilityRefs: ["Item.makashiWorld"],
+      },
+      pendingProjectRewards: [
+        {
+          kind: "addAbility",
+          itemUuid: "Item.rareArt",
+          itemName: "Rare Form",
+          rarity: "rare",
+          category: "Lightsaber Form",
+          forcePower: false,
+        },
+      ],
+    };
+
+    const effective = buildEffectiveLevelUpState(input);
+    assert.equal(effective.usedKeys.has("ab:rare form"), true);
+
+    const lvlEv = generateLevelUpEvent(input, { id: "lvl-todo", rng: () => 0.99 });
+    // Tutor matched embedded "Form II: Makashi" -> Riposte via world UUID Item.makashiWorld!
+    assert.ok(
+      lvlEv.bonusGrants?.some(
+        (r) => r.kind === "unlockEnhancement" && r.enhancementLabel === "Riposte",
+      ),
+    );
+    // Attribute Draw #5 must never grant +1 bonus to insight (already has bonus: 1), only prowess (bonus: 0, rating 3)
+    for (const opt of lvlEv.options) {
+      for (const rew of opt.rewards) {
+        if (rew.kind === "addAttributeBonus") {
+          assert.equal(rew.attribute, "prowess");
+        }
+        if (rew.kind === "addAbility") {
+          assert.notEqual(rew.itemName, "Rare Form");
+        }
+      }
+    }
+
+    // 4. EventWindow renders HTML bonusGrants details and combo bonusItems cleanly
+    const pcWithHtmlEv = {
+      id: "pc-html",
+      uuid: "Actor.pc-html",
+      name: "Sera",
+      type: "character",
+      isOwner: true,
+      items: { contents: [], get: () => undefined },
+      system: {
+        pendingEvents: [
+          {
+            id: "ev-html",
+            kind: "level-up",
+            createdAt: 100,
+            title: "Level Up",
+            description: "<p>Intro <em>HTML</em></p>",
+            bonusGrants: [
+              {
+                kind: "unlockEnhancement",
+                itemName: "Form II: Makashi",
+                enhancementIndex: 0,
+                enhancementLabel: "Riposte",
+                enhancementEffect: "<p>+1d counter</p>",
+              },
+            ],
+            options: [
+              {
+                id: "opt-1",
+                title: "Rare Form",
+                subtitle: "Lightsaber Form • Rare",
+                description: "<p>Learn <strong>Rare Form</strong></p>",
+                bonusItems: ["+4 Stash"],
+                rewards: [
+                  {
+                    kind: "startProject",
+                    clockName: "Master Rare Form",
+                    max: 8,
+                    completionEvent: {
+                      title: "Mastered",
+                      description: "Done",
+                      deleteSourceClock: true,
+                      options: [{ id: "g1", title: "Rare Form", description: "", rewards: [] }],
+                    },
+                  },
+                  { kind: "addStash", amount: 4 },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const winHtml = new EventWindow({ target: pcWithHtmlEv as unknown as never });
+    const ctxHtml = await winHtml._prepareContext({});
+    assert.equal(ctxHtml.activeEventDescriptionHtml, "<p>Intro <em>HTML</em></p>");
+    const bgView = (ctxHtml.bonusGrants as Array<{ label: string; detailHtml: string }>)[0];
+    assert.equal(bgView?.detailHtml, "<p>+1d counter</p>");
+    const optView = (ctxHtml.options as Array<{ descriptionHtml: string; bonusItems: string[] }>)[0];
+    assert.equal(optView?.descriptionHtml, "<p>Learn <strong>Rare Form</strong></p>");
+    assert.deepEqual(optView?.bonusItems, ["+4 Stash"]);
+
+    // 5. Crew Ability routing + deleteSourceClock on applyEventOption
+    const crewEmbeddedCreates: unknown[] = [];
+    const pcEmbeddedCreates: unknown[] = [];
+    let clockDeleted = false;
+
+    const crewDoc = {
+      id: "crew-r",
+      uuid: "Actor.crew-r",
+      name: "Mynock Crew",
+      type: "crew",
+      isOwner: true,
+      items: { contents: [], get: () => undefined },
+      system: { pendingEvents: [] },
+      async createEmbeddedDocuments(_t: string, docs: unknown[]) {
+        crewEmbeddedCreates.push(...docs);
+        return docs;
+      },
+      async update() {
+        return this;
+      },
+    };
+    const triggerClock = {
+      id: "clk-del",
+      uuid: "Actor.clk-del",
+      name: "Training Clock",
+      type: "clock",
+      isOwner: true,
+      items: { contents: [], get: () => undefined },
+      system: { value: 4, max: 4, count: 1, category: "project", type: "clock" },
+      async delete() {
+        clockDeleted = true;
+        return this;
+      },
+    };
+    const pcWithCrew = {
+      id: "pc-r",
+      uuid: "Actor.pc-r",
+      name: "Sera",
+      type: "character",
+      isOwner: true,
+      items: { contents: [], get: () => undefined },
+      system: {
+        crewUuid: "Actor.crew-r",
+        clocks: ["Actor.clk-del"],
+        levelUp: { level: 1, xp: 0, pendingDraws: 0, triggers: [] },
+        pendingEvents: [
+          {
+            id: "ev-crew-ab",
+            kind: "clock-complete",
+            createdAt: 100,
+            title: "Crew Reward",
+            description: "Gain crew ability",
+            sourceClockUuid: "Actor.clk-del",
+            deleteSourceClock: true,
+            options: [
+              {
+                id: "opt-crew",
+                title: "Patron Ties",
+                description: "",
+                rewards: [
+                  {
+                    kind: "addAbility",
+                    itemUuid: "",
+                    itemName: "Patron Ties",
+                    rarity: "common",
+                    category: "General",
+                    forcePower: false,
+                    crewAbility: true,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      async createEmbeddedDocuments(_t: string, docs: unknown[]) {
+        pcEmbeddedCreates.push(...docs);
+        return docs;
+      },
+      async update(payload: Record<string, unknown>) {
+        if ("system.pendingEvents" in payload) {
+          this.system.pendingEvents = payload["system.pendingEvents"] as never[];
+        }
+        if ("system.clocks" in payload) {
+          this.system.clocks = payload["system.clocks"] as string[];
+        }
+        return this;
+      },
+    };
+
+    mockState.actorStore.push(crewDoc, triggerClock, pcWithCrew);
+    g.fromUuid = async (uuid: string) =>
+      mockState.actorStore.find((a) => a.uuid === uuid) ?? null;
+
+    // Missing Crew aborts cleanly without consuming the event!
+    pcWithCrew.system.crewUuid = "";
+    const failedCrewApply = await applyEventOption(pcWithCrew as unknown as never, "ev-crew-ab", "opt-crew");
+    assert.equal(failedCrewApply, false);
+    assert.equal(pcWithCrew.system.pendingEvents.length, 1);
+    assert.equal(clockDeleted, false);
+
+    // Linked Crew receives the Crew Ability and deletes triggering clock
+    pcWithCrew.system.crewUuid = "Actor.crew-r";
+    const okCrewApply = await applyEventOption(pcWithCrew as unknown as never, "ev-crew-ab", "opt-crew");
+    assert.equal(okCrewApply, true);
+    assert.equal(pcEmbeddedCreates.length, 0);
+    assert.equal(crewEmbeddedCreates.length, 1);
+    assert.equal(pcWithCrew.system.pendingEvents.length, 0);
+    assert.deepEqual(pcWithCrew.system.clocks, []);
+    assert.equal(clockDeleted, true);
+  } finally {
+    g.fromUuid = prevFromUuid;
   }
 });

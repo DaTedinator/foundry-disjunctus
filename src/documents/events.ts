@@ -16,6 +16,7 @@ import {
   removePendingEvent,
   resolveClockCompletionRecipient,
   setEventDecider,
+  type DynamicCategoryDrawSpec,
   type EventBlueprint,
   type EventOption,
   type EventReward,
@@ -41,9 +42,10 @@ import {
 } from "../types/system.js";
 import type { DisjunctusActor } from "./actor.js";
 import { createCategorizedClock } from "./clock.js";
-import { dispatchGmQuery } from "./gm-queries.js";
+import { callerOwnsActor, dispatchGmQuery } from "./gm-queries.js";
 
 export const DISPATCH_CLOCK_EVENT_QUERY = `${SYSTEM_ID}.dispatchClockEvent` as const;
+export const DELETE_TRIGGERING_CLOCK_QUERY = `${SYSTEM_ID}.deleteTriggeringClock` as const;
 
 function makeEventId(prefix: string): string {
   const rand =
@@ -150,6 +152,28 @@ export function collectLevelUpEngineInput(
       ? { name: tutorActor.name, abilityRefs: tutorSys.tutorAbilities }
       : null;
 
+  // Treat active incomplete Project clocks as if completed so duplicate draws are invalidated.
+  const pendingProjectRewards: EventReward[] = [];
+  const pendingCategoryDraws: DynamicCategoryDrawSpec[] = [];
+  for (const ref of charSys.clocks) {
+    const clock = game.actors.contents.find((a) => a.type === "clock" && matchesActorRef(ref, a));
+    if (!clock) continue;
+    const clkSys = getClockSystem(clock);
+    const totalMax = getTotalClockCapacity(clkSys.max, clkSys.count);
+    if (clkSys.value >= totalMax || clkSys.completionTriggered || !clkSys.completionEvent) {
+      continue;
+    }
+    if (clkSys.completionEvent.bonusGrants) {
+      pendingProjectRewards.push(...clkSys.completionEvent.bonusGrants);
+    }
+    if (clkSys.completionEvent.options.length === 1) {
+      pendingProjectRewards.push(...(clkSys.completionEvent.options[0]?.rewards ?? []));
+    }
+    if (clkSys.completionEvent.dynamicCategoryDraw) {
+      pendingCategoryDraws.push(clkSys.completionEvent.dynamicCategoryDraw);
+    }
+  }
+
   return {
     actorName: actor.name,
     forceSensitive: charSys.forceSensitive,
@@ -159,6 +183,8 @@ export function collectLevelUpEngineInput(
     catalogAbilities,
     catalogSkills,
     tutor,
+    ...(pendingProjectRewards.length > 0 ? { pendingProjectRewards } : {}),
+    ...(pendingCategoryDraws.length > 0 ? { pendingCategoryDraws } : {}),
   };
 }
 
@@ -274,6 +300,8 @@ async function executeSingleReward(
   switch (reward.kind) {
     case "addAbility": {
       const worldDoc = await resolveWorldItemByUuidOrName(reward.itemUuid, reward.itemName, "ability");
+      const isCrewAbility =
+        reward.crewAbility === true || (worldDoc ? getAbilitySystem(worldDoc).crewAbility : false);
       const data = worldDoc
         ? worldDoc.toObject()
         : {
@@ -283,11 +311,32 @@ async function executeSingleReward(
               category: reward.category || "General",
               rarity: reward.rarity,
               forcePower: reward.forcePower,
+              crewAbility: isCrewAbility,
               summary: reward.summary ?? "",
             },
           };
+
+      if (isCrewAbility && actor.type === "character") {
+        const crewUuid = getCharacterSystem(actor).crewUuid;
+        const crew = crewUuid
+          ? game.actors.contents.find((a) => a.type === "crew" && matchesActorRef(crewUuid, a))
+          : undefined;
+        if (!crew) {
+          throw new Error(
+            `Cannot grant Crew Ability "${reward.itemName}" to ${actor.name}: no Crew is linked.`,
+          );
+        }
+        if (!crew.isOwner && game.user?.isGM !== true) {
+          throw new Error(
+            `Cannot add Crew Ability "${reward.itemName}" to ${crew.name}: owner permission required.`,
+          );
+        }
+        await crew.createEmbeddedDocuments("Item", [data]);
+        return `Gained Crew Ability for ${crew.name}: ${reward.itemName}`;
+      }
+
       await actor.createEmbeddedDocuments("Item", [data]);
-      return `Gained ${reward.forcePower ? "Force Power" : "Ability"}: ${reward.itemName}`;
+      return `Gained ${isCrewAbility ? "Crew Ability" : reward.forcePower ? "Force Power" : "Ability"}: ${reward.itemName}`;
     }
 
     case "addSkill": {
@@ -482,14 +531,53 @@ export async function applyEventOption(
       summaries.push(describeEventReward(reward));
     }
     await setGmPendingEvents(removePendingEvent(queue, eventId));
+    if (event.deleteSourceClock && event.sourceClockUuid) {
+      await cleanupTriggeringClock(event.sourceClockUuid, null);
+    }
     await ChatMessage.create({
       content: `<p><strong>GM Event (${event.title}):</strong> ${option.title}${summaries.length > 0 ? ` — ${summaries.join("; ")}` : ""}</p>`,
     });
     return true;
   }
 
-  for (const reward of rewardsToApply) {
-    summaries.push(await executeSingleReward(target, reward, chosenActionKey));
+  try {
+    // Pre-validate Crew Ability routing so failed Character -> Crew delivery aborts before side effects.
+    if (target.type === "character") {
+      for (const reward of rewardsToApply) {
+        if (reward.kind !== "addAbility") continue;
+        const worldDoc = await resolveWorldItemByUuidOrName(
+          reward.itemUuid,
+          reward.itemName,
+          "ability",
+        );
+        const isCrewAbility =
+          reward.crewAbility === true ||
+          (worldDoc ? getAbilitySystem(worldDoc).crewAbility : false);
+        if (!isCrewAbility) continue;
+        const crewUuid = getCharacterSystem(target).crewUuid;
+        const crew = crewUuid
+          ? game.actors.contents.find((a) => a.type === "crew" && matchesActorRef(crewUuid, a))
+          : undefined;
+        if (!crew) {
+          throw new Error(
+            `Cannot grant Crew Ability "${reward.itemName}" to ${target.name}: no Crew is linked.`,
+          );
+        }
+        if (!crew.isOwner && game.user?.isGM !== true) {
+          throw new Error(
+            `Cannot add Crew Ability "${reward.itemName}" to ${crew.name}: owner permission required.`,
+          );
+        }
+      }
+    }
+
+    for (const reward of rewardsToApply) {
+      summaries.push(await executeSingleReward(target, reward, chosenActionKey));
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Failed to apply Event reward.";
+    ui.notifications.error(message);
+    return false;
   }
 
   const nextQueue = removePendingEvent(getActorPendingEvents(target), eventId);
@@ -504,9 +592,57 @@ export async function applyEventOption(
   }
   await target.update(updates);
 
+  if (event.deleteSourceClock && event.sourceClockUuid) {
+    await cleanupTriggeringClock(event.sourceClockUuid, target);
+  }
+
   const note = `${event.title} → ${option.title}${summaries.length > 0 ? ` (${summaries.join("; ")})` : ""}`;
   await recordLogNote("xp", target, note);
   return true;
+}
+
+async function unlinkClockFromActor(
+  actor: Actor,
+  clock: { readonly uuid: string; readonly id: string },
+): Promise<void> {
+  const clocks = Array.isArray((actor.system as { clocks?: unknown }).clocks)
+    ? ((actor.system as { clocks: unknown[] }).clocks.filter((c): c is string => typeof c === "string"))
+    : null;
+  if (!clocks) return;
+  const filtered = clocks.filter((ref) => !matchesActorRef(ref, clock));
+  if (filtered.length !== clocks.length && (actor.isOwner || game.user?.isGM === true)) {
+    await actor.update({ "system.clocks": filtered });
+  }
+}
+
+async function cleanupTriggeringClock(
+  clockUuid: string,
+  preferredActor: DisjunctusActor | null,
+): Promise<void> {
+  const found =
+    game.actors.contents.find((a) => a.type === "clock" && matchesActorRef(clockUuid, a)) ??
+    (await fromUuid(clockUuid));
+  const clock = found && "items" in found && found.type === "clock" ? found : null;
+  const fallbackRef = { uuid: clockUuid, id: clockUuid.split(".").pop() ?? clockUuid };
+
+  if (preferredActor) {
+    await unlinkClockFromActor(preferredActor, clock ?? fallbackRef);
+  }
+
+  if (!clock) return;
+
+  if (clock.isOwner || game.user?.isGM === true) {
+    for (const owner of game.actors.contents) {
+      if (owner.type === "clock") continue;
+      await unlinkClockFromActor(owner, clock);
+    }
+    if (typeof clock.delete === "function") {
+      await clock.delete();
+    }
+    return;
+  }
+
+  await dispatchGmQuery(DELETE_TRIGGERING_CLOCK_QUERY, { clockUuid: clock.uuid });
 }
 
 /**
@@ -631,8 +767,54 @@ export async function handleClockCompleted(
     await pushPendingEventToActor(targetActor as DisjunctusActor, {
       ...event,
       sourceClockUuid: clockActor.uuid,
+      ...(blueprint.deleteSourceClock ? { deleteSourceClock: true } : {}),
     });
   }
+}
+
+/**
+ * GM query handler (`DELETE_TRIGGERING_CLOCK_QUERY`): deletes a completed Clock Actor
+ * and removes its links on behalf of an owning Player when resolved with `deleteSourceClock: true`.
+ *
+ * @param payload - `{ clockUuid }` payload.
+ * @param context - Foundry query caller context.
+ * @returns `true` if deleted cleanly, `false` otherwise.
+ */
+export async function handleDeleteTriggeringClockQuery(
+  payload: unknown,
+  context?: { user?: UserDocument },
+): Promise<boolean> {
+  if (game.user?.isActiveGM !== true) return false;
+  if (typeof payload !== "object" || payload === null) return false;
+  const clockUuid =
+    typeof (payload as Record<string, unknown>).clockUuid === "string"
+      ? ((payload as Record<string, unknown>).clockUuid as string).trim()
+      : "";
+  if (!clockUuid) return false;
+
+  const clock = await fromUuid(clockUuid);
+  if (!clock || !("items" in clock) || clock.type !== "clock") return false;
+
+  const caller = context?.user;
+  const permitted =
+    callerOwnsActor(clock, caller) ||
+    game.actors.contents.some((owner) => {
+      if (owner.type !== "character" && owner.type !== "crew") return false;
+      if (!callerOwnsActor(owner, caller)) return false;
+      const clocks =
+        owner.type === "character" ? getCharacterSystem(owner).clocks : getCrewSystem(owner).clocks;
+      return clocks.some((c) => matchesActorRef(c, clock));
+    });
+  if (!permitted) return false;
+
+  for (const owner of game.actors.contents) {
+    if (owner.type === "clock") continue;
+    await unlinkClockFromActor(owner, clock);
+  }
+  if (typeof clock.delete === "function") {
+    await clock.delete();
+  }
+  return true;
 }
 
 /**

@@ -33,7 +33,7 @@
       flex-direction: row;
       flex-wrap: wrap;
       align-items: baseline;
-      gap: 0.25rem;
+      gap: 0.1rem 0.25rem;
     }
 
     .npc-meta-bullet {
@@ -49,6 +49,17 @@
       font-size: 0.9rem;
       font-style: italic;
       color: var(--dj-text-muted);
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .npc-slug-edit {
+      flex: 0 1 auto;
+
+      .inline-click-input {
+        width: 100%;
+        min-width: 11rem;
+      }
     }
 
     .npc-faction-edit,

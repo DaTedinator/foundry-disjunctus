@@ -60,6 +60,7 @@ export type EventReward =
       readonly rarity: Rarity;
       readonly category: string;
       readonly forcePower: boolean;
+      readonly crewAbility?: boolean;
       readonly summary?: string;
     }
   | {
@@ -150,6 +151,7 @@ export interface EventOption {
   readonly description: string;
   readonly badge?: string;
   readonly highlightRarity?: "rare" | "mythic";
+  readonly bonusItems?: readonly string[];
   readonly rewards: readonly EventReward[];
   readonly disabled?: boolean;
   readonly disabledReason?: string;
@@ -163,6 +165,7 @@ export interface EventBlueprint {
   readonly title: string;
   readonly description: string;
   readonly sourceLabel?: string;
+  readonly deleteSourceClock?: boolean;
   readonly bonusGrants?: readonly EventReward[];
   readonly options: readonly EventOption[];
   readonly dynamicCategoryDraw?: DynamicCategoryDrawSpec;
@@ -208,6 +211,7 @@ export function normalizeEventReward(raw: unknown): EventReward | null {
         rarity: asRarity(raw.rarity),
         category: asString(raw.category).trim(),
         forcePower: raw.forcePower === true,
+        ...(raw.crewAbility === true ? { crewAbility: true } : {}),
         ...(typeof raw.summary === "string" && raw.summary ? { summary: raw.summary } : {}),
       };
     }
@@ -374,6 +378,11 @@ export function normalizeEventOption(raw: unknown, fallbackIndex: number): Event
     raw.highlightRarity === "rare" || raw.highlightRarity === "mythic"
       ? raw.highlightRarity
       : undefined;
+  const bonusItems = Array.isArray(raw.bonusItems)
+    ? raw.bonusItems
+        .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+        .map((item) => item.trim())
+    : undefined;
 
   return {
     id,
@@ -382,6 +391,7 @@ export function normalizeEventOption(raw: unknown, fallbackIndex: number): Event
     description,
     ...(typeof raw.badge === "string" && raw.badge.trim() ? { badge: raw.badge.trim() } : {}),
     ...(highlightRarity ? { highlightRarity } : {}),
+    ...(bonusItems && bonusItems.length > 0 ? { bonusItems } : {}),
     rewards,
     ...(disabled ? { disabled: true } : {}),
     ...(typeof raw.disabledReason === "string" && raw.disabledReason.trim()
@@ -436,6 +446,7 @@ export function normalizeEventBlueprint(raw: unknown): EventBlueprint | null {
     ...(typeof raw.sourceLabel === "string" && raw.sourceLabel.trim()
       ? { sourceLabel: raw.sourceLabel.trim() }
       : {}),
+    ...(raw.deleteSourceClock === true ? { deleteSourceClock: true } : {}),
     ...(bonusGrants ? { bonusGrants } : {}),
     options,
     ...(dynamicCategoryDraw ? { dynamicCategoryDraw } : {}),
@@ -607,7 +618,7 @@ export function pickRandomCrewDecider<T extends { readonly actorUuid: string; re
 export function describeEventReward(reward: EventReward): string {
   switch (reward.kind) {
     case "addAbility":
-      return `${reward.forcePower ? "Force Power" : "Ability"}: ${reward.itemName}`;
+      return `${reward.crewAbility ? "Crew Ability" : reward.forcePower ? "Force Power" : "Ability"}: ${reward.itemName}`;
     case "unlockEnhancement":
       return `Enhancement: ${reward.itemName} — ${reward.enhancementLabel}`;
     case "addActionPip":

@@ -79,6 +79,17 @@
       font-size: 0.9rem;
       font-style: italic;
       color: var(--dj-text-muted);
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .faction-slug-edit {
+      width: 100%;
+
+      .inline-click-input {
+        width: 100%;
+        min-width: 10rem;
+      }
     }
 
     .faction-header-meta {

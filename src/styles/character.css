@@ -1292,15 +1292,17 @@
       flex: 1 1 auto;
       min-width: 0;
 
-      a,
-      .contact-slug {
+      a {
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+        text-transform: uppercase;
       }
 
-      a {
-        text-transform: uppercase;
+      .contact-slug {
+        font-size: 0.78rem;
+        line-height: 1.25;
+        overflow-wrap: break-word;
       }
     }
   }

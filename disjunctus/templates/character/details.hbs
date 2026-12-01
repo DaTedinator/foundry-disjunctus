@@ -44,7 +44,7 @@
             <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
             <div class="contact-identity">
               <a data-action="openContact"><strong>{{this.name}}</strong></a>
-              <small class="muted contact-slug">{{this.slug}}</small>
+              <small class="muted contact-slug" title="{{this.slug}}">{{this.slug}}</small>
             </div>
             {{#if @root.editable}}
               <button type="button" class="standing-btn icon-btn-subtle {{this.standingClass}}" data-action="cycleContactStanding" data-standing="{{this.standing}}" title="Cycle Standing">{{this.standingSymbol}}</button>
