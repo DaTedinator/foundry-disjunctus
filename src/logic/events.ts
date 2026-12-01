@@ -1,0 +1,638 @@
+import {
+  ATTRIBUTE_KEYS,
+  type AttributeKey,
+  type Rarity,
+} from "../data/constants.js";
+
+const VALID_RARITIES: ReadonlySet<Rarity> = new Set([
+  "universal",
+  "common",
+  "uncommon",
+  "rare",
+  "unusual",
+  "unique",
+  "special",
+  "mythic",
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function asString(raw: unknown, fallback = ""): string {
+  return typeof raw === "string" ? raw : fallback;
+}
+
+function asFiniteInt(raw: unknown, fallback = 0): number {
+  const num = Number(raw);
+  return Number.isFinite(num) ? Math.trunc(num) : fallback;
+}
+
+function asAttributeKey(raw: unknown): AttributeKey | null {
+  return ATTRIBUTE_KEYS.includes(raw as AttributeKey) ? (raw as AttributeKey) : null;
+}
+
+function asRarity(raw: unknown): Rarity {
+  return typeof raw === "string" && VALID_RARITIES.has(raw as Rarity)
+    ? (raw as Rarity)
+    : "common";
+}
+
+/**
+ * Dynamic category draw specification resolved at clock-completion time
+ * (used by Ability / Force Power Draw #3's 4-segment study projects).
+ */
+export interface DynamicCategoryDrawSpec {
+  readonly category: string;
+  readonly forcePower: boolean;
+  readonly count: number;
+}
+
+/**
+ * Atomic outcome executed when a player or GM confirms an Event option
+ * (or applied automatically via `bonusGrants`).
+ */
+export type EventReward =
+  | {
+      readonly kind: "addAbility";
+      readonly itemUuid: string;
+      readonly itemName: string;
+      readonly rarity: Rarity;
+      readonly category: string;
+      readonly forcePower: boolean;
+      readonly summary?: string;
+    }
+  | {
+      readonly kind: "unlockEnhancement";
+      readonly itemId?: string;
+      readonly itemName: string;
+      readonly enhancementIndex: number;
+      readonly enhancementLabel: string;
+      readonly enhancementEffect: string;
+      readonly targetItemType?: "ability" | "upgrade";
+    }
+  | {
+      readonly kind: "addActionPip";
+      readonly attribute: AttributeKey;
+      readonly action: string;
+      readonly actionLabel: string;
+      readonly setVisible?: boolean;
+    }
+  | {
+      readonly kind: "chooseFirstActionPip";
+      readonly attribute: AttributeKey;
+      readonly attributeLabel: string;
+      readonly candidates: ReadonlyArray<{ readonly action: string; readonly label: string }>;
+    }
+  | {
+      readonly kind: "addAttributeBonus";
+      readonly attribute: AttributeKey;
+      readonly attributeLabel: string;
+      readonly amount: number;
+    }
+  | {
+      readonly kind: "replaceAttributeBonus";
+      readonly attribute: AttributeKey;
+      readonly attributeLabel: string;
+      readonly action: string;
+      readonly actionLabel: string;
+    }
+  | {
+      readonly kind: "revealAction";
+      readonly attribute: AttributeKey;
+      readonly attributeLabel: string;
+      readonly action: string;
+      readonly actionLabel: string;
+    }
+  | {
+      readonly kind: "addSkill";
+      readonly itemUuid: string;
+      readonly itemName: string;
+      readonly forceSkill: boolean;
+      readonly summary?: string;
+    }
+  | {
+      readonly kind: "contactStanding";
+      readonly actorUuid: string;
+      readonly actorName: string;
+      readonly delta: number;
+    }
+  | {
+      readonly kind: "addXp";
+      readonly amount: number;
+    }
+  | {
+      readonly kind: "addStash";
+      readonly amount: number;
+    }
+  | {
+      readonly kind: "addCoin";
+      readonly amount: number;
+    }
+  | {
+      readonly kind: "startProject";
+      readonly clockName: string;
+      readonly max: 4 | 8;
+      readonly completionEvent: EventBlueprint;
+    }
+  | {
+      readonly kind: "customText";
+      readonly text: string;
+    };
+
+/**
+ * Single selectable option card (or lone auto-grant card) inside an Event.
+ */
+export interface EventOption {
+  readonly id: string;
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly description: string;
+  readonly badge?: string;
+  readonly highlightRarity?: "rare" | "mythic";
+  readonly rewards: readonly EventReward[];
+  readonly disabled?: boolean;
+  readonly disabledReason?: string;
+}
+
+/**
+ * Reusable Event definition stored on Clocks (`completionEvent`) or instantiated
+ * into an Actor's `pendingEvents` queue / GM inbox.
+ */
+export interface EventBlueprint {
+  readonly title: string;
+  readonly description: string;
+  readonly sourceLabel?: string;
+  readonly bonusGrants?: readonly EventReward[];
+  readonly options: readonly EventOption[];
+  readonly dynamicCategoryDraw?: DynamicCategoryDrawSpec;
+}
+
+/**
+ * Origin classification of a queued `PendingEvent`.
+ */
+export type PendingEventKind = "level-up" | "clock-complete" | "ad-hoc";
+
+/**
+ * Concrete pending event stored on a Character, Crew, or world `gmPendingEvents` setting.
+ */
+export interface PendingEvent extends EventBlueprint {
+  readonly id: string;
+  readonly kind: PendingEventKind;
+  readonly createdAt: number;
+  readonly targetActorUuid?: string;
+  readonly sourceClockUuid?: string;
+  readonly deciderActorUuid?: string;
+  readonly deciderName?: string;
+}
+
+/**
+ * Normalize an arbitrary untrusted reward payload into a strictly typed `EventReward`,
+ * returning `null` if required fields are missing or invalid.
+ *
+ * @param raw - Raw persisted or form reward object.
+ * @returns Canonical `EventReward` or `null`.
+ */
+export function normalizeEventReward(raw: unknown): EventReward | null {
+  if (!isRecord(raw) || typeof raw.kind !== "string") return null;
+
+  switch (raw.kind) {
+    case "addAbility": {
+      const itemUuid = asString(raw.itemUuid).trim();
+      const itemName = asString(raw.itemName).trim();
+      if (!itemUuid && !itemName) return null;
+      return {
+        kind: "addAbility",
+        itemUuid,
+        itemName: itemName || itemUuid,
+        rarity: asRarity(raw.rarity),
+        category: asString(raw.category).trim(),
+        forcePower: raw.forcePower === true,
+        ...(typeof raw.summary === "string" && raw.summary ? { summary: raw.summary } : {}),
+      };
+    }
+    case "unlockEnhancement": {
+      const itemName = asString(raw.itemName).trim();
+      const enhancementLabel = asString(raw.enhancementLabel).trim();
+      const enhancementEffect = asString(raw.enhancementEffect);
+      const enhancementIndex = Math.max(0, asFiniteInt(raw.enhancementIndex, 0));
+      if (!itemName && !enhancementLabel && typeof raw.itemId !== "string") return null;
+      const targetItemType =
+        raw.targetItemType === "ability" || raw.targetItemType === "upgrade"
+          ? raw.targetItemType
+          : undefined;
+      return {
+        kind: "unlockEnhancement",
+        ...(typeof raw.itemId === "string" && raw.itemId.trim() ? { itemId: raw.itemId.trim() } : {}),
+        itemName: itemName || "Item",
+        enhancementIndex,
+        enhancementLabel: enhancementLabel || `Enhancement ${enhancementIndex + 1}`,
+        enhancementEffect,
+        ...(targetItemType ? { targetItemType } : {}),
+      };
+    }
+    case "addActionPip": {
+      const attribute = asAttributeKey(raw.attribute);
+      const action = asString(raw.action).trim();
+      if (!attribute || !action) return null;
+      return {
+        kind: "addActionPip",
+        attribute,
+        action,
+        actionLabel: asString(raw.actionLabel).trim() || action,
+        ...(raw.setVisible !== undefined ? { setVisible: raw.setVisible === true } : {}),
+      };
+    }
+    case "chooseFirstActionPip": {
+      const attribute = asAttributeKey(raw.attribute);
+      if (!attribute || !Array.isArray(raw.candidates)) return null;
+      const candidates = raw.candidates
+        .filter((c): c is Record<string, unknown> => isRecord(c))
+        .map((c) => ({
+          action: asString(c.action).trim(),
+          label: asString(c.label).trim() || asString(c.action).trim(),
+        }))
+        .filter((c) => c.action.length > 0);
+      if (candidates.length === 0) return null;
+      return {
+        kind: "chooseFirstActionPip",
+        attribute,
+        attributeLabel: asString(raw.attributeLabel).trim() || attribute,
+        candidates,
+      };
+    }
+    case "addAttributeBonus": {
+      const attribute = asAttributeKey(raw.attribute);
+      if (!attribute) return null;
+      return {
+        kind: "addAttributeBonus",
+        attribute,
+        attributeLabel: asString(raw.attributeLabel).trim() || attribute,
+        amount: Math.max(1, asFiniteInt(raw.amount, 1)),
+      };
+    }
+    case "replaceAttributeBonus": {
+      const attribute = asAttributeKey(raw.attribute);
+      const action = asString(raw.action).trim();
+      if (!attribute || !action) return null;
+      return {
+        kind: "replaceAttributeBonus",
+        attribute,
+        attributeLabel: asString(raw.attributeLabel).trim() || attribute,
+        action,
+        actionLabel: asString(raw.actionLabel).trim() || action,
+      };
+    }
+    case "revealAction": {
+      const attribute = asAttributeKey(raw.attribute);
+      const action = asString(raw.action).trim();
+      if (!attribute || !action) return null;
+      return {
+        kind: "revealAction",
+        attribute,
+        attributeLabel: asString(raw.attributeLabel).trim() || attribute,
+        action,
+        actionLabel: asString(raw.actionLabel).trim() || action,
+      };
+    }
+    case "addSkill": {
+      const itemUuid = asString(raw.itemUuid).trim();
+      const itemName = asString(raw.itemName).trim();
+      if (!itemUuid && !itemName) return null;
+      return {
+        kind: "addSkill",
+        itemUuid,
+        itemName: itemName || itemUuid,
+        forceSkill: raw.forceSkill === true,
+        ...(typeof raw.summary === "string" && raw.summary ? { summary: raw.summary } : {}),
+      };
+    }
+    case "contactStanding": {
+      const actorUuid = asString(raw.actorUuid).trim();
+      if (!actorUuid) return null;
+      return {
+        kind: "contactStanding",
+        actorUuid,
+        actorName: asString(raw.actorName).trim() || "Contact",
+        delta: asFiniteInt(raw.delta, 1) || 1,
+      };
+    }
+    case "addXp": {
+      const amount = Math.max(1, asFiniteInt(raw.amount, 1));
+      return { kind: "addXp", amount };
+    }
+    case "addStash": {
+      const amount = Math.max(1, asFiniteInt(raw.amount, 1));
+      return { kind: "addStash", amount };
+    }
+    case "addCoin": {
+      const amount = Math.max(1, asFiniteInt(raw.amount, 1));
+      return { kind: "addCoin", amount };
+    }
+    case "startProject": {
+      const clockName = asString(raw.clockName).trim();
+      const completionEvent = normalizeEventBlueprint(raw.completionEvent);
+      if (!clockName || !completionEvent) return null;
+      return {
+        kind: "startProject",
+        clockName,
+        max: asFiniteInt(raw.max, 4) >= 8 ? 8 : 4,
+        completionEvent,
+      };
+    }
+    case "customText": {
+      const text = asString(raw.text).trim();
+      if (!text) return null;
+      return { kind: "customText", text };
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * Normalize an arbitrary persisted or form option object into a canonical `EventOption`.
+ *
+ * @param raw - Raw option object.
+ * @param fallbackIndex - Zero-based fallback index used if `id` is blank.
+ * @returns Canonical `EventOption` or `null`.
+ */
+export function normalizeEventOption(raw: unknown, fallbackIndex: number): EventOption | null {
+  if (!isRecord(raw)) return null;
+  const title = asString(raw.title).trim();
+  const description = asString(raw.description);
+  const rewards = Array.isArray(raw.rewards)
+    ? raw.rewards
+        .map((r) => normalizeEventReward(r))
+        .filter((r): r is EventReward => r !== null)
+    : [];
+  const disabled = raw.disabled === true;
+  if (!title && !description && rewards.length === 0 && !disabled) return null;
+
+  const id = asString(raw.id).trim() || `opt-${fallbackIndex + 1}`;
+  const highlightRarity =
+    raw.highlightRarity === "rare" || raw.highlightRarity === "mythic"
+      ? raw.highlightRarity
+      : undefined;
+
+  return {
+    id,
+    title: title || `Option ${fallbackIndex + 1}`,
+    ...(typeof raw.subtitle === "string" && raw.subtitle.trim() ? { subtitle: raw.subtitle.trim() } : {}),
+    description,
+    ...(typeof raw.badge === "string" && raw.badge.trim() ? { badge: raw.badge.trim() } : {}),
+    ...(highlightRarity ? { highlightRarity } : {}),
+    rewards,
+    ...(disabled ? { disabled: true } : {}),
+    ...(typeof raw.disabledReason === "string" && raw.disabledReason.trim()
+      ? { disabledReason: raw.disabledReason.trim() }
+      : {}),
+  };
+}
+
+function normalizeBonusGrants(raw: unknown): readonly EventReward[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const normalized = raw
+    .map((r) => normalizeEventReward(r))
+    .filter((r): r is EventReward => r !== null);
+  return normalized.length > 0 ? normalized : undefined;
+}
+
+function normalizeDynamicCategoryDraw(raw: unknown): DynamicCategoryDrawSpec | undefined {
+  if (!isRecord(raw)) return undefined;
+  const category = asString(raw.category).trim();
+  if (!category) return undefined;
+  return {
+    category,
+    forcePower: raw.forcePower === true,
+    count: Math.max(1, Math.min(6, asFiniteInt(raw.count, 3))),
+  };
+}
+
+/**
+ * Normalize an arbitrary `completionEvent` or blueprint payload into a valid `EventBlueprint`.
+ *
+ * @param raw - Raw persisted or builder blueprint payload.
+ * @returns Normalized `EventBlueprint`, or `null` when empty/unusable.
+ */
+export function normalizeEventBlueprint(raw: unknown): EventBlueprint | null {
+  if (!isRecord(raw)) return null;
+  const title = asString(raw.title).trim();
+  const description = asString(raw.description);
+  const options = Array.isArray(raw.options)
+    ? raw.options
+        .map((opt, idx) => normalizeEventOption(opt, idx))
+        .filter((opt): opt is EventOption => opt !== null)
+    : [];
+  const dynamicCategoryDraw = normalizeDynamicCategoryDraw(raw.dynamicCategoryDraw);
+  const bonusGrants = normalizeBonusGrants(raw.bonusGrants);
+  if (!title && options.length === 0 && !dynamicCategoryDraw && !bonusGrants) {
+    return null;
+  }
+
+  return {
+    title: title || "Event",
+    description,
+    ...(typeof raw.sourceLabel === "string" && raw.sourceLabel.trim()
+      ? { sourceLabel: raw.sourceLabel.trim() }
+      : {}),
+    ...(bonusGrants ? { bonusGrants } : {}),
+    options,
+    ...(dynamicCategoryDraw ? { dynamicCategoryDraw } : {}),
+  };
+}
+
+/**
+ * Normalize a raw persisted `PendingEvent` entry into a strictly conforming object.
+ *
+ * @param raw - Raw array entry from `pendingEvents` or `gmPendingEvents`.
+ * @returns Canonical `PendingEvent` or `null` when invalid.
+ */
+export function normalizePendingEvent(raw: unknown): PendingEvent | null {
+  const blueprint = normalizeEventBlueprint(raw);
+  if (!blueprint || !isRecord(raw)) return null;
+
+  const id = asString(raw.id).trim();
+  if (!id) return null;
+
+  const kind: PendingEventKind =
+    raw.kind === "level-up" || raw.kind === "clock-complete" || raw.kind === "ad-hoc"
+      ? raw.kind
+      : "ad-hoc";
+
+  return {
+    ...blueprint,
+    id,
+    kind,
+    createdAt: Math.max(0, asFiniteInt(raw.createdAt, 0)),
+    ...(typeof raw.targetActorUuid === "string" && raw.targetActorUuid.trim()
+      ? { targetActorUuid: raw.targetActorUuid.trim() }
+      : {}),
+    ...(typeof raw.sourceClockUuid === "string" && raw.sourceClockUuid.trim()
+      ? { sourceClockUuid: raw.sourceClockUuid.trim() }
+      : {}),
+    ...(typeof raw.deciderActorUuid === "string" && raw.deciderActorUuid.trim()
+      ? { deciderActorUuid: raw.deciderActorUuid.trim() }
+      : {}),
+    ...(typeof raw.deciderName === "string" && raw.deciderName.trim()
+      ? { deciderName: raw.deciderName.trim() }
+      : {}),
+  };
+}
+
+/**
+ * Normalize an untrusted array of `PendingEvent` records cleanly, dropping corrupt entries.
+ *
+ * @param raw - Raw array (e.g., from Actor system data or world setting).
+ * @returns Sanitized array of `PendingEvent` items.
+ */
+export function normalizePendingEvents(raw: unknown): PendingEvent[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((entry) => normalizePendingEvent(entry))
+    .filter((entry): entry is PendingEvent => entry !== null);
+}
+
+/**
+ * Return a new array with `event` appended (avoiding duplicate IDs).
+ *
+ * @param list - Existing `PendingEvent` list.
+ * @param event - Event to append.
+ * @returns New immutable array containing `event`.
+ */
+export function appendPendingEvent(
+  list: readonly PendingEvent[],
+  event: PendingEvent,
+): PendingEvent[] {
+  if (list.some((e) => e.id === event.id)) return [...list];
+  return [...list, event];
+}
+
+/**
+ * Return a new array without the event matching `eventId`.
+ *
+ * @param list - Existing `PendingEvent` list.
+ * @param eventId - Event ID to remove.
+ * @returns Filtered immutable array.
+ */
+export function removePendingEvent(
+  list: readonly PendingEvent[],
+  eventId: string,
+): PendingEvent[] {
+  return list.filter((e) => e.id !== eventId);
+}
+
+/**
+ * Immutably record which Crew PC was randomly rolled to decide the specified event.
+ *
+ * @param list - Existing Crew `PendingEvent` list.
+ * @param eventId - Target event ID.
+ * @param decider - Chosen PC `{ actorUuid, name }`.
+ * @returns Updated immutable array of pending events.
+ */
+export function setEventDecider(
+  list: readonly PendingEvent[],
+  eventId: string,
+  decider: { readonly actorUuid: string; readonly name: string },
+): PendingEvent[] {
+  return list.map((ev) =>
+    ev.id === eventId
+      ? { ...ev, deciderActorUuid: decider.actorUuid, deciderName: decider.name }
+      : ev,
+  );
+}
+
+/**
+ * Determine which Actor (or the GM inbox) receives a completed Clock's `completionEvent`.
+ *
+ * Rules:
+ * - Zero linked Character/Crew owners → GM inbox (`{ target: "gm" }`).
+ * - Exactly one linked Character/Crew owner → that Actor.
+ * - Multiple linked owners → if `triggeringUserId` belongs to a single linked Character owner,
+ *   that Character receives it; otherwise ambiguous/GM ticks route to `{ target: "gm" }`.
+ *
+ * @param params - Linked owner descriptors and optional triggering Foundry User ID.
+ * @returns Target descriptor (`actor` with UUID, or `gm`).
+ */
+export function resolveClockCompletionRecipient(params: {
+  readonly linkedOwners: ReadonlyArray<{
+    readonly actorUuid: string;
+    readonly actorType: "character" | "crew";
+    readonly ownerUserIds: readonly string[];
+  }>;
+  readonly triggeringUserId?: string;
+}): { readonly target: "actor"; readonly actorUuid: string } | { readonly target: "gm" } {
+  const { linkedOwners, triggeringUserId } = params;
+  if (linkedOwners.length === 0) return { target: "gm" };
+  if (linkedOwners.length === 1) {
+    return { target: "actor", actorUuid: linkedOwners[0]!.actorUuid };
+  }
+
+  const uid = triggeringUserId?.trim() ?? "";
+  if (!uid) return { target: "gm" };
+
+  const matchingPcs = linkedOwners.filter(
+    (owner) => owner.actorType === "character" && owner.ownerUserIds.includes(uid),
+  );
+  if (matchingPcs.length === 1) {
+    return { target: "actor", actorUuid: matchingPcs[0]!.actorUuid };
+  }
+  return { target: "gm" };
+}
+
+/**
+ * Uniformly pick a random Crew member PC to decide a Crew Event.
+ *
+ * @param members - Candidate PCs linked to the Crew.
+ * @param rng - Optional deterministic RNG (`[0, 1)`) for testing.
+ * @returns Chosen member descriptor, or `null` if the Crew has no linked PCs.
+ */
+export function pickRandomCrewDecider<T extends { readonly actorUuid: string; readonly name: string }>(
+  members: readonly T[],
+  rng: () => number = Math.random,
+): { readonly actorUuid: string; readonly name: string } | null {
+  if (members.length === 0) return null;
+  const idx = Math.min(members.length - 1, Math.max(0, Math.floor(rng() * members.length)));
+  const picked = members[idx]!;
+  return { actorUuid: picked.actorUuid, name: picked.name };
+}
+
+/**
+ * Format a single `EventReward` into a concise human-readable line for UI cards,
+ * chat messages, and GM clock-completion previews.
+ *
+ * @param reward - Canonical `EventReward` entry.
+ * @returns Display string summarizing the reward.
+ */
+export function describeEventReward(reward: EventReward): string {
+  switch (reward.kind) {
+    case "addAbility":
+      return `${reward.forcePower ? "Force Power" : "Ability"}: ${reward.itemName}`;
+    case "unlockEnhancement":
+      return `Enhancement: ${reward.itemName} — ${reward.enhancementLabel}`;
+    case "addActionPip":
+      return `+1 pip in ${reward.actionLabel}`;
+    case "chooseFirstActionPip":
+      return `+1st pip in ${reward.attributeLabel} (choose action)`;
+    case "addAttributeBonus":
+      return `+${reward.amount} to ${reward.attributeLabel} rolls`;
+    case "replaceAttributeBonus":
+      return `Replace +1 ${reward.attributeLabel} roll bonus with 1 pip in ${reward.actionLabel}`;
+    case "revealAction":
+      return `Add ${reward.actionLabel} (${reward.attributeLabel}) to sheet at 0 pips`;
+    case "addSkill":
+      return `${reward.forceSkill ? "Force Talent" : "Skill"}: ${reward.itemName}`;
+    case "contactStanding":
+      return `${reward.delta >= 0 ? "+" : ""}${reward.delta} standing with ${reward.actorName}`;
+    case "addXp":
+      return `+${reward.amount} XP`;
+    case "addStash":
+      return `+${reward.amount} Stash`;
+    case "addCoin":
+      return `+${reward.amount} Coin`;
+    case "startProject":
+      return `Start ${reward.max}-clock: ${reward.clockName}`;
+    case "customText":
+      return reward.text;
+  }
+}

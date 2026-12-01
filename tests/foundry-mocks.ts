@@ -200,6 +200,7 @@ g.foundry = {
       DocumentUUIDField: StubField,
       ArrayField: StubArrayField,
       SchemaField: StubSchemaField,
+      ObjectField: StubField,
     },
   },
   abstract: {
@@ -276,6 +277,10 @@ g.game = {
   settings: {
     register: () => {},
     get: (ns: string, key: string) => settingsStore.get(`${ns}.${key}`),
+    set: async (ns: string, key: string, val: unknown) => {
+      settingsStore.set(`${ns}.${key}`, val);
+      return val;
+    },
   },
   user: { id: "gm-1", isGM: true, isActiveGM: true },
   users: { activeGM: null as unknown },
@@ -320,6 +325,7 @@ g.Folder = {
 };
 
 g.Item = { createDocuments: async () => [], updateDocuments: async () => [], deleteDocuments: async () => [] };
+g.ChatMessage = { create: async (data: Record<string, unknown>) => data };
 g.ui = {
   notifications: {
     info: () => {},

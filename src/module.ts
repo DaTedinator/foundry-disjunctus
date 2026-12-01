@@ -35,6 +35,7 @@ import { ClocksSidebarTab } from "./sheets/clocks-tab.js";
 import { ContactSheet } from "./sheets/contact-sheet.js";
 import { CrewSheet } from "./sheets/crew-sheet.js";
 import { shouldRefreshDirectoriesOnUpdate } from "./sheets/directory-meta.js";
+import { EventWindow } from "./sheets/event-window.js";
 import { FactionSheet } from "./sheets/faction-sheet.js";
 import { ZoneSheet } from "./sheets/zone-sheet.js";
 import { AbilitySheet } from "./sheets/items/ability-sheet.js";
@@ -235,10 +236,17 @@ Hooks.once("setup", () => {
  * Expose system utilities and run one-time active-GM linked-token migration once Foundry is ready.
  */
 Hooks.once("ready", () => {
+  for (const actor of game.actors.contents) {
+    if (actor.type === "character" || actor.type === "crew") {
+      const list = (actor.system as { pendingEvents?: unknown }).pendingEvents;
+      lastPendingEventCounts.set(actor.uuid, Array.isArray(list) ? list.length : 0);
+    }
+  }
   game.disjunctus = {
     importVaultData,
     deleteEverything,
     syncLinkedTokens: ensureLinkedActorTokens,
+    openGmPendingEvents: () => EventWindow.openForGm(),
   };
   if (game.user?.isActiveGM === true) {
     void ensureLinkedActorTokens();
@@ -552,8 +560,11 @@ Hooks.on("createActor", (doc: unknown, _options: unknown, userId: unknown) => {
   rerenderSheetsDependingOnActor(actor);
 });
 
+const lastPendingEventCounts = new Map<string, number>();
+
 /**
  * Refresh sidebars and dependent sheets when an Actor updates.
+ * Auto-opens `EventWindow` for owning players when new `pendingEvents` arrive.
  * Note: Foundry `updateActor` passes 4 arguments `(doc, changed, options, userId)`.
  */
 Hooks.on("updateActor", (doc: unknown, changed: unknown, _options: unknown, _userId: unknown) => {
@@ -565,6 +576,27 @@ Hooks.on("updateActor", (doc: unknown, changed: unknown, _options: unknown, _use
     refreshAllDirectories();
   }
   rerenderSheetsDependingOnActor(actor);
+
+  if (actor.type === "character" || actor.type === "crew") {
+    const rawList = (actor.system as { pendingEvents?: unknown }).pendingEvents;
+    const count = Array.isArray(rawList) ? rawList.length : 0;
+    const prevCount = lastPendingEventCounts.get(actor.uuid) ?? 0;
+    lastPendingEventCounts.set(actor.uuid, count);
+
+    const changedSys =
+      typeof changed === "object" && changed !== null && "system" in changed
+        ? (changed as { system?: unknown }).system
+        : undefined;
+    const touchedPending =
+      typeof changedSys === "object" && changedSys !== null && "pendingEvents" in changedSys;
+    if (touchedPending && actor.isOwner) {
+      if (count > prevCount) {
+        void EventWindow.openForActor(actor as DisjunctusActor);
+      } else {
+        EventWindow.refreshIfOpen(actor as DisjunctusActor);
+      }
+    }
+  }
 });
 
 /**

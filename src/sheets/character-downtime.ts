@@ -1,6 +1,7 @@
 import { DEFAULT_CREW_XP_PER_LEVEL, DEFAULT_XP_PER_LEVEL } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
 import { createCategorizedClock } from "../documents/clock.js";
+import { triggerCharacterLevelUp } from "../documents/events.js";
 import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
 import { getWorldNumberSetting } from "../logging/settings.js";
 import { computeAdvancementXp, computeIndulgeVice } from "../logic/downtime.js";
@@ -12,6 +13,7 @@ import {
   openWorkProjectDialog,
   openXpTriggerEventDialog,
 } from "./downtime-dialogs.js";
+import { EventWindow } from "./event-window.js";
 import { removeArrayEntry, resolveLinkedClocks } from "./sheet-helpers.js";
 
 /**
@@ -159,12 +161,16 @@ export async function handleRecover(actor: DisjunctusActor): Promise<void> {
 
 /**
  * Spend `xpPerLevel` XP to increment `actor`'s Level and pending Advancement draws.
- * Optionally logs the selected Tutor NPC used during training.
+ * For Character Actors, immediately draws a Level-Up Event hand (including any selected Tutor
+ * draw) and opens `EventWindow`.
  *
  * @param actor - Character or Crew Actor training.
- * @param tutorName - Optional Tutor NPC name selected on the sheet.
+ * @param tutorActor - Optional Tutor NPC selected on the sheet.
  */
-export async function handleTrain(actor: DisjunctusActor, tutorName?: string): Promise<void> {
+export async function handleTrain(
+  actor: DisjunctusActor,
+  tutorActor?: Actor | null,
+): Promise<void> {
   const { level, xp, pendingDraws } = getAdvancementSystem(actor);
   const xpCost =
     actor.type === "crew"
@@ -183,12 +189,17 @@ export async function handleTrain(actor: DisjunctusActor, tutorName?: string): P
     "system.levelUp.xp": nextXp,
     "system.levelUp.pendingDraws": pendingDraws + 1,
   });
-  const tutorSuffix = tutorName?.trim() ? ` with ${tutorName.trim()}` : "";
+  const tutorSuffix = tutorActor?.name?.trim() ? ` with ${tutorActor.name.trim()}` : "";
   await recordLogNote(
     "xp",
     actor,
     `Trained${tutorSuffix}: Level ${level} → ${nextLevel} (XP ${xp} → ${nextXp})`,
   );
+
+  if (actor.type === "character") {
+    const event = await triggerCharacterLevelUp(actor, tutorActor);
+    await EventWindow.openForActor(actor, event.id);
+  }
 }
 
 /**

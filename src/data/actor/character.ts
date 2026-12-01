@@ -137,6 +137,8 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
           },
         ),
       }),
+
+      pendingEvents: new fields.ArrayField(new fields.ObjectField(), { initial: [] }),
     };
   }
 

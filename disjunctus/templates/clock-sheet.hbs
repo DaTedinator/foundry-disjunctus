@@ -55,6 +55,26 @@
             <option value="track" {{#if (eq system.type "track")}}selected{{/if}}>Track</option>
           </select>
         </label>
+        {{#if isGM}}
+          <div class="clock-completion-panel">
+            <h5>On Completion (GM Only)</h5>
+            {{#if hasCompletionEvent}}
+              <p class="clock-completion-title">{{completionEventTitle}}</p>
+              {{#if completionEventPreview}}
+                <p class="clock-completion-preview muted">{{completionEventPreview}}</p>
+              {{/if}}
+              {{#if completionTriggered}}
+                <p class="clock-completion-status muted">Already triggered (rewind &lt; max to re-arm)</p>
+              {{/if}}
+              <div class="clock-completion-actions">
+                <button type="button" class="dt-text-action" data-action="editCompletionEvent">Edit</button>
+                <button type="button" class="dt-text-action" data-action="clearCompletionEvent">Clear</button>
+              </div>
+            {{else}}
+              <button type="button" class="dt-text-action" data-action="editCompletionEvent">+ Add Event</button>
+            {{/if}}
+          </div>
+        {{/if}}
       </aside>
     {{/if}}
   </div>

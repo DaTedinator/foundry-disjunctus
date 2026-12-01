@@ -1,8 +1,10 @@
 import { CLOCK_CATEGORY_META } from "../data/constants.js";
 import { advanceWorldClock } from "../documents/clock.js";
 import { CLOCK_STYLE_CONFIG, toClockViewData } from "../logic/clocks.js";
+import { describeEventReward } from "../logic/events.js";
 import { transformClockSubmitData } from "../logic/sheet-submit.js";
 import { getClockSystem } from "../types/system.js";
+import { openEventBuilderDialog } from "./event-dialogs.js";
 import { enrichRichTextField } from "./sheet-helpers.js";
 
 const { HandlebarsApplicationMixin } = foundry.applications.api;
@@ -22,6 +24,8 @@ export class ClockSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     form: { submitOnChange: true, closeOnSubmit: false },
     actions: {
       toggleSetup: ClockSheet.prototype._onToggleSetup,
+      editCompletionEvent: ClockSheet.prototype._onEditCompletionEvent,
+      clearCompletionEvent: ClockSheet.prototype._onClearCompletionEvent,
     },
   };
 
@@ -35,10 +39,42 @@ export class ClockSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const view = toClockViewData(this.actor);
     const categories = Object.values(CLOCK_CATEGORY_META);
     const sys = getClockSystem(this.actor);
+    const isGM = game.user?.isGM === true;
     const descriptionField = await enrichRichTextField(sys.description, this.actor, this.isEditable);
+
+    // Strictly withhold completionEvent metadata from non-GM users until completion.
+    const gmCompletionContext =
+      isGM && sys.completionEvent
+        ? {
+            hasCompletionEvent: true,
+            completionEventTitle: sys.completionEvent.title,
+            completionEventOptionCount: sys.completionEvent.options.length,
+            completionEventPreview: sys.completionEvent.dynamicCategoryDraw
+              ? `Draw ${sys.completionEvent.dynamicCategoryDraw.count} from ${sys.completionEvent.dynamicCategoryDraw.category}`
+              : sys.completionEvent.options
+                  .map((o) =>
+                    o.rewards.length > 0
+                      ? `${o.title}: ${o.rewards.map(describeEventReward).join(", ")}`
+                      : o.title,
+                  )
+                  .join(" | "),
+            completionTriggered: sys.completionTriggered,
+          }
+        : isGM
+          ? {
+              hasCompletionEvent: false,
+              completionEventTitle: "",
+              completionEventOptionCount: 0,
+              completionEventPreview: "",
+              completionTriggered: sys.completionTriggered,
+            }
+          : {};
+
     return {
       actor: this.actor,
       system: sys,
+      isGM,
+      ...gmCompletionContext,
       descriptionField,
       isTrack: view.isTrack,
       totalMax: view.totalMax,
@@ -90,5 +126,28 @@ export class ClockSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     if (!this.isEditable) return;
     this.#setupOpen = !this.#setupOpen;
     await this.render();
+  }
+
+  async _onEditCompletionEvent(): Promise<void> {
+    if (game.user?.isGM !== true) return;
+    const current = getClockSystem(this.actor).completionEvent;
+    const blueprint = await openEventBuilderDialog({
+      dialogTitle: `On Completion Event: ${this.actor.name}`,
+      submitLabel: "Save Event",
+      initialBlueprint: current,
+    });
+    if (!blueprint) return;
+    await this.actor.update({
+      "system.completionEvent": blueprint,
+      "system.completionTriggered": false,
+    });
+  }
+
+  async _onClearCompletionEvent(): Promise<void> {
+    if (game.user?.isGM !== true) return;
+    await this.actor.update({
+      "system.completionEvent": null,
+      "system.completionTriggered": false,
+    });
   }
 }

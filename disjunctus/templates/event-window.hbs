@@ -1,0 +1,125 @@
+<section class="disjunctus-event-window">
+  {{#if hasEvents}}
+    {{#if hasMultipleEvents}}
+      <nav class="event-tabs" aria-label="Pending Events">
+        {{#each eventTabs}}
+          <button
+            type="button"
+            class="event-tab-btn {{#if this.active}}active{{/if}}"
+            data-action="selectEventTab"
+            data-event-id="{{this.id}}"
+          >{{this.title}}</button>
+        {{/each}}
+      </nav>
+    {{/if}}
+
+    {{#if activeEvent}}
+      <header class="event-window-header">
+        <div class="event-title-group">
+          <h2 class="event-title">{{activeEvent.title}}</h2>
+          {{#if activeEvent.sourceLabel}}
+            <span class="event-source-pill">{{activeEvent.sourceLabel}}</span>
+          {{/if}}
+        </div>
+        {{#if activeEvent.description}}
+          <p class="event-description">{{activeEvent.description}}</p>
+        {{/if}}
+      </header>
+
+      {{#if isCrewEvent}}
+        <div class="event-decider-bar">
+          <span class="event-decider-label">
+            {{#if hasDecider}}
+              Decider: <strong>{{deciderName}}</strong>
+            {{else}}
+              Crew Decision — No decider rolled yet
+            {{/if}}
+          </span>
+          {{#if canAct}}
+            <button type="button" class="event-decider-btn" data-action="rollDecider">
+              <i class="fas fa-dice"></i>
+              <span>{{#if hasDecider}}Re-roll Who Chooses{{else}}Roll Who Chooses{{/if}}</span>
+            </button>
+          {{/if}}
+        </div>
+      {{/if}}
+
+      {{#if hasBonusGrants}}
+        <div class="event-bonus-banner">
+          <strong class="event-bonus-title">Automatic Bonus Granted</strong>
+          <ul class="event-bonus-list">
+            {{#each bonusGrants}}
+              <li>{{this}}</li>
+            {{/each}}
+          </ul>
+        </div>
+      {{/if}}
+
+      <div class="event-cards-grid {{#if isSingleGrant}}single-option{{/if}}">
+        {{#each options}}
+          <article class="event-card {{#if this.isRare}}event-card--rare{{/if}} {{#if this.isMythic}}event-card--mythic{{/if}} {{#if this.disabled}}event-card--disabled{{/if}}">
+            <header class="event-card-head">
+              <div class="event-card-titles">
+                <h3 class="event-card-title">{{this.title}}</h3>
+                {{#if this.subtitle}}
+                  <span class="event-card-subtitle">{{this.subtitle}}</span>
+                {{/if}}
+              </div>
+              {{#if this.badge}}
+                <span class="event-card-badge">{{this.badge}}</span>
+              {{/if}}
+            </header>
+
+            <div class="event-card-body">
+              {{#if this.description}}
+                <p class="event-card-desc">{{this.description}}</p>
+              {{/if}}
+
+              {{#if this.rewardSummaries.length}}
+                <ul class="event-card-rewards">
+                  {{#each this.rewardSummaries}}
+                    <li>{{this}}</li>
+                  {{/each}}
+                </ul>
+              {{/if}}
+
+              {{#if this.actionChoice}}
+                <label class="event-action-choice">
+                  <span>Choose {{this.actionChoice.attributeLabel}} Action:</span>
+                  <select class="event-action-select" data-option-id="{{this.id}}">
+                    {{#each this.actionChoice.candidates}}
+                      <option value="{{this.action}}">{{this.label}}</option>
+                    {{/each}}
+                  </select>
+                </label>
+              {{/if}}
+            </div>
+
+            <footer class="event-card-footer">
+              {{#if this.disabled}}
+                <span class="event-disabled-note">{{this.disabledReason}}</span>
+              {{else}}
+                {{#if @root.canAct}}
+                  <button
+                    type="button"
+                    class="event-choose-btn"
+                    data-action="selectOption"
+                    data-option-id="{{this.id}}"
+                  >{{#if @root.isSingleGrant}}Accept{{else}}Choose{{/if}}</button>
+                {{/if}}
+              {{/if}}
+            </footer>
+          </article>
+        {{/each}}
+      </div>
+
+      {{#if canDismiss}}
+        <footer class="event-window-footer">
+          <button type="button" class="event-dismiss-btn" data-action="dismissEvent">Dismiss Event</button>
+        </footer>
+      {{/if}}
+    {{/if}}
+  {{else}}
+    <p class="muted event-empty-msg">No pending events for {{targetName}}.</p>
+  {{/if}}
+</section>

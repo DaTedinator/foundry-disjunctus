@@ -14,6 +14,7 @@ import {
   type Standing,
 } from "../data/constants.js";
 import { createCategorizedClock } from "../documents/clock.js";
+import { pushPendingEventToActor } from "../documents/events.js";
 import {
   getClientCrossActorEditState,
   requestCohortStatusUpdate,
@@ -57,6 +58,8 @@ import {
   handleTrain,
 } from "./character-downtime.js";
 import { getStandingDisplay } from "./contact-sheet.js";
+import { openEventBuilderDialog } from "./event-dialogs.js";
+import { EventWindow } from "./event-window.js";
 import {
   buildUpgradeView,
   enrichRichTextField,
@@ -143,6 +146,8 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       removeXpEvent: CrewSheet.prototype._onRemoveXpEvent,
       applyXp: CrewSheet.prototype._onApplyXp,
       train: CrewSheet.prototype._onTrain,
+      openPendingEvents: CrewSheet.prototype._onOpenPendingEvents,
+      createAdHocEvent: CrewSheet.prototype._onCreateAdHocEvent,
     },
   };
 
@@ -477,6 +482,8 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       readyToLevel: xp >= DEFAULT_CREW_XP_PER_LEVEL,
       triggers,
       hasPendingXpEvents,
+      pendingEventsCount: sys.pendingEvents.length,
+      hasPendingEvents: sys.pendingEvents.length > 0,
       ...this.prepareClockStyleContext(),
       editable: this.isEditable,
     };
@@ -867,5 +874,28 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
 
   async _onTrain(): Promise<void> {
     await handleTrain(this.disjunctusActor);
+  }
+
+  async _onOpenPendingEvents(): Promise<void> {
+    await EventWindow.openForActor(this.disjunctusActor);
+  }
+
+  async _onCreateAdHocEvent(): Promise<void> {
+    if (game.user?.isGM !== true) return;
+    const blueprint = await openEventBuilderDialog({
+      dialogTitle: `Create Event for ${this.actor.name}`,
+      submitLabel: "Send Event",
+      targetActor: this.disjunctusActor,
+    });
+    if (!blueprint) return;
+    await pushPendingEventToActor(this.disjunctusActor, {
+      ...blueprint,
+      id: `adhoc-${Date.now()}-${foundry.utils.randomID()}`,
+      kind: "ad-hoc",
+      createdAt: Date.now(),
+    });
+    if (this.actor.isOwner) {
+      await EventWindow.openForActor(this.disjunctusActor);
+    }
   }
 }

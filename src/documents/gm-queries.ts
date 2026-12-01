@@ -30,6 +30,7 @@ import {
   handleGrantContactObserverQuery,
 } from "./actor-links.js";
 import { advanceWorldClock, resolveAutoClockFolder } from "./clock.js";
+import { DISPATCH_CLOCK_EVENT_QUERY, handleDispatchClockEventQuery } from "./events.js";
 import { ENSURE_AUTO_SORT_FOLDER_QUERY, resolveAutoContactFolder } from "./folders.js";
 
 export const SYNC_FACTION_RELATION_QUERY = `${SYSTEM_ID}.syncFactionRelation` as const;
@@ -366,7 +367,7 @@ export async function handleAdvanceClockQuery(
 
   if (!linkedOwner) return false;
 
-  await advanceWorldClock(clock, delta);
+  await advanceWorldClock(clock, delta, context?.user?.id);
   return true;
 }
 
@@ -424,6 +425,7 @@ export function registerGmQueries(): void {
   CONFIG.queries[TOGGLE_ZONE_TUTOR_QUERY] = handleToggleZoneTutorQuery;
   CONFIG.queries[ADVANCE_CLOCK_QUERY] = handleAdvanceClockQuery;
   CONFIG.queries[ENSURE_AUTO_SORT_FOLDER_QUERY] = handleEnsureAutoSortFolderQuery;
+  CONFIG.queries[DISPATCH_CLOCK_EVENT_QUERY] = handleDispatchClockEventQuery;
 }
 
 /**

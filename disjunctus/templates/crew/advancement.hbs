@@ -42,6 +42,18 @@
       {{#if editable}}
         <button type="button" class="section-bar-btn" data-action="train" {{#unless readyToLevel}}disabled{{/unless}}>Level Up (-{{xpPerLevel}} XP)</button>
       {{/if}}
+      {{#if (or hasPendingEvents isGM)}}
+        <div class="dt-events-bar">
+          {{#if hasPendingEvents}}
+            <button type="button" class="dt-text-action dt-pending-events-btn" data-action="openPendingEvents">
+              Pending Events ({{pendingEventsCount}})
+            </button>
+          {{/if}}
+          {{#if isGM}}
+            <button type="button" class="dt-text-action" data-action="createAdHocEvent" title="Create GM Ad-Hoc Event">+ Event</button>
+          {{/if}}
+        </div>
+      {{/if}}
     </div>
 
     {{> disjunctus-rich-text field=notesField name="system.notes" label="Notes" headingTag="h3" headingClass="section-bar-label" editable=editable}}

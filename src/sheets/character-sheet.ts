@@ -10,6 +10,7 @@ import {
   type Standing,
 } from "../data/constants.js";
 import { createCategorizedClock } from "../documents/clock.js";
+import { pushPendingEventToActor } from "../documents/events.js";
 import { resolveAutoContactFolder } from "../documents/folders.js";
 import { recordSheetChange } from "../logging/change-log.js";
 import {
@@ -55,6 +56,8 @@ import {
 import { handleCharacterActorDrop, handleCharacterItemDrop } from "./character-drops.js";
 import { getStandingDisplay } from "./contact-sheet.js";
 import { openFlashbackDialog, openInvokeDialog } from "./downtime-dialogs.js";
+import { openEventBuilderDialog } from "./event-dialogs.js";
+import { EventWindow } from "./event-window.js";
 import {
   enrichRichTextField,
   removeArrayEntry,
@@ -116,6 +119,8 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       recover: CharacterSheet.prototype._onRecover,
       selectTrainTutor: CharacterSheet.prototype._onSelectTrainTutor,
       train: CharacterSheet.prototype._onTrain,
+      openPendingEvents: CharacterSheet.prototype._onOpenPendingEvents,
+      createAdHocEvent: CharacterSheet.prototype._onCreateAdHocEvent,
       addXpEvent: CharacterSheet.prototype._onAddXpEvent,
       removeXpEvent: CharacterSheet.prototype._onRemoveXpEvent,
       applyXp: CharacterSheet.prototype._onApplyXp,
@@ -483,6 +488,8 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       hasPendingXpEvents: triggers.some((t) => t.events.length > 0),
       isGM,
       canCreateContact: this.isEditable && (isGM || !getWorldBooleanSetting("restrictPlayerContacts")),
+      pendingEventsCount: sys.pendingEvents.length,
+      hasPendingEvents: sys.pendingEvents.length > 0,
       gmClockTemplate,
       gmContactTemplate,
       ...this.prepareClockStyleContext(),
@@ -913,14 +920,37 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
   }
 
   async _onTrain(): Promise<void> {
-    let tutorName = "";
+    let tutorActor: Actor | null = null;
     if (this.#selectedTutorUuid) {
       const doc = await fromUuid(this.#selectedTutorUuid);
-      if (doc && "name" in doc && typeof doc.name === "string") {
-        tutorName = doc.name;
+      if (doc && "items" in doc) {
+        tutorActor = doc;
       }
     }
-    await handleTrain(this.disjunctusActor, tutorName || undefined);
+    await handleTrain(this.disjunctusActor, tutorActor);
+  }
+
+  async _onOpenPendingEvents(): Promise<void> {
+    await EventWindow.openForActor(this.disjunctusActor);
+  }
+
+  async _onCreateAdHocEvent(): Promise<void> {
+    if (game.user?.isGM !== true) return;
+    const blueprint = await openEventBuilderDialog({
+      dialogTitle: `Create Event for ${this.actor.name}`,
+      submitLabel: "Send Event",
+      targetActor: this.disjunctusActor,
+    });
+    if (!blueprint) return;
+    await pushPendingEventToActor(this.disjunctusActor, {
+      ...blueprint,
+      id: `adhoc-${Date.now()}-${foundry.utils.randomID()}`,
+      kind: "ad-hoc",
+      createdAt: Date.now(),
+    });
+    if (this.actor.isOwner) {
+      await EventWindow.openForActor(this.disjunctusActor);
+    }
   }
 
   async _onAddXpEvent(_event: Event, target: HTMLElement): Promise<void> {

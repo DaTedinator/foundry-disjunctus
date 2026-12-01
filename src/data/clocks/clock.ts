@@ -41,6 +41,8 @@ export class ClockData extends foundry.abstract.TypeDataModel {
         initial: "other",
         choices: CLOCK_CATEGORIES,
       }),
+      completionEvent: new fields.ObjectField({ required: false, nullable: true, initial: null }),
+      completionTriggered: new fields.BooleanField({ required: true, initial: false }),
     };
   }
 

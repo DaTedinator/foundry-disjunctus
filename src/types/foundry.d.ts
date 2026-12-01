@@ -53,6 +53,10 @@ declare namespace foundry {
       > {
         constructor(fields: TSchema, options?: DataFieldOptions<Record<string, unknown>>);
       }
+
+      class ObjectField extends DataField<Record<string, unknown> | null> {
+        constructor(options?: DataFieldOptions<Record<string, unknown> | null>);
+      }
     }
   }
 
@@ -115,12 +119,14 @@ declare namespace foundry {
       class ApplicationV2 {
         static TABS?: Record<string, ApplicationTabsConfiguration>;
         constructor(options?: Record<string, unknown>);
+        readonly id?: string;
         readonly element: HTMLElement;
         readonly rendered?: boolean;
         readonly state?: number;
         tabGroups?: Record<string, string>;
         render(options?: Record<string, unknown> | boolean): Promise<this>;
         close(options?: Record<string, unknown>): Promise<this>;
+        bringToTop?(): void;
         _prepareContext(options: Record<string, unknown>): Promise<Record<string, unknown>>;
         _prepareTabs(group: string): Record<string, ApplicationTab>;
         _onRender(context: Record<string, unknown>, options: Record<string, unknown>): void | Promise<void>;
@@ -459,15 +465,19 @@ declare const game: {
       },
     ): void;
     get(namespace: string, key: string): unknown;
+    set(namespace: string, key: string, value: unknown): Promise<unknown>;
   };
   user?: UserDocument;
   users?: {
     activeGM?: UserDocument | null;
+    contents?: UserDocument[];
+    get?(id: string): UserDocument | undefined;
   };
   disjunctus?: {
     importVaultData: () => Promise<unknown>;
     deleteEverything: () => Promise<void>;
     syncLinkedTokens?: () => Promise<number>;
+    openGmPendingEvents?: () => unknown;
   };
 };
 

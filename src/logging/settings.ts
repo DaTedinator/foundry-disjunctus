@@ -1,4 +1,5 @@
 import { DEFAULT_XP_PER_LEVEL, SYSTEM_ID } from "../data/constants.js";
+import { normalizePendingEvents, type PendingEvent } from "../logic/events.js";
 
 /**
  * Categories of character sheet edits that can be individually toggled
@@ -97,6 +98,15 @@ export function registerSystemSettings(): void {
       default: item.defaultVal,
     });
   }
+
+  // 4. Hidden System State (GM Event Inbox)
+  game.settings.register(SYSTEM_ID, "gmPendingEvents", {
+    name: "GM Pending Events",
+    scope: "world",
+    config: false,
+    type: Array,
+    default: [],
+  });
 }
 
 /**
@@ -156,4 +166,26 @@ export function getWorldNumberSetting(key: string, fallback: number): number {
   } catch {
     return fallback;
   }
+}
+
+/**
+ * Read the GM's hidden pending events inbox stored in the `gmPendingEvents` world setting.
+ *
+ * @returns Normalized list of pending GM events.
+ */
+export function getGmPendingEvents(): PendingEvent[] {
+  try {
+    return normalizePendingEvents(game.settings.get(SYSTEM_ID, "gmPendingEvents"));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Persist the GM's pending events inbox into the `gmPendingEvents` world setting.
+ *
+ * @param events - Updated pending events array.
+ */
+export async function setGmPendingEvents(events: readonly PendingEvent[]): Promise<void> {
+  await game.settings.set(SYSTEM_ID, "gmPendingEvents", normalizePendingEvents(events));
 }

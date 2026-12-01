@@ -102,6 +102,28 @@ import {
   wouldCreateParentCycle,
 } from "../src/logic/relations.js";
 import {
+  advanceWorldClock,
+} from "../src/documents/clock.js";
+import {
+  appendPendingEvent,
+  normalizeEventBlueprint,
+  normalizePendingEvents,
+  pickRandomCrewDecider,
+  removePendingEvent,
+  resolveClockCompletionRecipient,
+  setEventDecider,
+} from "../src/logic/events.js";
+import {
+  RARITY_WEIGHTS,
+  TUTOR_RARITY_WEIGHTS,
+  generateCategoryDrawEvent,
+  generateLevelUpEvent,
+  getAccessedAbilityCategories,
+  getAccessedForceDisciplines,
+  isEligibleNormalDrawAbility,
+  type LevelUpEngineInput,
+} from "../src/logic/level-up.js";
+import {
   classifyDieResult,
   computeCarriedLoad,
   computeLifestyleRating,
@@ -143,6 +165,7 @@ import { ClocksSidebarTab } from "../src/sheets/clocks-tab.js";
 import { collectPcStandings, ContactSheet } from "../src/sheets/contact-sheet.js";
 import { CrewSheet } from "../src/sheets/crew-sheet.js";
 import { shouldRefreshDirectoriesOnUpdate } from "../src/sheets/directory-meta.js";
+import { EventWindow } from "../src/sheets/event-window.js";
 import { FactionSheet } from "../src/sheets/faction-sheet.js";
 import { AbilitySheet } from "../src/sheets/items/ability-sheet.js";
 import { ClassSheet } from "../src/sheets/items/class-sheet.js";
@@ -2196,6 +2219,8 @@ test("src/types/system.ts boundary accessors normalize defaults, bounds, and par
     count: 4,
     type: "track",
     category: "other",
+    completionEvent: null,
+    completionTriggered: false,
   });
 
   const fac = getFactionSystem({ system: { tier: 0, category: "ISB", relations: [{ actorUuid: "Actor.c1", status: -8 }] } });
@@ -2433,6 +2458,7 @@ test("Phase 6: template PARTS coverage, data-action <-> sheet action wiring, and
     FactionSheet,
     ZoneSheet,
     CrewSheet,
+    EventWindow,
     AbilitySheet,
     ClassSheet,
     GearSheet,
@@ -3762,4 +3788,406 @@ test("Phase 1 legacy cleanup & inline HTML click-to-edit rows", () => {
   assert.equal(upgTpl.includes("inline-html-row") && upgTpl.includes("inline-html-editor"), true);
   assert.equal(abTpl.includes("abilityType") || abTpl.includes("subcategory"), false);
   assert.equal(upgTpl.includes("effectsField"), false);
+});
+
+test("Milestone B: pure event logic, recipients, and crew decider", () => {
+  const bp = normalizeEventBlueprint({
+    title: "Project Done",
+    description: "Choose a reward",
+    options: [
+      { id: "", title: "Gain XP", description: "", rewards: [{ kind: "addXp", amount: 6 }] },
+      { id: "opt-custom", title: "Note", description: "", rewards: [{ kind: "customText", text: "Add 2 ticks" }] },
+    ],
+  });
+  assert.ok(bp);
+  assert.equal(bp.options.length, 2);
+  assert.equal(bp.options[0]?.id, "opt-1");
+  assert.equal(normalizeEventBlueprint({}), null);
+
+  const queue0 = normalizePendingEvents([
+    { id: "ev1", kind: "clock-complete", createdAt: 10, title: "Ev1", description: "", options: [{ id: "o1", title: "O1", description: "", rewards: [] }] },
+    { id: "", title: "Bad" },
+  ]);
+  assert.equal(queue0.length, 1);
+
+  const queue1 = appendPendingEvent(queue0, {
+    id: "ev2",
+    kind: "ad-hoc",
+    createdAt: 20,
+    title: "Crew Ev",
+    description: "",
+    options: [],
+  });
+  assert.equal(queue1.length, 2);
+  // Deduplicates by ID
+  assert.equal(appendPendingEvent(queue1, queue1[1]!).length, 2);
+
+  const withDecider = setEventDecider(queue1, "ev2", { actorUuid: "Actor.pc1", name: "Kaelen" });
+  assert.equal(withDecider[1]?.deciderActorUuid, "Actor.pc1");
+  assert.equal(withDecider[1]?.deciderName, "Kaelen");
+
+  const afterRemove = removePendingEvent(withDecider, "ev1");
+  assert.deepEqual(afterRemove.map((e) => e.id), ["ev2"]);
+
+  // Clock completion recipient rules
+  assert.deepEqual(
+    resolveClockCompletionRecipient({ linkedOwners: [], triggeringUserId: "u1" }),
+    { target: "gm" },
+  );
+  assert.deepEqual(
+    resolveClockCompletionRecipient({
+      linkedOwners: [{ actorUuid: "Actor.pc1", actorType: "character", ownerUserIds: ["u1"] }],
+      triggeringUserId: "gm-1",
+    }),
+    { target: "actor", actorUuid: "Actor.pc1" },
+  );
+  assert.deepEqual(
+    resolveClockCompletionRecipient({
+      linkedOwners: [
+        { actorUuid: "Actor.pc1", actorType: "character", ownerUserIds: ["u1"] },
+        { actorUuid: "Actor.pc2", actorType: "character", ownerUserIds: ["u2"] },
+      ],
+      triggeringUserId: "u2",
+    }),
+    { target: "actor", actorUuid: "Actor.pc2" },
+  );
+  // Multiple owners + GM/ambiguous trigger -> GM inbox
+  assert.deepEqual(
+    resolveClockCompletionRecipient({
+      linkedOwners: [
+        { actorUuid: "Actor.pc1", actorType: "character", ownerUserIds: ["u1"] },
+        { actorUuid: "Actor.pc2", actorType: "character", ownerUserIds: ["u2"] },
+      ],
+      triggeringUserId: "gm-1",
+    }),
+    { target: "gm" },
+  );
+
+  // Crew random decider
+  const picked = pickRandomCrewDecider(
+    [
+      { actorUuid: "Actor.pc1", name: "Kaelen" },
+      { actorUuid: "Actor.pc2", name: "Sera" },
+    ],
+    () => 0.75,
+  );
+  assert.deepEqual(picked, { actorUuid: "Actor.pc2", name: "Sera" });
+  assert.equal(pickRandomCrewDecider([]), null);
+});
+
+test("Milestone B: level-up draw rules, weighting, action rating, tutors, and category draws", () => {
+  assert.deepEqual(RARITY_WEIGHTS, { common: 6, uncommon: 4, rare: 2, mythic: 1 });
+  assert.equal(TUTOR_RARITY_WEIGHTS.unique, 4);
+  assert.equal(TUTOR_RARITY_WEIGHTS.special, 4);
+
+  assert.equal(isEligibleNormalDrawAbility({ crewAbility: false, category: "Heritage", rarity: "common" }), false);
+  assert.equal(isEligibleNormalDrawAbility({ crewAbility: false, category: "General", rarity: "unique" }), false);
+  assert.equal(isEligibleNormalDrawAbility({ crewAbility: false, category: "General", rarity: "special" }), false);
+  assert.equal(isEligibleNormalDrawAbility({ crewAbility: true, category: "General", rarity: "common" }), false);
+  assert.equal(isEligibleNormalDrawAbility({ crewAbility: false, category: "Lightsaber Form", rarity: "rare" }), true);
+
+  const ownedSample: LevelUpEngineInput["ownedItems"] = [
+    {
+      id: "ab1",
+      uuid: "Item.ab1",
+      type: "ability",
+      name: "Form II: Makashi",
+      category: "Lightsaber Form",
+      rarity: "uncommon",
+      forcePower: false,
+      crewAbility: false,
+      forceSkill: false,
+      enhancements: [{ label: "Parry", effect: "+1d defense", unlocked: false }],
+    },
+    {
+      id: "abHer",
+      uuid: "Item.abHer",
+      type: "ability",
+      name: "Bloodline",
+      category: "Heritage",
+      rarity: "common",
+      forcePower: false,
+      crewAbility: false,
+      forceSkill: false,
+      enhancements: [],
+    },
+    {
+      id: "fp1",
+      uuid: "Item.fp1",
+      type: "ability",
+      name: "Telekinesis",
+      category: "Alter",
+      rarity: "common",
+      forcePower: true,
+      crewAbility: false,
+      forceSkill: false,
+      enhancements: [{ label: "Wave", effect: "Area", unlocked: false }],
+    },
+    {
+      id: "fpOther",
+      uuid: "Item.fpOther",
+      type: "ability",
+      name: "Holocron Lore",
+      category: "Other",
+      rarity: "common",
+      forcePower: true,
+      crewAbility: false,
+      forceSkill: false,
+      enhancements: [],
+    },
+  ];
+
+  const accessedCats = getAccessedAbilityCategories(ownedSample);
+  assert.equal(accessedCats.includes("General"), true);
+  assert.equal(accessedCats.includes("Lightsaber Form"), true);
+  assert.equal(accessedCats.includes("Heritage"), false);
+  assert.deepEqual(getAccessedForceDisciplines(ownedSample), ["Alter"]);
+
+  // Non-Force-sensitive PC with empty pools triggers graceful fallback without throwing
+  const nonForceAttrs = getCharacterSystem({
+    system: {
+      forceSensitive: false,
+      attributes: {
+        insight: {
+          bonus: 0,
+          actions: {
+            doctor: { pips: 1, visible: true },
+            investigate: { pips: 1, visible: true },
+            network: { pips: 1, visible: true },
+            repair: { pips: 0, visible: true },
+            slice: { pips: 0, visible: false },
+          },
+        },
+        prowess: {
+          bonus: 1,
+          actions: {
+            hunt: { pips: 0, forcePips: 1, visible: true },
+            pilot: { pips: 0, visible: true },
+            prowl: { pips: 0, visible: false },
+          },
+        },
+        resolve: {
+          bonus: 0,
+          actions: {
+            clash: { pips: 2, visible: true },
+            conceal: { pips: 2, visible: true },
+            persuade: { pips: 2, visible: true },
+            provoke: { pips: 2, visible: true },
+            rush: { pips: 2, visible: true },
+          },
+        },
+      },
+    },
+  }).attributes;
+
+  const baseInput: LevelUpEngineInput = {
+    actorName: "Rook",
+    forceSensitive: false,
+    attributes: nonForceAttrs,
+    ownedItems: ownedSample,
+    contacts: [{ actorUuid: "Actor.npc1", name: "Dex", standing: 0 }],
+    catalogAbilities: [
+      {
+        id: "c1",
+        uuid: "Item.c1",
+        name: "Iron Will",
+        category: "General",
+        rarity: "common",
+        forcePower: false,
+        crewAbility: false,
+        summary: "Resist well",
+        enhancements: [],
+      },
+      {
+        id: "c2",
+        uuid: "Item.c2",
+        name: "Secret Heritage",
+        category: "Heritage",
+        rarity: "common",
+        forcePower: false,
+        crewAbility: false,
+        summary: "Never drawn",
+        enhancements: [],
+      },
+      {
+        id: "c3",
+        uuid: "Item.c3",
+        name: "Unique Masterstroke",
+        category: "Lightsaber Form",
+        rarity: "unique",
+        forcePower: false,
+        crewAbility: false,
+        summary: "Tutor only",
+        enhancements: [],
+      },
+      {
+        id: "fp2",
+        uuid: "Item.fp2",
+        name: "Mind Trick",
+        category: "Alter",
+        rarity: "rare",
+        forcePower: true,
+        crewAbility: false,
+        summary: "Influence",
+        enhancements: [],
+      },
+    ],
+    catalogSkills: [
+      { id: "sk1", uuid: "Item.sk1", name: "Starship Mechanic", forceSkill: false, summary: "" },
+      { id: "sk2", uuid: "Item.sk2", name: "Force Attunement", forceSkill: true, summary: "" },
+    ],
+    tutor: {
+      name: "Ekholam",
+      abilityRefs: ["Item.c3", "Item.ab1"],
+    },
+  };
+
+  // Run multiple seeds on non-Force-sensitive PC with Tutor
+  for (let s = 0; s < 12; s += 1) {
+    let seed = (s + 1) * 0.071;
+    const rng = () => {
+      seed = (seed * 9301 + 49297) % 233280;
+      return seed / 233280;
+    };
+    const ev = generateLevelUpEvent(baseInput, { id: `ev-${s}`, now: 100, rng });
+    assert.equal(ev.kind, "level-up");
+    assert.ok(ev.options.length >= 3);
+    // Never draws Heritage or Force Powers for non-Force-sensitive PC
+    for (const opt of ev.options) {
+      for (const rew of opt.rewards) {
+        if (rew.kind === "addAbility") {
+          assert.notEqual(rew.itemName, "Secret Heritage");
+          assert.equal(rew.forcePower, false);
+        }
+        if (rew.kind === "addSkill") {
+          assert.equal(rew.forceSkill, false);
+        }
+        // Insight rating 3 -> +1 bonus is legal; Prowess has 0 normal pips (even though hunt has forcePips: 1!) so Prowess cannot gain attribute bonus #5
+        if (rew.kind === "addAttributeBonus") {
+          assert.equal(rew.attribute, "insight");
+        }
+      }
+    }
+  }
+
+  // Test Tutor Draw #2 auto-grant when Tutor has no unowned abilities -> always grants shared enhancement in bonusGrants
+  const tutorEnhOnlyInput: LevelUpEngineInput = {
+    ...baseInput,
+    tutor: { name: "Master Vex", abilityRefs: ["Item.ab1"] },
+  };
+  const evTutorEnh = generateLevelUpEvent(tutorEnhOnlyInput, { id: "tutor-enh", rng: () => 0.99 });
+  assert.ok(
+    evTutorEnh.bonusGrants?.some(
+      (r) => r.kind === "unlockEnhancement" && r.itemName === "Form II: Makashi" && r.enhancementLabel === "Parry",
+    ),
+  );
+
+  // Test generateCategoryDrawEvent (4-clock Easy LTP study)
+  const catEvent = generateCategoryDrawEvent(
+    baseInput,
+    { category: "General", forcePower: false, count: 3 },
+    { id: "cat-1", title: "General Study" },
+  );
+  assert.equal(catEvent.options.length, 1);
+  assert.equal(catEvent.options[0]?.title, "Iron Will");
+});
+
+test("Milestone B: ClockSheet GM-only completionEvent, EventWindow context, and advanceWorldClock completion trigger", async () => {
+  mockState.reset();
+  const g = globalThis as Record<string, unknown>;
+  const gmUser = { id: "gm-1", isGM: true, isActiveGM: true };
+  const playerUser = { id: "player-1", isGM: false, isActiveGM: false };
+  const prevUsers = (g.game as { users?: unknown }).users;
+
+  try {
+    const bp = normalizeEventBlueprint({
+      title: "Vault Unlocked",
+      description: "Reap the reward",
+      options: [
+        { id: "opt-1", title: "Claim +2 Coin", description: "", rewards: [{ kind: "addCoin", amount: 2 }] },
+      ],
+    });
+    const clockDoc = {
+      id: "clk-evt",
+      uuid: "Actor.clk-evt",
+      name: "Vault Clock",
+      type: "clock",
+      isOwner: true,
+      system: {
+        value: 3,
+        max: 4,
+        count: 1,
+        type: "clock",
+        category: "project",
+        description: "",
+        completionEvent: bp,
+        completionTriggered: false,
+      },
+      async update(payload: Record<string, unknown>) {
+        if ("system.value" in payload) this.system.value = Number(payload["system.value"]);
+        if ("system.completionTriggered" in payload) {
+          this.system.completionTriggered = payload["system.completionTriggered"] === true;
+        }
+        return this;
+      },
+    };
+
+    // ClockSheet exposes completionEvent ONLY to GM
+    (g.game as { user: unknown }).user = gmUser;
+    const gmClockSheet = new ClockSheet({ document: clockDoc });
+    const gmCtx = await gmClockSheet._prepareContext({});
+    assert.equal(gmCtx.isGM, true);
+    assert.equal(gmCtx.hasCompletionEvent, true);
+    assert.equal(gmCtx.completionEventTitle, "Vault Unlocked");
+
+    (g.game as { user: unknown }).user = playerUser;
+    const playerClockSheet = new ClockSheet({ document: clockDoc });
+    const playerCtx = await playerClockSheet._prepareContext({});
+    assert.equal(playerCtx.isGM, false);
+    assert.equal("hasCompletionEvent" in playerCtx, false);
+    assert.equal("completionEventTitle" in playerCtx, false);
+
+    // Completing clock dispatches completion event once to single linked PC & rewinding re-arms
+    const pcActor = {
+      id: "pc-ev",
+      uuid: "Actor.pc-ev",
+      name: "Aria",
+      type: "character",
+      isOwner: true,
+      ownership: { "player-1": 3 },
+      items: { contents: [], get: () => undefined },
+      system: {
+        clocks: ["Actor.clk-evt"],
+        pendingEvents: [] as unknown[],
+      },
+      async update(payload: Record<string, unknown>) {
+        if ("system.pendingEvents" in payload) {
+          this.system.pendingEvents = payload["system.pendingEvents"] as unknown[];
+        }
+        return this;
+      },
+    };
+    mockState.actorStore.push(pcActor, clockDoc);
+    (g.game as { user: unknown; users: unknown }).user = gmUser;
+    (g.game as { users: unknown }).users = { activeGM: gmUser, contents: [gmUser, playerUser] };
+
+    await advanceWorldClock(clockDoc as unknown as Actor, 1, "gm-1");
+    assert.equal(clockDoc.system.value, 4);
+    assert.equal(clockDoc.system.completionTriggered, true);
+    assert.equal(pcActor.system.pendingEvents.length, 1);
+
+    // EventWindow single-grant presentation context
+    const win = new EventWindow({ target: pcActor as unknown as never });
+    const evCtx = await win._prepareContext({});
+    assert.equal(evCtx.hasEvents, true);
+    assert.equal(evCtx.isSingleGrant, true);
+    assert.equal((evCtx.options as Array<{ title: string }>)[0]?.title, "Claim +2 Coin");
+
+    // Rewinding below max resets completionTriggered so it can fire again
+    await advanceWorldClock(clockDoc as unknown as Actor, -1, "gm-1");
+    assert.equal(clockDoc.system.value, 3);
+    assert.equal(clockDoc.system.completionTriggered, false);
+  } finally {
+    (g.game as { users: unknown }).users = prevUsers;
+  }
 });

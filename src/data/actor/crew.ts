@@ -89,6 +89,7 @@ export class CrewData extends foundry.abstract.TypeDataModel {
       }),
       description: new fields.HTMLField({ required: true, blank: true, initial: "" }),
       notes: new fields.HTMLField({ required: true, blank: true, initial: "" }),
+      pendingEvents: new fields.ArrayField(new fields.ObjectField(), { initial: [] }),
     };
   }
 

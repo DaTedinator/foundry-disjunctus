@@ -3,24 +3,47 @@ import {
   type ClockCategory,
 } from "../data/constants.js";
 import { getWorldBooleanSetting, getWorldStringSetting } from "../logging/settings.js";
-import { advanceClockValue } from "../logic/clocks.js";
+import { advanceClockValue, getTotalClockCapacity } from "../logic/clocks.js";
+import type { EventBlueprint } from "../logic/events.js";
 import { resolveFolderSegments } from "../logic/folders.js";
 import { getClockSystem } from "../types/system.js";
 import type { DisjunctusActor } from "./actor.js";
+import { handleClockCompleted } from "./events.js";
 import { ensureAutoSortFolderForActor } from "./folders.js";
 
 /**
- * Advance or rewind a world `clock` Actor by `delta` segments.
+ * Advance or rewind a world `clock` Actor by `delta` segments, firing any attached
+ * `completionEvent` once when the clock transitions from incomplete to complete.
  *
  * @param clockActor - World Actor with `type === "clock"`.
  * @param delta - Segment delta (`+1`, `-1`, etc.).
+ * @param triggeringUserId - Optional Foundry User ID that triggered the tick.
  */
-export async function advanceWorldClock(clockActor: Actor, delta: number): Promise<void> {
+export async function advanceWorldClock(
+  clockActor: Actor,
+  delta: number,
+  triggeringUserId?: string,
+): Promise<void> {
   if (clockActor.type !== "clock") return;
 
-  const { value, max, count } = getClockSystem(clockActor);
+  const { value, max, count, completionEvent, completionTriggered } = getClockSystem(clockActor);
+  const totalMax = getTotalClockCapacity(max, count);
   const nextValue = advanceClockValue({ value, max, count }, delta);
-  await clockActor.update({ "system.value": nextValue });
+  const updates: Record<string, unknown> = { "system.value": nextValue };
+
+  const shouldTrigger =
+    value < totalMax && nextValue >= totalMax && !completionTriggered && completionEvent !== null;
+  if (nextValue < totalMax && completionTriggered) {
+    updates["system.completionTriggered"] = false;
+  } else if (shouldTrigger) {
+    updates["system.completionTriggered"] = true;
+  }
+
+  await clockActor.update(updates);
+
+  if (shouldTrigger) {
+    await handleClockCompleted(clockActor, triggeringUserId ?? game.user?.id);
+  }
 }
 
 /**
@@ -72,6 +95,10 @@ export async function createCategorizedClock(
   category: ClockCategory,
   ownerActor?: DisjunctusActor | null,
   name?: string,
+  options?: {
+    readonly max?: number;
+    readonly completionEvent?: EventBlueprint | null;
+  },
 ): Promise<Actor | undefined> {
   if (game.user?.isGM !== true && getWorldBooleanSetting("restrictPlayerClocks")) {
     ui.notifications.warn("Only the GM can create new Clocks.");
@@ -91,7 +118,7 @@ export async function createCategorizedClock(
             ? `${ownerActor?.name ?? "Faction"} Clock`
             : "New Clock");
 
-  const defaultMax = category === "project" ? 8 : 4;
+  const defaultMax = options?.max ? Math.max(1, Math.min(12, Math.trunc(options.max))) : category === "project" ? 8 : 4;
 
   const inheritOwnership =
     (ownerActor?.type === "character" || ownerActor?.type === "crew") && ownerActor.ownership
@@ -110,6 +137,8 @@ export async function createCategorizedClock(
       type: "clock",
       category,
       description: "",
+      completionEvent: options?.completionEvent ?? null,
+      completionTriggered: false,
     },
   });
 

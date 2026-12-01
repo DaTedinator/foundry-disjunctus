@@ -47,6 +47,16 @@ import type {
   UpgradeImprovementTier,
   UpgradeOption,
 } from "../logic/upgrades.js";
+import {
+  normalizeEventBlueprint,
+  normalizePendingEvents,
+  type DynamicCategoryDrawSpec,
+  type EventBlueprint,
+  type EventOption,
+  type EventReward,
+  type PendingEvent,
+  type PendingEventKind,
+} from "../logic/events.js";
 
 export type {
   ActionState,
@@ -58,10 +68,16 @@ export type {
   ClockCount,
   ClockType,
   ContactLinkEntry,
+  DynamicCategoryDrawSpec,
   EnhancementEntry,
+  EventBlueprint,
+  EventOption,
+  EventReward,
   FactionCategory,
   FactionRelationEntry,
   LoadType,
+  PendingEvent,
+  PendingEventKind,
   Rarity,
   ShipUpgradeType,
   Standing,
@@ -269,6 +285,7 @@ export interface CharacterSystem {
   readonly stash: number;
   readonly downtime: DowntimeState;
   readonly levelUp: LevelUpState;
+  readonly pendingEvents: readonly PendingEvent[];
 }
 
 /**
@@ -306,6 +323,8 @@ export interface ClockSystem {
   readonly count: ClockCount;
   readonly type: ClockType;
   readonly category: ClockCategory;
+  readonly completionEvent: EventBlueprint | null;
+  readonly completionTriggered: boolean;
 }
 
 /**
@@ -365,6 +384,7 @@ export interface CrewSystem {
   readonly levelUp: LevelUpState;
   readonly description: string;
   readonly notes: string;
+  readonly pendingEvents: readonly PendingEvent[];
 }
 
 /**
@@ -803,6 +823,7 @@ export function getCharacterSystem(actor: SystemCarrier | null | undefined): Cha
       spendCoin: rawDt.spendCoin === true,
     },
     levelUp: normalizeLevelUp(sys.levelUp),
+    pendingEvents: normalizePendingEvents(sys.pendingEvents),
   };
 }
 
@@ -855,6 +876,8 @@ export function getClockSystem(actor: SystemCarrier | null | undefined): ClockSy
     count,
     type: sys.type === "track" ? "track" : "clock",
     category: normalizeClockCategory(sys.category),
+    completionEvent: normalizeEventBlueprint(sys.completionEvent),
+    completionTriggered: sys.completionTriggered === true,
   };
 }
 
@@ -950,6 +973,7 @@ export function getCrewSystem(actor: SystemCarrier | null | undefined): CrewSyst
     levelUp: normalizeLevelUp(sys.levelUp),
     description: asString(sys.description),
     notes: asString(sys.notes),
+    pendingEvents: normalizePendingEvents(sys.pendingEvents),
   };
 }
 
