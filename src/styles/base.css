@@ -377,7 +377,8 @@
       border-color: var(--dj-stress);
     }
 
-    &.wanted-pip.filled {
+    &.known-pip.filled,
+    &.infamy-pip.filled {
       background: var(--dj-accent);
       border-color: var(--dj-accent);
     }

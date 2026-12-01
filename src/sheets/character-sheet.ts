@@ -18,14 +18,18 @@ import {
   getWorldStringSetting,
 } from "../logging/settings.js";
 import { transformCharacterSubmitData } from "../logic/sheet-submit.js";
+import { collectAvailableTutorUuids } from "../logic/relations.js";
+import { getUnlockedEnhancements } from "../logic/upgrades.js";
 import { promptDarkSideCheck } from "../rolls/dark-side-check.js";
 import { openRollDialog } from "../rolls/roll-dialog.js";
 import {
   getAbilitySystem,
   getCharacterSystem,
+  getCrewSystem,
   getGearSystem,
   getNpcSystem,
   getSkillSystem,
+  getZoneSystem,
 } from "../types/system.js";
 import { BaseDisjunctusActorSheet } from "./base-actor-sheet.js";
 import {
@@ -62,6 +66,8 @@ import {
  * Character sheet for Player Characters (`character` Actors).
  */
 export class CharacterSheet extends BaseDisjunctusActorSheet {
+  #selectedTutorUuid = "";
+
   static override DEFAULT_OPTIONS: foundry.applications.api.ApplicationConfiguration = {
     classes: ["character"],
     position: { width: 840, height: 790 },
@@ -108,6 +114,7 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       workForCoin: CharacterSheet.prototype._onWorkForCoin,
       workOnProject: CharacterSheet.prototype._onWorkOnProject,
       recover: CharacterSheet.prototype._onRecover,
+      selectTrainTutor: CharacterSheet.prototype._onSelectTrainTutor,
       train: CharacterSheet.prototype._onTrain,
       addXpEvent: CharacterSheet.prototype._onAddXpEvent,
       removeXpEvent: CharacterSheet.prototype._onRemoveXpEvent,
@@ -270,7 +277,8 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
     const currentConditions = [...sys.trauma.conditions];
     const traumaCount = currentConditions.length;
     const traumaMax = sys.trauma.max;
-    const traumaBoxes = Array.from({ length: traumaMax }, (_, i) => ({
+    const traumaBoxCount = Math.max(traumaMax, traumaCount);
+    const traumaBoxes = Array.from({ length: traumaBoxCount }, (_, i) => ({
       value: i + 1,
       filled: i < traumaCount,
     }));
@@ -331,6 +339,70 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       crewDoc && "items" in crewDoc && crewDoc.type === "crew"
         ? { uuid: crewDoc.uuid, name: crewDoc.name }
         : null;
+
+    // Collect unlocked Tutors from the Crew's Active Zone (or across all linked Zones).
+    let hasActiveZoneFilter = false;
+    let activeZoneName = "";
+    const availableTutors: Array<{
+      readonly uuid: string;
+      readonly name: string;
+      readonly slug: string;
+      readonly zoneName: string;
+      readonly selected: boolean;
+    }> = [];
+    if (crewDoc && "items" in crewDoc && crewDoc.type === "crew") {
+      const cSys = getCrewSystem(crewDoc);
+      const resolvedZones: Array<{
+        readonly uuid: string;
+        readonly id: string;
+        readonly name: string;
+        readonly tutors: ReturnType<typeof getZoneSystem>["tutors"];
+      }> = [];
+      for (const zUuid of cSys.zones) {
+        if (!zUuid.trim()) continue;
+        const zDoc = await fromUuid(zUuid.trim());
+        if (!zDoc || !("items" in zDoc) || zDoc.type !== "zone") continue;
+        resolvedZones.push({
+          uuid: zDoc.uuid,
+          id: zDoc.id,
+          name: zDoc.name,
+          tutors: getZoneSystem(zDoc).tutors,
+        });
+      }
+      const activeZoneMatch = cSys.activeZoneUuid.trim()
+        ? resolvedZones.find(
+            (z) =>
+              z.uuid === cSys.activeZoneUuid.trim() ||
+              cSys.activeZoneUuid.trim().endsWith(`.Actor.${z.id}`) ||
+              cSys.activeZoneUuid.trim() === `Actor.${z.id}`,
+          )
+        : undefined;
+      if (activeZoneMatch) {
+        hasActiveZoneFilter = true;
+        activeZoneName = activeZoneMatch.name;
+      }
+
+      const candidateTutors = collectAvailableTutorUuids(cSys.activeZoneUuid, resolvedZones);
+      for (const cand of candidateTutors) {
+        const tutorDoc = await fromUuid(cand.tutorUuid);
+        if (!tutorDoc || !("items" in tutorDoc) || tutorDoc.type !== "npc") continue;
+        availableTutors.push({
+          uuid: tutorDoc.uuid,
+          name: tutorDoc.name,
+          slug: getNpcSystem(tutorDoc).slug,
+          zoneName: cand.zoneName,
+          selected: this.#selectedTutorUuid === tutorDoc.uuid,
+        });
+      }
+      if (
+        this.#selectedTutorUuid &&
+        !availableTutors.some((t) => t.uuid === this.#selectedTutorUuid)
+      ) {
+        this.#selectedTutorUuid = "";
+      }
+    } else {
+      this.#selectedTutorUuid = "";
+    }
     const [lookField, biographyField, notesField] = await Promise.all([
       enrichRichTextField(sys.look, actor, this.isEditable),
       enrichRichTextField(sys.biography, actor, this.isEditable),
@@ -378,6 +450,11 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       embeddedClass: actor.items.contents.find((i) => i.type === "class") ?? null,
       embeddedHeritage: actor.items.contents.find((i) => i.type === "heritage") ?? null,
       linkedCrew,
+      availableTutors,
+      hasActiveZoneFilter,
+      activeZoneName,
+      selectedTutorUuid: this.#selectedTutorUuid,
+      soloTutorSelected: this.#selectedTutorUuid === "",
       abilities: actor.items
         .filter((i) => i.type === "ability")
         .map((item) => {
@@ -388,6 +465,7 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
             isForcePower: abSys.forcePower,
             category: abSys.forcePower ? abSys.category.trim() : normalizeAbilityCategory(abSys.category),
             summary: abSys.summary,
+            unlockedEnhancements: getUnlockedEnhancements(abSys.enhancements),
           };
         }),
       linkedClocks,
@@ -830,8 +908,19 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
     await handleRecover(this.disjunctusActor);
   }
 
+  _onSelectTrainTutor(_event: Event, target: HTMLElement): void {
+    this.#selectedTutorUuid = target.dataset.tutorUuid ?? "";
+  }
+
   async _onTrain(): Promise<void> {
-    await handleTrain(this.disjunctusActor);
+    let tutorName = "";
+    if (this.#selectedTutorUuid) {
+      const doc = await fromUuid(this.#selectedTutorUuid);
+      if (doc && "name" in doc && typeof doc.name === "string") {
+        tutorName = doc.name;
+      }
+    }
+    await handleTrain(this.disjunctusActor, tutorName || undefined);
   }
 
   async _onAddXpEvent(_event: Event, target: HTMLElement): Promise<void> {

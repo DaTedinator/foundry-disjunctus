@@ -32,8 +32,15 @@ DEFAULT_ICONS: dict[str, str] = {
     "gear": "icons/svg/item-bag.svg",
     "skill": "icons/svg/upgrade.svg",
     "npc": "icons/svg/mystery-man.svg",
+    "faction": "icons/svg/castle.svg",
+    "zone": "icons/svg/planet.svg",
+    "upgrade": "icons/svg/anchor.svg",
 }
 FORCE_POWER_ICON = "icons/svg/aura.svg"
+
+VALID_SHIP_UPGRADE_TYPES = {"upgrade", "system", "weapon", "room"}
+VALID_ZONE_UPGRADE_TYPES = {"base", "vehicle", "general"}
+VALID_FACTION_CATEGORIES = {"inquisitors", "isb", "criminal", "other"}
 
 
 @dataclass(frozen=True)
@@ -384,6 +391,160 @@ def normalize_links(
     return cleaned
 
 
+def resolve_vault_subdir(vault_dir: Path, *candidates: str) -> Optional[Path]:
+    """Return the first existing directory path under `vault_dir` from `candidates`.
+
+    Args:
+        vault_dir: Root `obsidian_vault/` path.
+        candidates: Candidate relative subdirectory strings ordered by preference.
+
+    Returns:
+        Existing `Path` or `None` if none of the candidates exist.
+    """
+    for rel in candidates:
+        candidate = vault_dir / rel
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def parse_enhancements(raw_value: Any) -> list[dict[str, Any]]:
+    """Parse Ability, Force Power, or Upgrade `enhancements` YAML entries.
+
+    Accepts lists of `{ "Name": "Effect" }` dicts, multi-key dicts, or plain strings
+    (creating labeled placeholders when unnamed). Emits Foundry `EnhancementEntry` dicts.
+
+    Args:
+        raw_value: Raw YAML `enhancements` list or mapping.
+
+    Returns:
+        List of `{ "label": str, "effect": str, "unlocked": False }` dictionaries.
+    """
+    if raw_value is None:
+        return []
+    entries = raw_value if isinstance(raw_value, list) else [raw_value]
+    result: list[dict[str, Any]] = []
+    unnamed_counter = 1
+    for item in entries:
+        if item is None:
+            continue
+        if isinstance(item, dict):
+            for key, val in item.items():
+                label = clean_text(key)
+                effect = markdown_to_html(clean_text(val))
+                if label or effect:
+                    result.append({
+                        "label": label or f"Enhancement {unnamed_counter}",
+                        "effect": effect,
+                        "unlocked": False,
+                    })
+                    if not label:
+                        unnamed_counter += 1
+        elif isinstance(item, str):
+            text = clean_text(item)
+            if text:
+                result.append({
+                    "label": f"Enhancement {unnamed_counter}",
+                    "effect": markdown_to_html(text),
+                    "unlocked": False,
+                })
+                unnamed_counter += 1
+    return result
+
+
+def parse_upgrade_options(raw_value: Any) -> list[dict[str, str]]:
+    """Parse Ship/Zone Upgrade `options` YAML entries into `{ label, effect }` pairs.
+
+    Supports multi-key dicts (`[{"A": "...", "B": "..."}]`), lists of single-key dicts
+    (`[{"A": "..."}, {"B": "..."}]`), or plain strings (`["...", "..."]`).
+
+    Args:
+        raw_value: Raw YAML `options` field.
+
+    Returns:
+        List of `{ "label": str, "effect": str }` dictionaries.
+    """
+    if raw_value is None:
+        return []
+    items = raw_value if isinstance(raw_value, list) else [raw_value]
+    result: list[dict[str, str]] = []
+    unnamed_counter = 1
+    for item in items:
+        if item is None:
+            continue
+        if isinstance(item, dict):
+            for key, val in item.items():
+                label = clean_text(key)
+                effect = markdown_to_html(clean_text(val))
+                if label or effect:
+                    result.append({
+                        "label": label or f"Option {unnamed_counter}",
+                        "effect": effect,
+                    })
+                    if not label:
+                        unnamed_counter += 1
+        elif isinstance(item, str):
+            text = clean_text(item)
+            if text:
+                result.append({
+                    "label": f"Option {unnamed_counter}",
+                    "effect": markdown_to_html(text),
+                })
+                unnamed_counter += 1
+    return result
+
+
+def parse_upgrade_improvements(raw_value: Any) -> list[dict[str, Any]]:
+    """Parse Upgrade multi-tier `improvements` YAML entries into ordered tier objects.
+
+    Each element in `raw_value` becomes one tier `{ options, selectedOption: -1, unlocked: False }`.
+
+    Args:
+        raw_value: Raw YAML `improvements` list.
+
+    Returns:
+        List of Upgrade Improvement tier dictionaries.
+    """
+    if not isinstance(raw_value, list):
+        return []
+    tiers: list[dict[str, Any]] = []
+    for raw_tier in raw_value:
+        if raw_tier is None:
+            continue
+        tier_options = parse_upgrade_options(raw_tier)
+        if tier_options:
+            tiers.append({
+                "options": tier_options,
+                "selectedOption": -1,
+                "unlocked": False,
+            })
+    return tiers
+
+
+def infer_ship_upgrade_type(raw_type: Any, rel_parts: tuple[str, ...]) -> str:
+    """Resolve Ship Upgrade subtype from frontmatter `upgrade_type` or parent folder name."""
+    cleaned = clean_text(raw_type).lower()
+    if cleaned in VALID_SHIP_UPGRADE_TYPES:
+        return cleaned
+    if len(rel_parts) > 1:
+        folder = rel_parts[0].lower().rstrip("s")
+        if folder in VALID_SHIP_UPGRADE_TYPES:
+            return folder
+    return "upgrade"
+
+
+def infer_zone_upgrade_type(raw_type: Any, rel_parts: tuple[str, ...]) -> str:
+    """Resolve Zone Upgrade subtype from frontmatter `upgrade_type` or parent folder name."""
+    cleaned = clean_text(raw_type).lower()
+    if cleaned in VALID_ZONE_UPGRADE_TYPES:
+        return cleaned
+    if len(rel_parts) > 1:
+        folder = rel_parts[0].lower().rstrip("s")
+        if folder in VALID_ZONE_UPGRADE_TYPES:
+            return folder
+    return "general"
+
+
 def build_foundry_document(
     name: str,
     doc_type: str,
@@ -414,19 +575,20 @@ def build_foundry_document(
     return doc
 
 
-def compile_vault(vault_dir: Path, out_file: Path) -> None:
+def compile_vault(vault_dir: Path, out_file: Path, include_contacts: bool = False) -> None:
     """Parse all supported obsidian_vault folders and emit a single JSON bundle.
 
     Args:
         vault_dir: Path to `obsidian_vault/`.
         out_file: Output JSON file path (e.g., `disjunctus/data/vault-data.json`).
+        include_contacts: Whether to include legacy `NPCs/Contacts/` (default `False`).
     """
     known_names: set[str] = set()
 
-    # 1. Abilities
+    # 1. Character Abilities
     abilities: list[dict[str, Any]] = []
-    abilities_dir = vault_dir / "Abilities"
-    if abilities_dir.is_dir():
+    abilities_dir = resolve_vault_subdir(vault_dir, "Abilities/Character Abilities", "Abilities")
+    if abilities_dir:
         for path in sorted(abilities_dir.rglob("*.md")):
             if path.name.lower() == "blank.md":
                 continue
@@ -436,6 +598,9 @@ def compile_vault(vault_dir: Path, out_file: Path) -> None:
 
             summary = clean_text(note.frontmatter.get("summary"))
             rel_parts = path.relative_to(abilities_dir).parts
+            # Guard against matching sibling folders if falling back to root Abilities/
+            if rel_parts and rel_parts[0].lower() in {"crew abilities", "force powers"}:
+                continue
             category = normalize_ability_category(rel_parts[0]) if len(rel_parts) > 1 else ""
             subcategory = clean_text(note.frontmatter.get("subcategory")) or (
                 normalize_ability_category(rel_parts[1]) if len(rel_parts) > 2 else ""
@@ -450,6 +615,7 @@ def compile_vault(vault_dir: Path, out_file: Path) -> None:
                     icon=DEFAULT_ICONS["ability"],
                     system_data={
                         "forcePower": False,
+                        "crewAbility": False,
                         "abilityType": normalize_enum(
                             note.frontmatter.get("ability_type"),
                             VALID_ABILITY_TYPES,
@@ -466,15 +632,18 @@ def compile_vault(vault_dir: Path, out_file: Path) -> None:
                         ),
                         "summary": markdown_to_html(summary),
                         "longDesc": markdown_to_html(long_desc),
+                        "enhancements": parse_enhancements(note.frontmatter.get("enhancements")),
                     },
                 )
             )
 
     # 2. Force Powers (unified `ability` items with `forcePower: True`)
     force_powers: list[dict[str, Any]] = []
-    powers_dir = vault_dir / "Force Powers"
-    if powers_dir.is_dir():
+    powers_dir = resolve_vault_subdir(vault_dir, "Abilities/Force Powers", "Force Powers")
+    if powers_dir:
         for path in sorted(powers_dir.rglob("*.md")):
+            if path.name.lower() == "blank.md":
+                continue
             note = parse_markdown_note(path)
             if not note:
                 continue
@@ -495,6 +664,7 @@ def compile_vault(vault_dir: Path, out_file: Path) -> None:
                     icon=FORCE_POWER_ICON,
                     system_data={
                         "forcePower": True,
+                        "crewAbility": False,
                         "abilityType": normalize_enum(
                             note.frontmatter.get("ability_type"),
                             VALID_ABILITY_TYPES,
@@ -511,6 +681,46 @@ def compile_vault(vault_dir: Path, out_file: Path) -> None:
                         ),
                         "summary": markdown_to_html(summary),
                         "longDesc": markdown_to_html(clean_text(note.frontmatter.get("long_desc")) or note.body),
+                        "enhancements": parse_enhancements(note.frontmatter.get("enhancements")),
+                    },
+                )
+            )
+
+    # 2b. Crew Abilities (`ability` items with `crewAbility: True`)
+    crew_abilities: list[dict[str, Any]] = []
+    crew_abilities_dir = resolve_vault_subdir(vault_dir, "Abilities/Crew Abilities")
+    if crew_abilities_dir:
+        for path in sorted(crew_abilities_dir.rglob("*.md")):
+            if path.name.lower() == "blank.md":
+                continue
+            note = parse_markdown_note(path)
+            if not note:
+                continue
+            crew_abilities.append(
+                build_foundry_document(
+                    name=note.name,
+                    doc_type="ability",
+                    icon=DEFAULT_ICONS["ability"],
+                    system_data={
+                        "forcePower": False,
+                        "crewAbility": True,
+                        "abilityType": normalize_enum(
+                            note.frontmatter.get("ability_type"),
+                            VALID_ABILITY_TYPES,
+                            "base",
+                            str(path),
+                        ),
+                        "category": "",
+                        "subcategory": clean_text(note.frontmatter.get("subcategory")),
+                        "rarity": normalize_enum(
+                            note.frontmatter.get("rarity"),
+                            VALID_RARITIES,
+                            "common",
+                            str(path),
+                        ),
+                        "summary": markdown_to_html(clean_text(note.frontmatter.get("summary"))),
+                        "longDesc": markdown_to_html(clean_text(note.frontmatter.get("long_desc")) or note.body),
+                        "enhancements": parse_enhancements(note.frontmatter.get("enhancements")),
                     },
                 )
             )
@@ -518,9 +728,11 @@ def compile_vault(vault_dir: Path, out_file: Path) -> None:
     # 3. Items -> gear & Skills -> skill (parsed before Classes/Heritages so `starting_items` resolve)
     known_item_names: dict[str, str] = {}
     gear: list[dict[str, Any]] = []
-    items_dir = vault_dir / "Items"
-    if items_dir.is_dir():
+    items_dir = resolve_vault_subdir(vault_dir, "Gear/Items", "Items")
+    if items_dir:
         for path in sorted(items_dir.rglob("*.md")):
+            if path.name.lower() == "blank.md":
+                continue
             note = parse_markdown_note(path)
             if not note:
                 continue
@@ -561,9 +773,11 @@ def compile_vault(vault_dir: Path, out_file: Path) -> None:
 
     # 3b. Skills (mundane Skills + Force Skills)
     skills: list[dict[str, Any]] = []
-    skills_dir = vault_dir / "Skills"
-    if skills_dir.is_dir():
+    skills_dir = resolve_vault_subdir(vault_dir, "Gear/Skills", "Skills")
+    if skills_dir:
         for path in sorted(skills_dir.rglob("*.md")):
+            if path.name.lower() == "blank.md":
+                continue
             note = parse_markdown_note(path)
             if not note:
                 continue
@@ -572,7 +786,7 @@ def compile_vault(vault_dir: Path, out_file: Path) -> None:
             is_force_skill = bool(
                 note.frontmatter.get("force_skill")
                 or note.frontmatter.get("force_power")
-                or path.parent.name.lower() == "force_powers"
+                or path.parent.name.lower() in {"force_powers", "force_talents"}
             )
             tags = [
                 t for t in clean_string_list(note.frontmatter.get("item_tags"))
@@ -602,12 +816,83 @@ def compile_vault(vault_dir: Path, out_file: Path) -> None:
                 )
             )
 
-    # 4. Classes (skip ??* WIP drafts)
+    # 3c. Ship Upgrades & Zone Upgrades
+    ship_upgrades: list[dict[str, Any]] = []
+    ship_dir = resolve_vault_subdir(vault_dir, "Crews/Ship Upgrades")
+    if ship_dir:
+        for path in sorted(ship_dir.rglob("*.md")):
+            if path.name.lower() == "blank.md":
+                continue
+            note = parse_markdown_note(path)
+            if not note:
+                continue
+            rel_parts = path.relative_to(ship_dir).parts
+            upgrade_type = infer_ship_upgrade_type(note.frontmatter.get("upgrade_type"), rel_parts)
+            ship_upgrades.append(
+                build_foundry_document(
+                    name=note.name,
+                    doc_type="upgrade",
+                    icon=DEFAULT_ICONS["upgrade"],
+                    system_data={
+                        "scope": "ship",
+                        "upgradeType": upgrade_type,
+                        "unlocked": False,
+                        "fine": bool(note.frontmatter.get("fine", False)),
+                        "summary": markdown_to_html(clean_text(note.frontmatter.get("summary"))),
+                        "effects": markdown_to_html(clean_text(note.frontmatter.get("effects"))),
+                        "description": markdown_to_html(
+                            clean_text(note.frontmatter.get("long_description")) or note.body
+                        ),
+                        "options": parse_upgrade_options(note.frontmatter.get("options")),
+                        "selectedOption": -1,
+                        "improvements": parse_upgrade_improvements(note.frontmatter.get("improvements")),
+                        "enhancements": parse_enhancements(note.frontmatter.get("enhancements")),
+                    },
+                )
+            )
+
+    zone_upgrades: list[dict[str, Any]] = []
+    known_zone_upgrade_names: set[str] = set()
+    zone_up_dir = resolve_vault_subdir(vault_dir, "Crews/Zone Upgrades")
+    if zone_up_dir:
+        for path in sorted(zone_up_dir.rglob("*.md")):
+            if path.name.lower() == "blank.md":
+                continue
+            note = parse_markdown_note(path)
+            if not note:
+                continue
+            rel_parts = path.relative_to(zone_up_dir).parts
+            upgrade_type = infer_zone_upgrade_type(note.frontmatter.get("upgrade_type"), rel_parts)
+            known_zone_upgrade_names.add(note.name.lower())
+            zone_upgrades.append(
+                build_foundry_document(
+                    name=note.name,
+                    doc_type="upgrade",
+                    icon=DEFAULT_ICONS["upgrade"],
+                    system_data={
+                        "scope": "zone",
+                        "upgradeType": upgrade_type,
+                        "unlocked": False,
+                        "fine": bool(note.frontmatter.get("fine", False)),
+                        "summary": markdown_to_html(clean_text(note.frontmatter.get("summary"))),
+                        "effects": markdown_to_html(clean_text(note.frontmatter.get("effects"))),
+                        "description": markdown_to_html(
+                            clean_text(note.frontmatter.get("long_description")) or note.body
+                        ),
+                        "options": parse_upgrade_options(note.frontmatter.get("options")),
+                        "selectedOption": -1,
+                        "improvements": parse_upgrade_improvements(note.frontmatter.get("improvements")),
+                        "enhancements": parse_enhancements(note.frontmatter.get("enhancements")),
+                    },
+                )
+            )
+
+    # 4. Classes (skip ??* WIP drafts and blank.md)
     classes: list[dict[str, Any]] = []
-    classes_dir = vault_dir / "Classes"
-    if classes_dir.is_dir():
+    classes_dir = resolve_vault_subdir(vault_dir, "Playbooks/Classes", "Classes")
+    if classes_dir:
         for path in sorted(classes_dir.glob("*.md")):
-            if path.name.startswith("??"):
+            if path.name.startswith("??") or path.name.lower() == "blank.md":
                 continue
             note = parse_markdown_note(path)
             if not note:
@@ -642,9 +927,11 @@ def compile_vault(vault_dir: Path, out_file: Path) -> None:
 
     # 5. Heritages
     heritages: list[dict[str, Any]] = []
-    heritages_dir = vault_dir / "Heritages"
-    if heritages_dir.is_dir():
+    heritages_dir = resolve_vault_subdir(vault_dir, "Playbooks/Heritages", "Heritages")
+    if heritages_dir:
         for path in sorted(heritages_dir.glob("*.md")):
+            if path.name.lower() == "blank.md":
+                continue
             note = parse_markdown_note(path)
             if not note:
                 continue
@@ -685,16 +972,66 @@ def compile_vault(vault_dir: Path, out_file: Path) -> None:
                 )
             )
 
-    # 6. Contacts -> npc Actors (no era subfolder, no questions)
-    contacts: list[dict[str, Any]] = []
-    contacts_dir = vault_dir / "Contacts"
-    if contacts_dir.is_dir():
-        for path in sorted(contacts_dir.glob("*.md")):
+    # 6. Factions (`NPCs/Factions/`)
+    factions: list[dict[str, Any]] = []
+    known_faction_names: set[str] = set()
+    factions_dir = resolve_vault_subdir(vault_dir, "NPCs/Factions")
+    if factions_dir:
+        faction_paths = [p for p in sorted(factions_dir.rglob("*.md")) if p.name.lower() != "blank.md"]
+        for p in faction_paths:
+            known_faction_names.add(p.stem.lower())
+        for path in faction_paths:
             note = parse_markdown_note(path)
             if not note:
                 continue
+            rel_parts = path.relative_to(factions_dir).parts
+            cat_raw = rel_parts[0].lower() if len(rel_parts) > 1 else "other"
+            category = cat_raw if cat_raw in VALID_FACTION_CATEGORIES else "other"
+            raw_tier = note.frontmatter.get("faction_tier", 1)
+            try:
+                tier = max(1, min(5, int(raw_tier))) if raw_tier is not None else 1
+            except (TypeError, ValueError):
+                tier = 1
+            parent_raw = clean_text(note.frontmatter.get("parent_faction"))
+            parent_name = strip_wikilink(parent_raw) if parent_raw else ""
+            if parent_name and parent_name.lower() not in known_faction_names:
+                LOGGER.warning("Unresolved parent_faction %r in %s.", parent_name, path)
 
-            contacts.append(
+            doc = build_foundry_document(
+                name=note.name,
+                doc_type="faction",
+                icon=DEFAULT_ICONS["faction"],
+                system_data={
+                    "slug": clean_text(note.frontmatter.get("slug")),
+                    "tier": tier,
+                    "category": category,
+                    "parentUuid": "",
+                    "clocks": [],
+                    "autoSortClocks": True,
+                    "relations": [],
+                    "description": markdown_to_html(
+                        clean_text(note.frontmatter.get("description")) or note.body
+                    ),
+                    "notes": "",
+                },
+            )
+            if parent_name:
+                doc["parentFactionName"] = parent_name
+            factions.append(doc)
+
+    # 7. General NPCs (`NPCs/General NPCs/`)
+    general_npcs: list[dict[str, Any]] = []
+    general_dir = resolve_vault_subdir(vault_dir, "NPCs/General NPCs")
+    if general_dir:
+        for path in sorted(general_dir.rglob("*.md")):
+            if path.name.lower() == "blank.md":
+                continue
+            note = parse_markdown_note(path)
+            if not note:
+                continue
+            raw_faction = clean_text(note.frontmatter.get("faction") or note.frontmatter.get("faction_name"))
+            faction_name = strip_wikilink(raw_faction) if raw_faction else ""
+            general_npcs.append(
                 build_foundry_document(
                     name=note.name,
                     doc_type="npc",
@@ -702,40 +1039,178 @@ def compile_vault(vault_dir: Path, out_file: Path) -> None:
                     system_data={
                         "slug": clean_text(note.frontmatter.get("slug")),
                         "species": clean_text(note.frontmatter.get("species")),
-                        "factionName": clean_text(
-                            note.frontmatter.get("faction") or note.frontmatter.get("faction_name")
-                        ),
+                        "factionName": faction_name,
                         "factionUuid": "",
-                        "description": "",
+                        "factionRole": clean_text(note.frontmatter.get("faction_role")),
+                        "isContact": False,
+                        "showClocks": True,
+                        "isCohort": False,
+                        "isTutor": False,
+                        "tutorAbilities": [],
+                        "description": markdown_to_html(
+                            clean_text(note.frontmatter.get("description")) or note.body
+                        ),
                         "contactTags": clean_string_list(note.frontmatter.get("contact_tags")),
                         "clocks": [],
                         "autoSortClocks": True,
-                        "notes": markdown_to_html(note.body),
+                        "notes": "",
                     },
                 )
             )
 
+    # 8. Tutors (`NPCs/Tutors/`)
+    tutors: list[dict[str, Any]] = []
+    known_tutor_names: set[str] = set()
+    tutors_dir = resolve_vault_subdir(vault_dir, "NPCs/Tutors")
+    if tutors_dir:
+        for path in sorted(tutors_dir.rglob("*.md")):
+            if path.name.lower() == "blank.md":
+                continue
+            note = parse_markdown_note(path)
+            if not note:
+                continue
+            known_tutor_names.add(note.name.lower())
+            raw_tutor_abilities = clean_string_list(note.frontmatter.get("tutor_abilities"))
+            tutors.append(
+                build_foundry_document(
+                    name=note.name,
+                    doc_type="npc",
+                    icon=DEFAULT_ICONS["npc"],
+                    system_data={
+                        "slug": clean_text(note.frontmatter.get("slug")),
+                        "species": clean_text(note.frontmatter.get("species")),
+                        "factionName": "",
+                        "factionUuid": "",
+                        "factionRole": "",
+                        "isContact": False,
+                        "showClocks": True,
+                        "isCohort": False,
+                        "isTutor": True,
+                        "tutorAbilities": normalize_links(raw_tutor_abilities, known_names, str(path)),
+                        "description": markdown_to_html(
+                            clean_text(note.frontmatter.get("description")) or note.body
+                        ),
+                        "contactTags": [],
+                        "clocks": [],
+                        "autoSortClocks": True,
+                        "notes": "",
+                    },
+                )
+            )
+
+    # 9. Systems / Zones (top-level `Crews/Systems/*.md`, excluding `Locations/` & `blank.md`)
+    zones: list[dict[str, Any]] = []
+    systems_dir = resolve_vault_subdir(vault_dir, "Crews/Systems")
+    if systems_dir:
+        for path in sorted(systems_dir.glob("*.md")):
+            if path.name.lower() == "blank.md":
+                continue
+            note = parse_markdown_note(path)
+            if not note:
+                continue
+            raw_zone_upgrades = (
+                clean_string_list(note.frontmatter.get("base_types"))
+                + clean_string_list(note.frontmatter.get("zone_upgrades"))
+                + clean_string_list(note.frontmatter.get("zone_vehicles"))
+            )
+            raw_zone_tutors = clean_string_list(note.frontmatter.get("zone_tutors"))
+            doc = build_foundry_document(
+                name=note.name,
+                doc_type="zone",
+                icon=DEFAULT_ICONS["zone"],
+                system_data={
+                    "slug": clean_text(note.frontmatter.get("slug")),
+                    "location": clean_text(note.frontmatter.get("location")),
+                    "heat": 0,
+                    "known": False,
+                    "rep": 0,
+                    "pointOfContactUuid": "",
+                    "factions": [],
+                    "npcs": [],
+                    "tutors": [],
+                    "clocks": [],
+                    "autoSortClocks": True,
+                    "description": markdown_to_html(
+                        clean_text(note.frontmatter.get("description")) or note.body
+                    ),
+                    "notes": "",
+                },
+            )
+            doc["zoneUpgrades"] = normalize_links(raw_zone_upgrades, known_zone_upgrade_names, str(path))
+            doc["zoneTutors"] = normalize_links(raw_zone_tutors, known_tutor_names, str(path))
+            zones.append(doc)
+
+    # 10. Contacts -> dropped by default unless `--include-contacts` is explicitly passed
+    contacts: list[dict[str, Any]] = []
+    if include_contacts:
+        contacts_dir = resolve_vault_subdir(vault_dir, "NPCs/Contacts", "Contacts")
+        if contacts_dir:
+            for path in sorted(contacts_dir.glob("*.md")):
+                note = parse_markdown_note(path)
+                if not note:
+                    continue
+
+                contacts.append(
+                    build_foundry_document(
+                        name=note.name,
+                        doc_type="npc",
+                        icon=DEFAULT_ICONS["npc"],
+                        system_data={
+                            "slug": clean_text(note.frontmatter.get("slug")),
+                            "species": clean_text(note.frontmatter.get("species")),
+                            "factionName": clean_text(
+                                note.frontmatter.get("faction") or note.frontmatter.get("faction_name")
+                            ),
+                            "factionUuid": "",
+                            "description": "",
+                            "contactTags": clean_string_list(note.frontmatter.get("contact_tags")),
+                            "clocks": [],
+                            "autoSortClocks": True,
+                            "notes": markdown_to_html(note.body),
+                        },
+                    )
+                )
+
     bundle = {
         "abilities": abilities,
         "forcePowers": force_powers,
+        "crewAbilities": crew_abilities,
+        "shipUpgrades": ship_upgrades,
+        "zoneUpgrades": zone_upgrades,
         "classes": classes,
         "heritages": heritages,
         "gear": gear,
         "skills": skills,
+        "factions": factions,
+        "generalNpcs": general_npcs,
+        "tutors": tutors,
+        "zones": zones,
         "contacts": contacts,
     }
 
     out_file.parent.mkdir(parents=True, exist_ok=True)
     out_file.write_text(json.dumps(bundle, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     LOGGER.info(
-        "Wrote %s (%d abilities, %d forcePowers, %d classes, %d heritages, %d gear, %d skills, %d contacts)",
+        (
+            "Wrote %s (%d abilities, %d forcePowers, %d crewAbilities, "
+            "%d shipUpgrades, %d zoneUpgrades, %d classes, %d heritages, "
+            "%d gear, %d skills, %d factions, %d generalNpcs, %d tutors, "
+            "%d zones, %d contacts)"
+        ),
         out_file,
         len(abilities),
         len(force_powers),
+        len(crew_abilities),
+        len(ship_upgrades),
+        len(zone_upgrades),
         len(classes),
         len(heritages),
         len(gear),
         len(skills),
+        len(factions),
+        len(general_npcs),
+        len(tutors),
+        len(zones),
         len(contacts),
     )
 
@@ -750,10 +1225,15 @@ def main() -> None:
         default=Path("disjunctus/data/vault-data.json"),
         help="Output JSON file path",
     )
+    parser.add_argument(
+        "--include-contacts",
+        action="store_true",
+        help="Include legacy NPCs/Contacts/ markdown notes in compiled JSON",
+    )
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
-    compile_vault(args.vault.resolve(), args.out.resolve())
+    compile_vault(args.vault.resolve(), args.out.resolve(), include_contacts=bool(args.include_contacts))
 
 
 if __name__ == "__main__":

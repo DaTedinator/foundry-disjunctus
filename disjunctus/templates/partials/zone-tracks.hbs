@@ -23,28 +23,28 @@
     </div>
   </div>
 
-  <div class="zone-track-group">
+  <div class="zone-track-group zone-known-group">
     <div class="zone-track-head">
-      <span class="zone-track-label">Wanted</span>
-      <span class="muted">{{wanted}}/4</span>
+      <span class="zone-track-label">Known</span>
     </div>
-    <div class="pip-row zone-track-pips">
-      {{#each wantedBoxes}}
-        {{#if ../editable}}
-          <button
-            type="button"
-            class="pip-dot wanted-pip {{#if this.filled}}filled{{/if}} {{#if ../gmOffline}}gm-offline{{/if}}"
-            data-action="setZoneTrack"
-            {{#if ../zoneUuid}}data-zone-uuid="{{../zoneUuid}}"{{/if}}
-            data-field="wanted"
-            data-value="{{this.value}}"
-            {{#if ../gmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Wanted {{this.value}} / 4"{{/if}}
-          ></button>
-        {{else}}
-          <span class="pip-dot wanted-pip {{#if this.filled}}filled{{/if}}"></span>
-        {{/if}}
-      {{/each}}
-    </div>
+    {{#if editable}}
+      <button
+        type="button"
+        class="zone-known-btn {{#if known}}is-known{{/if}} {{#if gmOffline}}gm-offline{{/if}}"
+        data-action="toggleZoneKnown"
+        {{#if zoneUuid}}data-zone-uuid="{{zoneUuid}}"{{/if}}
+        aria-pressed="{{#if known}}true{{else}}false{{/if}}"
+        {{#if gmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Toggle whether Crew is Known here"{{/if}}
+      >
+        <span class="pip-dot known-pip {{#if known}}filled{{/if}}"></span>
+        <span>{{#if known}}Known{{else}}Unknown{{/if}}</span>
+      </button>
+    {{else}}
+      <span class="zone-known-badge {{#if known}}is-known{{/if}}">
+        <span class="pip-dot known-pip {{#if known}}filled{{/if}}"></span>
+        <span>{{#if known}}Known{{else}}Unknown{{/if}}</span>
+      </span>
+    {{/if}}
   </div>
 </div>
 

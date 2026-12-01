@@ -1,15 +1,32 @@
 <section class="tab sheet-body {{#if tabs.zones.active}}active{{/if}}" data-group="primary" data-tab="zones">
   <div class="crew-zones-grid">
     {{#each linkedZones}}
-      <article class="crew-zone-card" data-zone-uuid="{{this.uuid}}">
+      <article class="crew-zone-card {{#if this.isActiveZone}}is-active-zone{{/if}}" data-zone-uuid="{{this.uuid}}">
         <header class="section-bar-header">
           <div class="zone-card-title-group">
             <a class="section-bar-title crew-zone-link" data-action="openActor">{{this.name}}</a>
             {{#if this.location}}<small class="muted">{{this.location}}</small>{{/if}}
           </div>
-          {{#if @root.editable}}
-            <button type="button" class="icon-btn-subtle zone-unlink-btn" data-action="unlinkZone" title="Unlink Zone"><i class="fas fa-unlink"></i></button>
-          {{/if}}
+          <div class="zone-card-header-actions">
+            {{#if @root.editable}}
+              <button
+                type="button"
+                class="zone-active-btn {{#if this.isActiveZone}}active{{/if}}"
+                data-action="setActiveZone"
+                data-zone-uuid="{{this.uuid}}"
+                title="{{#if this.isActiveZone}}Clear Current Zone{{else}}Set as Current Zone{{/if}}"
+              >
+                <i class="fas fa-location-dot"></i>
+                <span>{{#if this.isActiveZone}}Current Zone{{else}}Set Current{{/if}}</span>
+              </button>
+              <button type="button" class="icon-btn-subtle zone-unlink-btn" data-action="unlinkZone" title="Unlink Zone"><i class="fas fa-unlink"></i></button>
+            {{else if this.isActiveZone}}
+              <span class="zone-active-badge">
+                <i class="fas fa-location-dot"></i>
+                <span>Current Zone</span>
+              </span>
+            {{/if}}
+          </div>
         </header>
 
         <div class="zone-poc-row">
@@ -37,33 +54,52 @@
           {{/if}}
         </div>
 
-        {{> disjunctus-zone-tracks heat=this.heat wanted=this.wanted rep=this.rep heatBoxes=this.heatBoxes wantedBoxes=this.wantedBoxes repBoxes=this.repBoxes zoneUuid=this.uuid gmOffline=this.zoneGmOffline editable=@root.editable}}
+        {{> disjunctus-zone-tracks heat=this.heat known=this.known rep=this.rep heatBoxes=this.heatBoxes repBoxes=this.repBoxes zoneUuid=this.uuid gmOffline=this.zoneGmOffline editable=@root.editable}}
 
         <div class="crew-zone-upgrades">
-          {{#if this.unlockedUpgrades.length}}
-            <h5 class="upgrade-sublabel">Unlocked Upgrades</h5>
-            <ul class="upgrade-list">
-              {{#each this.unlockedUpgrades}}
-                {{> disjunctus-upgrade-card item=this zoneUuid=../uuid gmOffline=../zoneGmOffline editable=@root.editable}}
-              {{/each}}
-            </ul>
-          {{/if}}
-
-          {{#if this.lockedUpgrades.length}}
-            <h5 class="upgrade-sublabel">Available Upgrades</h5>
-            <ul class="upgrade-list">
-              {{#each this.lockedUpgrades}}
-                {{> disjunctus-upgrade-card item=this zoneUuid=../uuid gmOffline=../zoneGmOffline editable=@root.editable}}
-              {{/each}}
-            </ul>
-          {{/if}}
-
-          {{#unless this.unlockedUpgrades.length}}
-            {{#unless this.lockedUpgrades.length}}
-              <p class="muted">No Zone Upgrades yet.</p>
-            {{/unless}}
-          {{/unless}}
+          {{#each this.upgradeGroups}}
+            <div class="crew-zone-upgrade-group">
+              <h5 class="upgrade-sublabel">{{this.label}}</h5>
+              <ul class="upgrade-list">
+                {{#each this.items}}
+                  {{> disjunctus-upgrade-card item=this zoneUuid=../../uuid gmOffline=../../zoneGmOffline editable=@root.editable}}
+                {{/each}}
+              </ul>
+            </div>
+          {{else}}
+            <p class="muted">No Zone Upgrades yet.</p>
+          {{/each}}
         </div>
+
+        {{#if this.tutors.length}}
+          <div class="crew-zone-tutors">
+            <h5 class="upgrade-sublabel">Tutors</h5>
+            <ul class="upgrade-list zone-tutor-list">
+              {{#each this.tutors}}
+                <li class="upgrade-card zone-tutor-row {{#if this.unlocked}}unlocked{{else}}locked{{/if}}" data-tutor-uuid="{{this.uuid}}">
+                  <div class="upgrade-card-top">
+                    <div class="pip-row">
+                      {{#if @root.editable}}
+                        <button
+                          type="button"
+                          class="pip-dot {{#if this.unlocked}}filled{{/if}} {{#if ../zoneGmOffline}}gm-offline{{/if}}"
+                          data-action="toggleZoneTutor"
+                          data-zone-uuid="{{../uuid}}"
+                          data-tutor-uuid="{{this.uuid}}"
+                          {{#if ../zoneGmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Toggle Tutor Unlocked"{{/if}}
+                        ></button>
+                      {{else}}
+                        <span class="pip-dot {{#if this.unlocked}}filled{{/if}}"></span>
+                      {{/if}}
+                    </div>
+                    <a class="upgrade-title" data-action="openActor" data-uuid="{{this.uuid}}">{{this.name}}</a>
+                    {{#if this.slug}}<small class="muted">{{this.slug}}</small>{{/if}}
+                  </div>
+                </li>
+              {{/each}}
+            </ul>
+          </div>
+        {{/if}}
       </article>
     {{else}}
       <p class="muted crew-zones-empty">{{#if editable}}Drop Zone Actors onto this sheet to associate Zones with your Crew.{{else}}None{{/if}}</p>

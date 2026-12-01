@@ -152,6 +152,42 @@
       align-items: center;
       gap: 0.35rem;
     }
+
+    .enhancement-row {
+      display: grid;
+      grid-template-columns: auto minmax(9rem, 1fr) minmax(12rem, 1.5fr) auto;
+      align-items: center;
+      gap: 0.35rem;
+    }
+  }
+
+  .upgrade-improvements-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .improvement-tier-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.45rem 0.55rem;
+    background: var(--dj-surface);
+    border: 1px solid var(--dj-border-subtle);
+    border-radius: 4px;
+
+    .improvement-tier-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+
+    .improvement-tier-tools {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+    }
   }
 
   .depends-on-row,

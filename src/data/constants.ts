@@ -34,7 +34,7 @@ export const TRADITION_ATTRIBUTES: Record<Alignment, Record<AttributeKey, string
   },
   light: {
     insight: "Loss",
-    prowess: "Vestiges",
+    prowess: "Memory",
     resolve: "Regret",
   },
   gray: {
@@ -332,9 +332,47 @@ export const SHIP_UPGRADE_TYPE_LABELS: Record<ShipUpgradeType, string> = {
   room: "Room",
 } as const;
 
+export const ZONE_UPGRADE_TYPES = ["base", "vehicle", "general"] as const;
+export type ZoneUpgradeType = (typeof ZONE_UPGRADE_TYPES)[number];
+
+/**
+ * Display labels for Zone Upgrade subtypes.
+ */
+export const ZONE_UPGRADE_TYPE_LABELS: Record<ZoneUpgradeType, string> = {
+  base: "Base",
+  vehicle: "Vehicle",
+  general: "General",
+} as const;
+
+export const ALL_UPGRADE_TYPES = [...SHIP_UPGRADE_TYPES, ...ZONE_UPGRADE_TYPES] as const;
+export type UpgradeType = ShipUpgradeType | ZoneUpgradeType;
+
+/**
+ * Normalize an Upgrade subtype cleanly against its parent `scope` (`"ship"` or `"zone"`),
+ * falling back to `"upgrade"` for ships and `"general"` for zones.
+ *
+ * @param scope - Upgrade scope (`"ship"` or `"zone"`).
+ * @param raw - Candidate subtype string.
+ * @returns Validated `UpgradeType` belonging to `scope`.
+ */
+export function normalizeUpgradeTypeForScope(scope: UpgradeScope, raw: unknown): UpgradeType {
+  const cleaned = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (scope === "zone") {
+    return (ZONE_UPGRADE_TYPES as readonly string[]).includes(cleaned)
+      ? (cleaned as ZoneUpgradeType)
+      : "general";
+  }
+  return (SHIP_UPGRADE_TYPES as readonly string[]).includes(cleaned)
+    ? (cleaned as ShipUpgradeType)
+    : "upgrade";
+}
+
 export const ZONE_MAX_HEAT = 8;
-export const ZONE_MAX_WANTED = 4;
 export const ZONE_MAX_REP = 6;
+
+export const CREW_MAX_INFAMY = 4;
+export const CREW_MIN_INFAMY_MOD = -4;
+export const CREW_MAX_INFAMY_MOD = 4;
 
 export const CREW_MAX_COIN = 4;
 export const CREW_MAX_CRED = 4;

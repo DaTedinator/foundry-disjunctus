@@ -1,6 +1,8 @@
 import {
   CREW_MAX_COIN,
   CREW_MAX_CRED,
+  CREW_MAX_INFAMY_MOD,
+  CREW_MIN_INFAMY_MOD,
   DEFAULT_CREW_XP_TRIGGERS,
 } from "../constants.js";
 
@@ -27,6 +29,13 @@ export class CrewData extends foundry.abstract.TypeDataModel {
       shipName: new fields.StringField({ required: true, blank: true, initial: "" }),
       shipClass: new fields.StringField({ required: true, blank: true, initial: "" }),
       reputation: new fields.StringField({ required: true, blank: true, initial: "" }),
+      infamyModifier: new fields.NumberField({
+        required: true,
+        integer: true,
+        min: CREW_MIN_INFAMY_MOD,
+        max: CREW_MAX_INFAMY_MOD,
+        initial: 0,
+      }),
       coin: new fields.NumberField({
         required: true,
         integer: true,
@@ -85,6 +94,9 @@ export class CrewData extends foundry.abstract.TypeDataModel {
 
   static override migrateData(source: Record<string, unknown>): Record<string, unknown> {
     if (source.tier !== undefined) source.tier = clampInt(source.tier, 0, 5);
+    if (source.infamyModifier !== undefined) {
+      source.infamyModifier = clampInt(source.infamyModifier, CREW_MIN_INFAMY_MOD, CREW_MAX_INFAMY_MOD);
+    }
     if (source.coin !== undefined) source.coin = clampInt(source.coin, 0, CREW_MAX_COIN);
     if (source.vault !== undefined) source.vault = clampInt(source.vault, 0);
     if (source.cred !== undefined) source.cred = clampInt(source.cred, 0, CREW_MAX_CRED);

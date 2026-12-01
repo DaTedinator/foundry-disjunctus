@@ -1,4 +1,4 @@
-import { ZONE_MAX_HEAT, ZONE_MAX_REP, ZONE_MAX_WANTED } from "../constants.js";
+import { ZONE_MAX_HEAT, ZONE_MAX_REP } from "../constants.js";
 
 const fields = foundry.data.fields;
 
@@ -10,8 +10,8 @@ function clampInt(raw: unknown, min: number, max: number): number {
 
 /**
  * TypeDataModel for `zone` Actors (Option A single-world Zone state).
- * Tracks Zone Heat (0–8), Wanted (0–4), Reputation (0–6), optional Point of Contact NPC link,
- * linked Clocks, and rich-text Description & Notes.
+ * Tracks Zone Heat (0–8), Known toggle, Reputation (0–6), optional Point of Contact NPC link,
+ * unlockable Zone Tutors, linked Factions/NPCs/Clocks, and rich-text Description & Notes.
  */
 export class ZoneData extends foundry.abstract.TypeDataModel {
   static override defineSchema(): Record<string, foundry.data.fields.DataField<unknown>> {
@@ -25,13 +25,7 @@ export class ZoneData extends foundry.abstract.TypeDataModel {
         max: ZONE_MAX_HEAT,
         initial: 0,
       }),
-      wanted: new fields.NumberField({
-        required: true,
-        integer: true,
-        min: 0,
-        max: ZONE_MAX_WANTED,
-        initial: 0,
-      }),
+      known: new fields.BooleanField({ required: true, initial: false }),
       rep: new fields.NumberField({
         required: true,
         integer: true,
@@ -47,6 +41,12 @@ export class ZoneData extends foundry.abstract.TypeDataModel {
           role: new fields.StringField({ required: true, blank: true, initial: "" }),
         }),
       ),
+      tutors: new fields.ArrayField(
+        new fields.SchemaField({
+          actorUuid: new fields.DocumentUUIDField({ type: "Actor" }),
+          unlocked: new fields.BooleanField({ required: true, initial: false }),
+        }),
+      ),
       clocks: new fields.ArrayField(new fields.DocumentUUIDField({ type: "Actor" })),
       autoSortClocks: new fields.BooleanField({ required: true, initial: true }),
       description: new fields.HTMLField({ required: true, blank: true, initial: "" }),
@@ -58,8 +58,8 @@ export class ZoneData extends foundry.abstract.TypeDataModel {
     if (source.heat !== undefined) {
       source.heat = clampInt(source.heat, 0, ZONE_MAX_HEAT);
     }
-    if (source.wanted !== undefined) {
-      source.wanted = clampInt(source.wanted, 0, ZONE_MAX_WANTED);
+    if (source.known === undefined && source.wanted !== undefined) {
+      source.known = Number(source.wanted) > 0;
     }
     if (source.rep !== undefined) {
       source.rep = clampInt(source.rep, 0, ZONE_MAX_REP);

@@ -17,6 +17,8 @@ export class NpcData extends foundry.abstract.TypeDataModel {
       isContact: new fields.BooleanField({ required: true, initial: true }),
       showClocks: new fields.BooleanField({ required: true, initial: true }),
       isCohort: new fields.BooleanField({ required: true, initial: false }),
+      isTutor: new fields.BooleanField({ required: true, initial: false }),
+      tutorAbilities: new fields.ArrayField(new fields.StringField({ required: true, blank: false })),
       cohortKind: new fields.StringField({
         required: true,
         blank: false,

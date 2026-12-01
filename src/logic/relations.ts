@@ -1,8 +1,15 @@
 import {
+  CREW_MAX_INFAMY,
+  CREW_MAX_INFAMY_MOD,
+  CREW_MIN_INFAMY_MOD,
   SHIP_UPGRADE_TYPES,
   SHIP_UPGRADE_TYPE_LABELS,
+  ZONE_MAX_HEAT,
+  ZONE_UPGRADE_TYPES,
+  ZONE_UPGRADE_TYPE_LABELS,
   matchesActorRef,
   type ShipUpgradeType,
+  type ZoneUpgradeType,
 } from "../data/constants.js";
 
 /**
@@ -19,6 +26,23 @@ export interface FactionRelationEntry {
 export interface ZoneNpcEntry {
   readonly actorUuid: string;
   readonly role: string;
+}
+
+/**
+ * Zone Tutor association entry stored on `ZoneData.system.tutors`.
+ */
+export interface ZoneTutorEntry {
+  readonly actorUuid: string;
+  readonly unlocked: boolean;
+}
+
+/**
+ * Grouped Zone Upgrade display bucket keyed by `ZoneUpgradeType`.
+ */
+export interface ZoneUpgradeGroup<T> {
+  readonly key: ZoneUpgradeType;
+  readonly label: string;
+  readonly items: T[];
 }
 
 /**
@@ -252,7 +276,7 @@ export function groupShipUpgradesByType<T extends { readonly upgradeType: string
 }
 
 /**
- * Partition Zone Upgrades into unlocked (`filledBoxes >= boxes`) and locked buckets.
+ * Partition Zone Upgrades into unlocked (`unlocked === true`) and locked buckets.
  *
  * @param upgrades - Embedded Zone Upgrade view items.
  * @returns `{ unlocked, locked }` partition preserving item order.
@@ -267,4 +291,193 @@ export function partitionZoneUpgrades<T extends { readonly unlocked: boolean }>(
     else locked.push(upgrade);
   }
   return { unlocked, locked };
+}
+
+const ORDERED_ZONE_UPGRADE_GROUPS: ReadonlyArray<{
+  readonly key: ZoneUpgradeType;
+  readonly label: string;
+}> = [
+  { key: "base", label: `${ZONE_UPGRADE_TYPE_LABELS.base}s` },
+  { key: "general", label: "Upgrades" },
+  { key: "vehicle", label: `${ZONE_UPGRADE_TYPE_LABELS.vehicle}s` },
+] as const;
+
+/**
+ * Group Zone Upgrades into ordered buckets (`Bases`, `Upgrades`, `Vehicles`),
+ * placing unlocked items before locked ones within each category.
+ *
+ * @param upgrades - Embedded Zone Upgrade view items.
+ * @returns Ordered `ZoneUpgradeGroup` array.
+ */
+export function groupZoneUpgradesByType<
+  T extends { readonly upgradeType: string; readonly unlocked: boolean },
+>(upgrades: readonly T[]): Array<ZoneUpgradeGroup<T>> {
+  const buckets = new Map<ZoneUpgradeType, T[]>(
+    ZONE_UPGRADE_TYPES.map((typeKey) => [typeKey, []]),
+  );
+  for (const upgrade of upgrades) {
+    const key: ZoneUpgradeType = (ZONE_UPGRADE_TYPES as readonly string[]).includes(
+      upgrade.upgradeType,
+    )
+      ? (upgrade.upgradeType as ZoneUpgradeType)
+      : "general";
+    buckets.get(key)?.push(upgrade);
+  }
+  return ORDERED_ZONE_UPGRADE_GROUPS.map(({ key, label }) => {
+    const items = buckets.get(key) ?? [];
+    const sorted = [...items].sort((a, b) => Number(b.unlocked) - Number(a.unlocked));
+    return { key, label, items: sorted };
+  });
+}
+
+/**
+ * Derive a Crew's Infamy (`0..4`) from the count of linked Zones marked `known`
+ * plus the GM's `infamyModifier` (`-4..+4`), clamped to `0..4`.
+ *
+ * @param knownZoneCount - Number of linked Zones where `known === true`.
+ * @param infamyModifier - Manual GM modifier (`-4..+4`).
+ * @returns Derived Crew Infamy in `0..4`.
+ */
+export function computeCrewInfamy(knownZoneCount: number, infamyModifier: number): number {
+  const count = Number.isFinite(knownZoneCount) ? Math.max(0, Math.trunc(knownZoneCount)) : 0;
+  const rawMod = Number.isFinite(infamyModifier) ? Math.trunc(infamyModifier) : 0;
+  const mod = Math.max(CREW_MIN_INFAMY_MOD, Math.min(CREW_MAX_INFAMY_MOD, rawMod));
+  return Math.max(0, Math.min(CREW_MAX_INFAMY, count + mod));
+}
+
+/**
+ * Compute the next Zone `heat` and `known` state when a Heat pip is clicked.
+ * When Heat reaches `8` (`ZONE_MAX_HEAT`), `known` automatically flips to `true`
+ * while keeping Heat at `8`. Manual `known` remains sticky when Heat decreases.
+ *
+ * @param currentHeat - Current Zone Heat (`0..8`).
+ * @param clickedVal - Clicked Heat pip (`1..8`).
+ * @param currentKnown - Current Zone `known` flag.
+ * @returns Next `{ heat, known }` pair.
+ */
+export function computeZoneHeatUpdate(
+  currentHeat: number,
+  clickedVal: number,
+  currentKnown: boolean,
+): { readonly heat: number; readonly known: boolean } {
+  const rawNext = clickedVal === currentHeat ? currentHeat - 1 : clickedVal;
+  const heat = Number.isFinite(rawNext)
+    ? Math.max(0, Math.min(ZONE_MAX_HEAT, Math.trunc(rawNext)))
+    : 0;
+  const known = heat >= ZONE_MAX_HEAT ? true : currentKnown;
+  return { heat, known };
+}
+
+function normalizeZoneTutors(rawList: unknown): ZoneTutorEntry[] {
+  if (!Array.isArray(rawList)) return [];
+  const entries: ZoneTutorEntry[] = [];
+  for (const entry of rawList) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const rec = entry as { actorUuid?: unknown; unlocked?: unknown };
+    if (typeof rec.actorUuid !== "string") continue;
+    const actorUuid = rec.actorUuid.trim();
+    if (!actorUuid) continue;
+    entries.push({
+      actorUuid,
+      unlocked: rec.unlocked === true,
+    });
+  }
+  return entries;
+}
+
+/**
+ * Immutably add an NPC Tutor association to `ZoneData.tutors` (idempotent; preserves
+ * existing `unlocked` state if already linked).
+ *
+ * @param tutors - Existing `system.tutors` array.
+ * @param targetRef - Target Tutor NPC `uuid` and `id`.
+ * @param unlocked - Initial unlocked state when inserting a new Tutor (default `false`).
+ * @returns New `ZoneTutorEntry[]` array.
+ */
+export function upsertZoneTutor(
+  tutors: unknown,
+  targetRef: { readonly uuid: string; readonly id: string },
+  unlocked = false,
+): ZoneTutorEntry[] {
+  const normalized = normalizeZoneTutors(tutors);
+  if (normalized.some((t) => matchesActorRef(t.actorUuid, targetRef))) {
+    return normalized;
+  }
+  return [...normalized, { actorUuid: targetRef.uuid, unlocked }];
+}
+
+/**
+ * Immutably remove a Tutor entry matching `targetRef` from `ZoneData.tutors`.
+ *
+ * @param tutors - Existing `system.tutors` array.
+ * @param targetRef - Target Tutor NPC `uuid` and `id`.
+ * @returns Filtered `ZoneTutorEntry[]` array.
+ */
+export function removeZoneTutor(
+  tutors: unknown,
+  targetRef: { readonly uuid: string; readonly id: string },
+): ZoneTutorEntry[] {
+  return normalizeZoneTutors(tutors).filter((t) => !matchesActorRef(t.actorUuid, targetRef));
+}
+
+/**
+ * Immutably toggle a Tutor's `unlocked` state in `ZoneData.tutors`.
+ *
+ * @param tutors - Existing `system.tutors` array.
+ * @param targetRef - Target Tutor NPC `uuid` and `id`.
+ * @returns Updated `tutors` array, whether a match changed, and resulting `unlocked` value.
+ */
+export function toggleZoneTutorUnlocked(
+  tutors: unknown,
+  targetRef: { readonly uuid: string; readonly id: string },
+): { readonly tutors: ZoneTutorEntry[]; readonly changed: boolean; readonly unlocked: boolean } {
+  const normalized = normalizeZoneTutors(tutors);
+  const idx = normalized.findIndex((t) => matchesActorRef(t.actorUuid, targetRef));
+  if (idx === -1) {
+    return { tutors: normalized, changed: false, unlocked: false };
+  }
+  const current = normalized[idx];
+  const nextUnlocked = !(current?.unlocked === true);
+  return {
+    tutors: normalized.map((t, i) => (i === idx ? { ...t, unlocked: nextUnlocked } : t)),
+    changed: true,
+    unlocked: nextUnlocked,
+  };
+}
+
+/**
+ * Collect unlocked Tutor UUIDs available for PC training from the Crew's linked Zones.
+ * When `activeZoneUuid` resolves to one of the linked Zones, filters strictly to unlocked
+ * Tutors in that active Zone; otherwise falls back to all unlocked Tutors across all linked Zones.
+ *
+ * @param activeZoneUuid - Crew's `system.activeZoneUuid` (may be empty).
+ * @param zones - Resolved Crew Zones with their Tutor lists.
+ * @returns Deduplicated array of `{ tutorUuid, zoneName }`.
+ */
+export function collectAvailableTutorUuids(
+  activeZoneUuid: string,
+  zones: ReadonlyArray<{
+    readonly uuid: string;
+    readonly id: string;
+    readonly name: string;
+    readonly tutors: readonly ZoneTutorEntry[];
+  }>,
+): Array<{ readonly tutorUuid: string; readonly zoneName: string }> {
+  const trimmedActive = activeZoneUuid.trim();
+  const activeZone = trimmedActive
+    ? zones.find((z) => matchesActorRef(trimmedActive, { uuid: z.uuid, id: z.id }))
+    : undefined;
+  const scopeZones = activeZone ? [activeZone] : zones;
+
+  const seen = new Set<string>();
+  const result: Array<{ readonly tutorUuid: string; readonly zoneName: string }> = [];
+  for (const zone of scopeZones) {
+    for (const tutor of zone.tutors) {
+      if (!tutor.unlocked || !tutor.actorUuid.trim()) continue;
+      if (seen.has(tutor.actorUuid)) continue;
+      seen.add(tutor.actorUuid);
+      result.push({ tutorUuid: tutor.actorUuid, zoneName: zone.name });
+    }
+  }
+  return result;
 }

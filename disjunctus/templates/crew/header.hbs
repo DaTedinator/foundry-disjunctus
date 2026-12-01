@@ -28,10 +28,48 @@
     </div>
   </div>
   <div class="crew-header-right">
-    <select class="crew-tier-select" name="system.tier" aria-label="Crew Tier">
-      {{#each tierOptions}}
-        <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
-      {{/each}}
-    </select>
+    <div class="crew-header-meta-row">
+      <select class="crew-tier-select" name="system.tier" aria-label="Crew Tier">
+        {{#each tierOptions}}
+          <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+        {{/each}}
+      </select>
+      {{#if (and editable isGM)}}
+        <button type="button" class="icon-btn-subtle" data-action="toggleSettings" title="Crew GM Settings">
+          <i class="fas fa-cog"></i>
+        </button>
+      {{/if}}
+    </div>
+
+    <div class="crew-infamy-block" title="Infamy is derived from Known Zones plus any GM modifier">
+      <span class="crew-infamy-label">Infamy</span>
+      <div class="pip-row">
+        {{#each infamyBoxes}}
+          <span class="pip-dot infamy-pip {{#if this.filled}}filled{{/if}}"></span>
+        {{/each}}
+      </div>
+      <span class="muted">{{infamy}}/{{infamyMax}}</span>
+    </div>
+
+    {{#if activeZone}}
+      <span class="crew-active-zone-pill" title="Current Active Zone">
+        <i class="fas fa-location-dot"></i>
+        <span>{{activeZone.name}}</span>
+      </span>
+    {{/if}}
   </div>
 </header>
+
+{{#if settingsOpen}}
+  <div class="crew-gm-settings-bar">
+    <strong class="crew-gm-settings-title">GM Crew Settings</strong>
+    <label class="crew-gm-setting-field">
+      <span>Infamy Modifier</span>
+      <select name="system.infamyModifier" aria-label="Infamy Modifier">
+        {{#each infamyModifierOptions}}
+          <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+        {{/each}}
+      </select>
+    </label>
+  </div>
+{{/if}}

@@ -23,38 +23,24 @@
           {{/each}}
         </select>
       </label>
-      {{#if isShip}}
-        <label class="inline-meta">Type
-          <select class="borderless-select" name="system.upgradeType">
-            {{#each upgradeTypeOptions}}
-              <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
-            {{/each}}
-          </select>
-        </label>
-      {{/if}}
-      <label class="inline-meta">Boxes
-        <select class="borderless-select" name="system.boxes">
-          {{#each boxCountOptions}}
+      <label class="inline-meta">Type
+        <select class="borderless-select" name="system.upgradeType">
+          {{#each upgradeTypeOptions}}
             <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
           {{/each}}
         </select>
       </label>
       <div class="upgrade-progress-pips">
-        <span class="pip-row">
-          {{#each installBoxes}}
-            {{#if ../editable}}
-              <button
-                type="button"
-                class="pip-dot {{#if this.filled}}filled{{/if}}"
-                data-action="setUpgradePip"
-                data-value="{{this.value}}"
-                title="Box {{this.value}} / {{../boxes}}"
-              ></button>
-            {{else}}
-              <span class="pip-dot {{#if this.filled}}filled{{/if}}"></span>
-            {{/if}}
-          {{/each}}
-        </span>
+        {{#if editable}}
+          <button
+            type="button"
+            class="pip-dot {{#if unlocked}}filled{{/if}}"
+            data-action="toggleUpgradeUnlocked"
+            title="Toggle Installed"
+          ></button>
+        {{else}}
+          <span class="pip-dot {{#if unlocked}}filled{{/if}}"></span>
+        {{/if}}
         {{#if unlocked}}
           <span class="upgrade-unlocked-badge">Installed</span>
         {{/if}}
@@ -119,6 +105,140 @@
             </div>
           {{else}}
             <span class="muted">No selectable options configured.</span>
+          {{/each}}
+        </div>
+      </div>
+    {{/if}}
+
+    {{#if (or editable improvements.length)}}
+      <div class="upgrade-options-block upgrade-improvements-block">
+        <header class="sub-header">
+          <strong>Improvements</strong>
+          {{#if editable}}
+            <button type="button" class="icon-btn-subtle" data-action="addUpgradeImprovement" title="Add Improvement Tier">+ Tier</button>
+          {{/if}}
+        </header>
+        <div class="upgrade-improvements-list">
+          {{#each improvements}}
+            <div class="improvement-tier-card">
+              <div class="improvement-tier-head">
+                <label class="small-check">
+                  <input type="checkbox" name="improvement_unlocked_{{this.tierIndex}}" {{#if this.unlocked}}checked{{/if}} />
+                  <strong>Tier {{this.tierNumber}}</strong>
+                </label>
+                {{#if ../editable}}
+                  <div class="improvement-tier-tools">
+                    <button
+                      type="button"
+                      class="icon-btn-subtle"
+                      data-action="addImprovementChoice"
+                      data-tier-index="{{this.tierIndex}}"
+                      title="Add Choice"
+                    >+ Choice</button>
+                    <button
+                      type="button"
+                      class="subtle-x"
+                      data-action="removeUpgradeImprovement"
+                      data-tier-index="{{this.tierIndex}}"
+                      title="Remove Tier"
+                    >×</button>
+                  </div>
+                {{/if}}
+              </div>
+              <div class="upgrade-options-list">
+                {{#if ../editable}}
+                  <label class="upgrade-option-none">
+                    <input type="radio" name="improvement_selected_{{this.tierIndex}}" value="-1" {{#if this.noneSelected}}checked{{/if}} />
+                    <span>Unselected</span>
+                  </label>
+                {{/if}}
+                {{#each this.options}}
+                  <div class="upgrade-option-row">
+                    <input
+                      type="radio"
+                      name="improvement_selected_{{this.tierIndex}}"
+                      value="{{this.optIndex}}"
+                      {{#if this.selected}}checked{{/if}}
+                      title="Select improvement choice"
+                    />
+                    <input
+                      type="text"
+                      class="upgrade-option-label"
+                      name="improvement_opt_label_{{this.tierIndex}}_{{this.optIndex}}"
+                      value="{{this.label}}"
+                      placeholder="Choice name"
+                    />
+                    <input
+                      type="text"
+                      class="upgrade-option-effect"
+                      name="improvement_opt_effect_{{this.tierIndex}}_{{this.optIndex}}"
+                      value="{{this.effect}}"
+                      placeholder="Replacement effect"
+                    />
+                    {{#if ../../editable}}
+                      <button
+                        type="button"
+                        class="subtle-x"
+                        data-action="removeImprovementChoice"
+                        data-tier-index="{{this.tierIndex}}"
+                        data-opt-index="{{this.optIndex}}"
+                        title="Remove Choice"
+                      >×</button>
+                    {{/if}}
+                  </div>
+                {{/each}}
+              </div>
+            </div>
+          {{else}}
+            <span class="muted">No improvement tiers configured.</span>
+          {{/each}}
+        </div>
+      </div>
+    {{/if}}
+
+    {{#if (or editable enhancements.length)}}
+      <div class="upgrade-options-block upgrade-enhancements-block">
+        <header class="sub-header">
+          <strong>Enhancements</strong>
+          {{#if editable}}
+            <button type="button" class="icon-btn-subtle" data-action="addUpgradeEnhancement" title="Add Enhancement">+ Enhancement</button>
+          {{/if}}
+        </header>
+        <div class="upgrade-options-list">
+          {{#each enhancements}}
+            <div class="enhancement-row">
+              <input
+                type="checkbox"
+                name="enhancement_unlocked_{{this.index}}"
+                {{#if this.unlocked}}checked{{/if}}
+                title="Unlocked"
+              />
+              <input
+                type="text"
+                class="upgrade-option-label"
+                name="enhancement_label_{{this.index}}"
+                value="{{this.label}}"
+                placeholder="Enhancement name"
+              />
+              <input
+                type="text"
+                class="upgrade-option-effect"
+                name="enhancement_effect_{{this.index}}"
+                value="{{this.effect}}"
+                placeholder="Additive effect"
+              />
+              {{#if ../editable}}
+                <button
+                  type="button"
+                  class="subtle-x"
+                  data-action="removeUpgradeEnhancement"
+                  data-index="{{this.index}}"
+                  title="Remove Enhancement"
+                >×</button>
+              {{/if}}
+            </div>
+          {{else}}
+            <span class="muted">No enhancements configured.</span>
           {{/each}}
         </div>
       </div>

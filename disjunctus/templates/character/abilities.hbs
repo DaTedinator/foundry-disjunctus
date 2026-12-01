@@ -12,6 +12,16 @@
             {{/if}}
           </div>
           <div class="ability-summary">{{{this.summary}}}</div>
+          {{#if this.unlockedEnhancements.length}}
+            <ul class="enhancement-list">
+              {{#each this.unlockedEnhancements}}
+                <li class="enhancement-item">
+                  <strong>{{this.label}}:</strong>
+                  <span>{{{this.effect}}}</span>
+                </li>
+              {{/each}}
+            </ul>
+          {{/if}}
         </li>
       {{else}}
         <li class="muted">No abilities yet.</li>

@@ -2,15 +2,19 @@ import {
   FACTION_CATEGORY_LABELS,
   ZONE_MAX_HEAT,
   ZONE_MAX_REP,
-  ZONE_MAX_WANTED,
   matchesActorRef,
 } from "../data/constants.js";
 import { createCategorizedClock } from "../documents/clock.js";
 import { linkZoneToCrew, unlinkZoneFromCrew } from "../documents/relationships.js";
 import {
+  computeZoneHeatUpdate,
+  groupZoneUpgradesByType,
   partitionZoneUpgrades,
   removeZoneNpc,
+  removeZoneTutor,
+  toggleZoneTutorUnlocked,
   upsertZoneNpc,
+  upsertZoneTutor,
 } from "../logic/relations.js";
 import {
   getCrewSystem,
@@ -24,12 +28,11 @@ import {
   buildUpgradeView,
   enrichRichTextField,
   resolveLinkedClocks,
-  toggleEmbeddedUpgradePip,
+  toggleEmbeddedUpgradeUnlocked,
 } from "./sheet-helpers.js";
 
-const ZONE_TRACK_MAX: Record<"heat" | "wanted" | "rep", number> = {
+const ZONE_TRACK_MAX: Record<"heat" | "rep", number> = {
   heat: ZONE_MAX_HEAT,
-  wanted: ZONE_MAX_WANTED,
   rep: ZONE_MAX_REP,
 };
 
@@ -39,6 +42,14 @@ interface ZoneNpcView {
   readonly img: string;
   readonly slug: string;
   readonly role: string;
+}
+
+interface ZoneTutorView {
+  readonly uuid: string;
+  readonly name: string;
+  readonly img: string;
+  readonly slug: string;
+  readonly unlocked: boolean;
 }
 
 interface ZoneFactionView {
@@ -59,11 +70,14 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
     position: { width: 620, height: 720 },
     actions: {
       setZoneTrack: ZoneSheet.prototype._onSetZoneTrack,
+      toggleZoneKnown: ZoneSheet.prototype._onToggleZoneKnown,
       unlinkFaction: ZoneSheet.prototype._onUnlinkFaction,
       unlinkNpc: ZoneSheet.prototype._onUnlinkNpc,
+      toggleZoneTutor: ZoneSheet.prototype._onToggleZoneTutor,
+      unlinkZoneTutor: ZoneSheet.prototype._onUnlinkZoneTutor,
       unlinkCrew: ZoneSheet.prototype._onUnlinkCrew,
       createZoneUpgrade: ZoneSheet.prototype._onCreateZoneUpgrade,
-      setEmbeddedUpgradePip: ZoneSheet.prototype._onSetEmbeddedUpgradePip,
+      toggleEmbeddedUpgrade: ZoneSheet.prototype._onToggleEmbeddedUpgrade,
       createZoneClock: ZoneSheet.prototype._onCreateZoneClock,
     },
   };
@@ -97,15 +111,11 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
 
   override async _prepareContext(_options: Record<string, unknown>): Promise<Record<string, unknown>> {
     const sys = getZoneSystem(this.actor);
-    const { heat, wanted, rep } = sys;
+    const { heat, known, rep } = sys;
 
     const heatBoxes = Array.from({ length: ZONE_MAX_HEAT }, (_, i) => ({
       value: i + 1,
       filled: i + 1 <= heat,
-    }));
-    const wantedBoxes = Array.from({ length: ZONE_MAX_WANTED }, (_, i) => ({
-      value: i + 1,
-      filled: i + 1 <= wanted,
     }));
     const repBoxes = Array.from({ length: ZONE_MAX_REP }, (_, i) => ({
       value: i + 1,
@@ -186,6 +196,20 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
       .map(buildUpgradeView);
     const { unlocked: unlockedUpgrades, locked: lockedUpgrades } =
       partitionZoneUpgrades(zoneUpgrades);
+    const zoneUpgradeGroups = groupZoneUpgradesByType(zoneUpgrades);
+
+    const zoneTutors: ZoneTutorView[] = [];
+    for (const tEntry of sys.tutors) {
+      const tutorDoc = await fromUuid(tEntry.actorUuid);
+      if (!tutorDoc || !("items" in tutorDoc) || tutorDoc.type !== "npc") continue;
+      zoneTutors.push({
+        uuid: tutorDoc.uuid,
+        name: tutorDoc.name,
+        img: tutorDoc.img,
+        slug: getNpcSystem(tutorDoc).slug,
+        unlocked: tEntry.unlocked,
+      });
+    }
 
     const linkedClocks = await resolveLinkedClocks(sys.clocks);
     const [descriptionField, notesField] = await Promise.all([
@@ -200,15 +224,16 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
       notesField,
       tabs: this._prepareTabs("primary"),
       heat,
-      wanted,
+      known,
       rep,
       heatBoxes,
-      wantedBoxes,
       repBoxes,
       pointOfContact,
       pocOptions,
       unlockedUpgrades,
       lockedUpgrades,
+      zoneUpgradeGroups,
+      zoneTutors,
       linkedFactions,
       linkedNpcs,
       linkedCrews,
@@ -259,8 +284,13 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
       return actor;
     }
     if (actor.type === "npc") {
-      const next = upsertZoneNpc(getZoneSystem(this.actor).npcs, actor);
-      await this.actor.update({ "system.npcs": next });
+      if (getNpcSystem(actor).isTutor) {
+        const next = upsertZoneTutor(getZoneSystem(this.actor).tutors, actor);
+        await this.actor.update({ "system.tutors": next });
+      } else {
+        const next = upsertZoneNpc(getZoneSystem(this.actor).npcs, actor);
+        await this.actor.update({ "system.npcs": next });
+      }
       return actor;
     }
     if (actor.type === "crew") {
@@ -283,15 +313,56 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
 
   async _onSetZoneTrack(_event: Event, target: HTMLElement): Promise<void> {
     if (!this.isEditable) return;
-    const field = target.dataset.field as "heat" | "wanted" | "rep" | undefined;
+    const field = target.dataset.field as "heat" | "rep" | undefined;
     const clickedVal = Number(target.dataset.value ?? 0);
     if (!field || !(field in ZONE_TRACK_MAX) || !clickedVal) return;
+    const sys = getZoneSystem(this.actor);
+    if (field === "heat") {
+      const next = computeZoneHeatUpdate(sys.heat, clickedVal, sys.known);
+      await this.actor.update({
+        "system.heat": next.heat,
+        ...(next.known !== sys.known ? { "system.known": next.known } : {}),
+      });
+      return;
+    }
     const maxVal = ZONE_TRACK_MAX[field];
-    const current = getZoneSystem(this.actor)[field];
+    const current = sys[field];
     const next = clickedVal === current ? current - 1 : clickedVal;
     await this.actor.update({
       [`system.${field}`]: Math.max(0, Math.min(maxVal, next)),
     });
+  }
+
+  async _onToggleZoneKnown(): Promise<void> {
+    if (!this.isEditable) return;
+    const current = getZoneSystem(this.actor).known;
+    await this.actor.update({ "system.known": !current });
+  }
+
+  async _onToggleZoneTutor(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    const uuid =
+      target.dataset.tutorUuid ?? target.closest<HTMLElement>("[data-tutor-uuid]")?.dataset.tutorUuid;
+    if (!uuid) return;
+    const res = toggleZoneTutorUnlocked(getZoneSystem(this.actor).tutors, {
+      uuid,
+      id: uuid.split(".").pop() ?? uuid,
+    });
+    if (res.changed) {
+      await this.actor.update({ "system.tutors": res.tutors });
+    }
+  }
+
+  async _onUnlinkZoneTutor(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    const uuid =
+      target.dataset.tutorUuid ?? target.closest<HTMLElement>("[data-tutor-uuid]")?.dataset.tutorUuid;
+    if (!uuid) return;
+    const next = removeZoneTutor(getZoneSystem(this.actor).tutors, {
+      uuid,
+      id: uuid.split(".").pop() ?? uuid,
+    });
+    await this.actor.update({ "system.tutors": next });
   }
 
   async _onUnlinkFaction(_event: Event, target: HTMLElement): Promise<void> {
@@ -329,24 +400,24 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
     }
   }
 
-  async _onCreateZoneUpgrade(): Promise<void> {
+  async _onCreateZoneUpgrade(_event: Event, target: HTMLElement): Promise<void> {
     if (!this.isEditable) return;
+    const upgradeType = target.dataset.upgradeType || "general";
     const created = await this.actor.createEmbeddedDocuments("Item", [
       {
         name: "New Zone Upgrade",
         type: "upgrade",
-        system: { scope: "zone", boxes: 1, filledBoxes: 0 },
+        system: { scope: "zone", upgradeType, unlocked: false },
       },
     ]);
     created[0]?.sheet?.render(true);
   }
 
-  async _onSetEmbeddedUpgradePip(_event: Event, target: HTMLElement): Promise<void> {
+  async _onToggleEmbeddedUpgrade(_event: Event, target: HTMLElement): Promise<void> {
     if (!this.isEditable) return;
     const itemId = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId;
-    const clickedVal = Number(target.dataset.value ?? 0);
-    if (itemId && clickedVal) {
-      await toggleEmbeddedUpgradePip(this.actor, itemId, clickedVal);
+    if (itemId) {
+      await toggleEmbeddedUpgradeUnlocked(this.actor, itemId);
     }
   }
 

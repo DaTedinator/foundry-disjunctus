@@ -23,6 +23,13 @@ export class AbilityData extends foundry.abstract.TypeDataModel {
       }),
       summary: new fields.HTMLField({ required: true, blank: true, initial: "" }),
       longDesc: new fields.HTMLField({ required: true, blank: true, initial: "" }),
+      enhancements: new fields.ArrayField(
+        new fields.SchemaField({
+          label: new fields.StringField({ required: true, blank: true, initial: "" }),
+          effect: new fields.StringField({ required: true, blank: true, initial: "" }),
+          unlocked: new fields.BooleanField({ required: true, initial: false }),
+        }),
+      ),
     };
   }
 }

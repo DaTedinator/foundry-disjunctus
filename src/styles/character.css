@@ -1305,6 +1305,52 @@
     }
   }
 
+  .dt-tutor-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    margin-top: 0.35rem;
+    padding-top: 0.35rem;
+    border-top: 1px solid var(--dj-border-subtle);
+
+    .dt-tutor-heading {
+      font-family: var(--dj-font-display);
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--dj-text-muted);
+    }
+
+    .dt-tutor-option {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-size: 0.84rem;
+      cursor: pointer;
+
+      input[type="radio"] {
+        margin: 0;
+      }
+    }
+  }
+
+  .enhancement-list {
+    margin: 0.25rem 0 0;
+    padding-left: 1rem;
+    list-style: disc;
+    font-size: 0.85rem;
+    color: var(--dj-text);
+
+    .enhancement-item {
+      margin-bottom: 0.15rem;
+
+      p {
+        display: inline;
+        margin: 0;
+      }
+    }
+  }
+
   .details-stack {
     display: flex;
     flex-direction: column;

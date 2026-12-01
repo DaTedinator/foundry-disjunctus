@@ -159,10 +159,12 @@ export async function handleRecover(actor: DisjunctusActor): Promise<void> {
 
 /**
  * Spend `xpPerLevel` XP to increment `actor`'s Level and pending Advancement draws.
+ * Optionally logs the selected Tutor NPC used during training.
  *
- * @param actor - Character Actor training.
+ * @param actor - Character or Crew Actor training.
+ * @param tutorName - Optional Tutor NPC name selected on the sheet.
  */
-export async function handleTrain(actor: DisjunctusActor): Promise<void> {
+export async function handleTrain(actor: DisjunctusActor, tutorName?: string): Promise<void> {
   const { level, xp, pendingDraws } = getAdvancementSystem(actor);
   const xpCost =
     actor.type === "crew"
@@ -181,10 +183,11 @@ export async function handleTrain(actor: DisjunctusActor): Promise<void> {
     "system.levelUp.xp": nextXp,
     "system.levelUp.pendingDraws": pendingDraws + 1,
   });
+  const tutorSuffix = tutorName?.trim() ? ` with ${tutorName.trim()}` : "";
   await recordLogNote(
     "xp",
     actor,
-    `Trained: Level ${level} → ${nextLevel} (XP ${xp} → ${nextXp})`,
+    `Trained${tutorSuffix}: Level ${level} → ${nextLevel} (XP ${xp} → ${nextXp})`,
   );
 }
 

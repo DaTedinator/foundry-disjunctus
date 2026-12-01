@@ -22,7 +22,7 @@
         </div>
       {{/if}}
 
-      {{> disjunctus-zone-tracks heat=heat wanted=wanted rep=rep heatBoxes=heatBoxes wantedBoxes=wantedBoxes repBoxes=repBoxes editable=@root.editable}}
+      {{> disjunctus-zone-tracks heat=heat known=known rep=rep heatBoxes=heatBoxes repBoxes=repBoxes editable=@root.editable}}
     </div>
 
     {{> disjunctus-rich-text field=descriptionField name="system.description" label="Description" headingTag="h3" headingClass="section-bar-label" editable=editable}}
@@ -35,29 +35,59 @@
         {{/if}}
       </header>
 
-      {{#if unlockedUpgrades.length}}
-        <div class="upgrade-group-block">
-          <h4 class="upgrade-sublabel">Unlocked</h4>
-          <ul class="upgrade-list">
-            {{#each unlockedUpgrades}}
-              {{> disjunctus-upgrade-card item=this deleteTitle="Remove Upgrade" editable=@root.editable}}
-            {{/each}}
-          </ul>
-        </div>
-      {{/if}}
+      {{#each zoneUpgradeGroups}}
+        {{#if (or @root.editable this.items.length)}}
+          <div class="upgrade-group-block">
+            <div class="zone-upgrade-group-head">
+              <h4 class="upgrade-sublabel">{{this.label}}</h4>
+              {{#if @root.editable}}
+                <button type="button" class="icon-btn-subtle" data-action="createZoneUpgrade" data-upgrade-type="{{this.key}}" title="Add {{this.label}}">+ New</button>
+              {{/if}}
+            </div>
+            <ul class="upgrade-list">
+              {{#each this.items}}
+                {{> disjunctus-upgrade-card item=this deleteTitle="Remove Upgrade" editable=@root.editable}}
+              {{else}}
+                <li class="muted">{{#if @root.editable}}Drop Zone Upgrades here.{{else}}None{{/if}}</li>
+              {{/each}}
+            </ul>
+          </div>
+        {{/if}}
+      {{/each}}
+    </div>
 
-      <div class="upgrade-group-block">
-        {{#if unlockedUpgrades.length}}<h4 class="upgrade-sublabel">Available</h4>{{/if}}
-        <ul class="upgrade-list">
-          {{#each lockedUpgrades}}
-            {{> disjunctus-upgrade-card item=this deleteTitle="Remove Upgrade" editable=@root.editable}}
-          {{else}}
-            {{#unless unlockedUpgrades.length}}
-              <li class="muted">{{#if editable}}Drop Zone Upgrades here or click + New Upgrade.{{else}}None{{/if}}</li>
-            {{/unless}}
-          {{/each}}
-        </ul>
-      </div>
+    <div class="zone-tutors-block">
+      <header class="section-bar-header">
+        <h3 class="section-bar-title">Tutors</h3>
+      </header>
+      <ul class="upgrade-list zone-tutor-list">
+        {{#each zoneTutors}}
+          <li class="upgrade-card zone-tutor-row {{#if this.unlocked}}unlocked{{else}}locked{{/if}}" data-tutor-uuid="{{this.uuid}}">
+            <div class="upgrade-card-top">
+              <div class="pip-row">
+                {{#if @root.editable}}
+                  <button
+                    type="button"
+                    class="pip-dot {{#if this.unlocked}}filled{{/if}}"
+                    data-action="toggleZoneTutor"
+                    data-tutor-uuid="{{this.uuid}}"
+                    title="Toggle Tutor Unlocked"
+                  ></button>
+                {{else}}
+                  <span class="pip-dot {{#if this.unlocked}}filled{{/if}}"></span>
+                {{/if}}
+              </div>
+              <a class="upgrade-title" data-action="openActor" data-uuid="{{this.uuid}}">{{this.name}}</a>
+              {{#if this.slug}}<small class="muted">{{this.slug}}</small>{{/if}}
+              {{#if @root.editable}}
+                <button type="button" class="subtle-x" data-action="unlinkZoneTutor" data-tutor-uuid="{{this.uuid}}" title="Unlink Tutor">×</button>
+              {{/if}}
+            </div>
+          </li>
+        {{else}}
+          <li class="muted">{{#if editable}}Drop Tutor NPCs here to associate them with this Zone.{{else}}None{{/if}}</li>
+        {{/each}}
+      </ul>
     </div>
 
     <div class="zone-clocks-block">

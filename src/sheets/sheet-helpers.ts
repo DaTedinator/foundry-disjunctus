@@ -8,7 +8,9 @@ import { toClockViewData, type ClockViewData } from "../logic/clocks.js";
 import { escapeHtml, isRichTextEmpty } from "../logic/text.js";
 import {
   getActiveUpgradeEffect,
-  isUpgradeUnlocked,
+  getActiveUpgradeLabel,
+  getUnlockedEnhancements,
+  type EnhancementEntry,
 } from "../logic/upgrades.js";
 import { getUpgradeSystem } from "../types/system.js";
 
@@ -395,67 +397,51 @@ export interface UpgradeView {
   readonly name: string;
   readonly scope: "ship" | "zone";
   readonly upgradeType: string;
-  readonly boxes: number;
-  readonly filledBoxes: number;
-  readonly installBoxes: ReadonlyArray<{ readonly value: number; readonly filled: boolean }>;
   readonly unlocked: boolean;
   readonly fine: boolean;
   readonly summary: string;
   readonly activeEffect: string;
   readonly selectedOptionLabel: string;
+  readonly unlockedEnhancements: readonly EnhancementEntry[];
 }
 
 /**
  * Format an embedded `upgrade` Item document into a normalized `UpgradeView`.
  *
  * @param item - Embedded `upgrade` Item document.
- * @returns Normalized display view model with active option effect override resolved.
+ * @returns Normalized display view model with active improvement/option effect resolved.
  */
 export function buildUpgradeView(item: Item): UpgradeView {
   const sys = getUpgradeSystem(item);
-  const { scope, upgradeType, boxes, filledBoxes, options, selectedOption, effects } = sys;
-  const installBoxes = Array.from({ length: boxes }, (_, i) => ({
-    value: i + 1,
-    filled: i < filledBoxes,
-  }));
-  const selectedOptionLabel = selectedOption >= 0 ? options[selectedOption]?.label ?? "" : "";
   return {
     id: item.id,
     name: item.name,
-    scope,
-    upgradeType,
-    boxes,
-    filledBoxes,
-    installBoxes,
-    unlocked: isUpgradeUnlocked(boxes, filledBoxes),
+    scope: sys.scope,
+    upgradeType: sys.upgradeType,
+    unlocked: sys.unlocked,
     fine: sys.fine,
     summary: sys.summary,
-    activeEffect: getActiveUpgradeEffect({ effects, options, selectedOption }),
-    selectedOptionLabel,
+    activeEffect: getActiveUpgradeEffect(sys),
+    selectedOptionLabel: getActiveUpgradeLabel(sys),
+    unlockedEnhancements: getUnlockedEnhancements(sys.enhancements),
   };
 }
 
 /**
- * Toggle or set the `filledBoxes` progress on an embedded `upgrade` Item owned by `owner`.
- * Clicking the currently filled highest box steps progress down by one; otherwise sets it
- * to `clickedVal` clamped within `0..boxes`.
+ * Toggle the boolean `unlocked` flag on an embedded `upgrade` Item owned by `owner`.
  *
  * @param owner - Actor owning the embedded Upgrade Item.
  * @param itemId - Embedded Upgrade Item ID.
- * @param clickedVal - One-based pip value clicked (`1..6`).
  */
-export async function toggleEmbeddedUpgradePip(
+export async function toggleEmbeddedUpgradeUnlocked(
   owner: Actor,
   itemId: string,
-  clickedVal: number,
 ): Promise<void> {
-  if (!owner.isOwner || !itemId || !clickedVal) return;
+  if (!owner.isOwner || !itemId) return;
   const item = owner.items.get(itemId);
   if (!item || item.type !== "upgrade") return;
-  const { boxes, filledBoxes } = getUpgradeSystem(item);
-  const nextFilled = clickedVal === filledBoxes ? filledBoxes - 1 : clickedVal;
-  const clampedFilled = Math.max(0, Math.min(boxes, nextFilled));
-  await item.update({ "system.filledBoxes": clampedFilled });
+  const { unlocked } = getUpgradeSystem(item);
+  await item.update({ "system.unlocked": !unlocked });
 }
 
 /**

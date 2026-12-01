@@ -77,6 +77,12 @@
     }
   }
 
+  .tutor-abilities-block {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
   .cohort-block {
     display: flex;
     flex-direction: column;

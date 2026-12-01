@@ -146,6 +146,37 @@
         </div>
       {{/if}}
 
+      {{#if isTutor}}
+        <div class="tutor-abilities-block">
+          <header class="section-bar-header">
+            <h3 class="section-bar-title">Teachable Abilities</h3>
+          </header>
+          <div class="tags-row">
+            {{#each tutorAbilities}}
+              <span class="tag tutor-ability-pill">
+                <a
+                  class="tutor-ability-link {{#if this.isForcePower}}force-serif{{/if}}"
+                  data-action="openTutorAbility"
+                  data-uuid="{{this.uuid}}"
+                  data-ref="{{this.ref}}"
+                >{{this.name}}</a>
+                {{#if ../editable}}
+                  <button
+                    type="button"
+                    class="subtle-x"
+                    data-action="removeTutorAbility"
+                    data-index="{{@index}}"
+                    title="Remove Ability"
+                  >×</button>
+                {{/if}}
+              </span>
+            {{else}}
+              <span class="muted">{{#if editable}}Drop Abilities or Force Powers here to assign teachable techniques.{{else}}None{{/if}}</span>
+            {{/each}}
+          </div>
+        </div>
+      {{/if}}
+
       {{#if isContact}}
         <div class="standings-block">
           <h3 class="section-bar-label">PC Standings</h3>
@@ -221,6 +252,10 @@
         <label class="setting-toggle">
           <input type="checkbox" name="system.isCohort" {{#if isCohort}}checked{{/if}} />
           <span>Cohort</span>
+        </label>
+        <label class="setting-toggle">
+          <input type="checkbox" name="system.isTutor" {{#if isTutor}}checked{{/if}} />
+          <span>Tutor (Teachable Abilities)</span>
         </label>
         <label class="setting-toggle">
           <input type="checkbox" name="system.autoSortClocks" {{#if system.autoSortClocks}}checked{{/if}} />

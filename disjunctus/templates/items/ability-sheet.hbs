@@ -18,6 +18,54 @@
     {{> disjunctus-rich-text field=summaryField name="system.summary" label="Summary" editable=editable}}
     {{> disjunctus-rich-text field=longDescField name="system.longDesc" label="Description" editable=editable}}
 
+    {{#if (or editable enhancements.length)}}
+      <div class="upgrade-options-block ability-enhancements-block">
+        <header class="sub-header">
+          <strong>Enhancements</strong>
+          {{#if editable}}
+            <button type="button" class="icon-btn-subtle" data-action="addAbilityEnhancement" title="Add Enhancement">+ Enhancement</button>
+          {{/if}}
+        </header>
+        <div class="upgrade-options-list">
+          {{#each enhancements}}
+            <div class="enhancement-row">
+              <input
+                type="checkbox"
+                name="enhancement_unlocked_{{this.index}}"
+                {{#if this.unlocked}}checked{{/if}}
+                title="Unlocked"
+              />
+              <input
+                type="text"
+                class="upgrade-option-label"
+                name="enhancement_label_{{this.index}}"
+                value="{{this.label}}"
+                placeholder="Enhancement name"
+              />
+              <input
+                type="text"
+                class="upgrade-option-effect"
+                name="enhancement_effect_{{this.index}}"
+                value="{{this.effect}}"
+                placeholder="Enhancement effect"
+              />
+              {{#if ../editable}}
+                <button
+                  type="button"
+                  class="subtle-x"
+                  data-action="removeAbilityEnhancement"
+                  data-index="{{this.index}}"
+                  title="Remove Enhancement"
+                >×</button>
+              {{/if}}
+            </div>
+          {{else}}
+            <span class="muted">No enhancements configured.</span>
+          {{/each}}
+        </div>
+      </div>
+    {{/if}}
+
     <div class="gear-flags-stack">
       <label>Ability Scope
         <select class="borderless-select" name="abilityScope">

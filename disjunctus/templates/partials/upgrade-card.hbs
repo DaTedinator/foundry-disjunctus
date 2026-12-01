@@ -2,21 +2,18 @@
   <li class="upgrade-card {{#if item.unlocked}}unlocked{{else}}locked{{/if}}" data-zone-uuid="{{zoneUuid}}" data-zone-upgrade-id="{{item.id}}">
     <div class="upgrade-card-top">
       <div class="pip-row">
-        {{#each item.installBoxes}}
-          {{#if ../editable}}
-            <button
-              type="button"
-              class="pip-dot {{#if this.filled}}filled{{/if}} {{#if ../gmOffline}}gm-offline{{/if}}"
-              data-action="setZoneUpgradePip"
-              data-zone-uuid="{{../zoneUuid}}"
-              data-item-id="{{../item.id}}"
-              data-value="{{this.value}}"
-              {{#if ../gmOffline}}aria-disabled="true" title="Requires an active GM online"{{/if}}
-            ></button>
-          {{else}}
-            <span class="pip-dot {{#if this.filled}}filled{{/if}}"></span>
-          {{/if}}
-        {{/each}}
+        {{#if editable}}
+          <button
+            type="button"
+            class="pip-dot {{#if item.unlocked}}filled{{/if}} {{#if gmOffline}}gm-offline{{/if}}"
+            data-action="toggleZoneUpgrade"
+            data-zone-uuid="{{zoneUuid}}"
+            data-item-id="{{item.id}}"
+            {{#if gmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Toggle Upgrade"{{/if}}
+          ></button>
+        {{else}}
+          <span class="pip-dot {{#if item.unlocked}}filled{{/if}}"></span>
+        {{/if}}
       </div>
       <a
         class="upgrade-title"
@@ -31,18 +28,26 @@
     {{#if item.activeEffect}}
       <div class="upgrade-active-effect">{{{item.activeEffect}}}</div>
     {{/if}}
+    {{#if item.unlockedEnhancements.length}}
+      <ul class="enhancement-list">
+        {{#each item.unlockedEnhancements}}
+          <li class="enhancement-item">
+            <strong>{{this.label}}:</strong>
+            <span>{{{this.effect}}}</span>
+          </li>
+        {{/each}}
+      </ul>
+    {{/if}}
   </li>
 {{else}}
   <li class="upgrade-card {{#if item.unlocked}}unlocked{{else}}locked{{/if}}" data-item-id="{{item.id}}">
     <div class="upgrade-card-top">
       <div class="pip-row">
-        {{#each item.installBoxes}}
-          {{#if ../editable}}
-            <button type="button" class="pip-dot {{#if this.filled}}filled{{/if}}" data-action="setEmbeddedUpgradePip" data-value="{{this.value}}"></button>
-          {{else}}
-            <span class="pip-dot {{#if this.filled}}filled{{/if}}"></span>
-          {{/if}}
-        {{/each}}
+        {{#if editable}}
+          <button type="button" class="pip-dot {{#if item.unlocked}}filled{{/if}}" data-action="toggleEmbeddedUpgrade" title="Toggle Upgrade"></button>
+        {{else}}
+          <span class="pip-dot {{#if item.unlocked}}filled{{/if}}"></span>
+        {{/if}}
       </div>
       <a class="upgrade-title" data-action="openItem" {{#if item.summary}}data-tooltip-html="{{item.summary}}"{{/if}}>
         {{#if item.fine}}Fine {{/if}}{{item.name}}{{#if item.selectedOptionLabel}} ({{item.selectedOptionLabel}}){{/if}}
@@ -53,6 +58,16 @@
     </div>
     {{#if item.activeEffect}}
       <div class="upgrade-active-effect">{{{item.activeEffect}}}</div>
+    {{/if}}
+    {{#if item.unlockedEnhancements.length}}
+      <ul class="enhancement-list">
+        {{#each item.unlockedEnhancements}}
+          <li class="enhancement-item">
+            <strong>{{this.label}}:</strong>
+            <span>{{{this.effect}}}</span>
+          </li>
+        {{/each}}
+      </ul>
     {{/if}}
   </li>
 {{/if}}

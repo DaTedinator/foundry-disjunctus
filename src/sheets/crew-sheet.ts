@@ -1,12 +1,14 @@
 import {
   CREW_MAX_COIN,
   CREW_MAX_CRED,
+  CREW_MAX_INFAMY,
+  CREW_MAX_INFAMY_MOD,
+  CREW_MIN_INFAMY_MOD,
   DEFAULT_CREW_XP_PER_LEVEL,
   DEFAULT_CREW_XP_TRIGGERS,
   FACTION_CATEGORY_LABELS,
   ZONE_MAX_HEAT,
   ZONE_MAX_REP,
-  ZONE_MAX_WANTED,
   matchesActorRef,
   normalizeClockCategory,
   type Standing,
@@ -15,8 +17,9 @@ import { createCategorizedClock } from "../documents/clock.js";
 import {
   getClientCrossActorEditState,
   requestCohortStatusUpdate,
+  requestToggleZoneTutor,
   requestZoneStateUpdate,
-  requestZoneUpgradePip,
+  requestZoneUpgradeUnlocked,
   warnGmRequired,
 } from "../documents/gm-queries.js";
 import {
@@ -28,11 +31,16 @@ import {
 import { computeAdvancementXp } from "../logic/downtime.js";
 import {
   clampRelationStatus,
+  computeCrewInfamy,
+  computeZoneHeatUpdate,
   formatRelationStatus,
   formatReputationPhrase,
   groupShipUpgradesByType,
+  groupZoneUpgradesByType,
   partitionZoneUpgrades,
 } from "../logic/relations.js";
+import { transformCrewSubmitData } from "../logic/sheet-submit.js";
+import { getUnlockedEnhancements, type EnhancementEntry } from "../logic/upgrades.js";
 import {
   getAbilitySystem,
   getCharacterSystem,
@@ -54,14 +62,13 @@ import {
   buildUpgradeView,
   enrichRichTextField,
   resolveLinkedClocks,
-  toggleEmbeddedUpgradePip,
+  toggleEmbeddedUpgradeUnlocked,
   type LinkedClockView,
   type UpgradeView,
 } from "./sheet-helpers.js";
 
-const ZONE_TRACK_MAX: Record<"heat" | "wanted" | "rep", number> = {
+const ZONE_TRACK_MAX: Record<"heat" | "rep", number> = {
   heat: ZONE_MAX_HEAT,
-  wanted: ZONE_MAX_WANTED,
   rep: ZONE_MAX_REP,
 };
 
@@ -70,20 +77,35 @@ interface CrewClockView extends LinkedClockView {
   readonly fromPcName?: string;
 }
 
+interface CrewZoneTutorView {
+  readonly uuid: string;
+  readonly name: string;
+  readonly slug: string;
+  readonly unlocked: boolean;
+}
+
+interface CrewZoneUpgradeGroupView {
+  readonly key: string;
+  readonly label: string;
+  readonly items: readonly UpgradeView[];
+}
+
 interface CrewZoneView {
   readonly uuid: string;
   readonly name: string;
   readonly location: string;
+  readonly isActiveZone: boolean;
   readonly heat: number;
-  readonly wanted: number;
+  readonly known: boolean;
   readonly rep: number;
   readonly heatBoxes: ReadonlyArray<{ readonly value: number; readonly filled: boolean }>;
-  readonly wantedBoxes: ReadonlyArray<{ readonly value: number; readonly filled: boolean }>;
   readonly repBoxes: ReadonlyArray<{ readonly value: number; readonly filled: boolean }>;
   readonly pointOfContact: { readonly uuid: string; readonly name: string } | null;
   readonly pocOptions: ReadonlyArray<{ readonly value: string; readonly label: string; readonly selected: boolean }>;
   readonly unlockedUpgrades: readonly UpgradeView[];
   readonly lockedUpgrades: readonly UpgradeView[];
+  readonly upgradeGroups: readonly CrewZoneUpgradeGroupView[];
+  readonly tutors: readonly CrewZoneTutorView[];
   readonly zoneGmOffline: boolean;
 }
 
@@ -93,18 +115,24 @@ interface CrewZoneView {
  * Contacts/Factions Relations, and 16-XP Advancement.
  */
 export class CrewSheet extends BaseDisjunctusActorSheet {
+  #settingsOpen = false;
+
   static override DEFAULT_OPTIONS: foundry.applications.api.ApplicationConfiguration = {
     classes: ["crew"],
     position: { width: 860, height: 790 },
     actions: {
+      toggleSettings: CrewSheet.prototype._onToggleSettings,
       createCrewAbility: CrewSheet.prototype._onCreateCrewAbility,
       createShipUpgrade: CrewSheet.prototype._onCreateShipUpgrade,
-      setEmbeddedUpgradePip: CrewSheet.prototype._onSetEmbeddedUpgradePip,
+      toggleEmbeddedUpgrade: CrewSheet.prototype._onToggleEmbeddedUpgrade,
       toggleCoin: CrewSheet.prototype._onToggleCoin,
       toggleCred: CrewSheet.prototype._onToggleCred,
       unlinkZone: CrewSheet.prototype._onUnlinkZone,
+      setActiveZone: CrewSheet.prototype._onSetActiveZone,
       setZoneTrack: CrewSheet.prototype._onSetZoneTrack,
-      setZoneUpgradePip: CrewSheet.prototype._onSetZoneUpgradePip,
+      toggleZoneKnown: CrewSheet.prototype._onToggleZoneKnown,
+      toggleZoneUpgrade: CrewSheet.prototype._onToggleZoneUpgrade,
+      toggleZoneTutor: CrewSheet.prototype._onToggleZoneTutor,
       openZoneUpgrade: CrewSheet.prototype._onOpenZoneUpgrade,
       createLinkedClock: CrewSheet.prototype._onCreateLinkedClock,
       unlinkCrewMember: CrewSheet.prototype._onUnlinkCrewMember,
@@ -179,13 +207,22 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       selected: n === tier,
     }));
 
-    const crewAbilities = this.actor.items
+    const crewAbilities: Array<{
+      readonly id: string;
+      readonly name: string;
+      readonly summary: string;
+      readonly unlockedEnhancements: readonly EnhancementEntry[];
+    }> = this.actor.items
       .filter((i) => i.type === "ability" && getAbilitySystem(i).crewAbility)
-      .map((item) => ({
-        id: item.id,
-        name: item.name,
-        summary: getAbilitySystem(item).summary,
-      }));
+      .map((item) => {
+        const abSys = getAbilitySystem(item);
+        return {
+          id: item.id,
+          name: item.name,
+          summary: abSys.summary,
+          unlockedEnhancements: getUnlockedEnhancements(abSys.enhancements),
+        };
+      });
 
     const shipUpgradeViews = this.actor.items
       .filter((i) => i.type === "upgrade" && getUpgradeSystem(i).scope !== "zone")
@@ -210,14 +247,14 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       };
     });
 
-    // Resolve linked Zones and their Track/Upgrade/PoC controls.
+    // Resolve linked Zones and their Track/Upgrade/Tutor/PoC controls.
     const linkedZones: CrewZoneView[] = [];
     for (const zUuid of sys.zones) {
       if (!zUuid.trim()) continue;
       const zoneDoc = await fromUuid(zUuid.trim());
       if (!zoneDoc || !("items" in zoneDoc) || zoneDoc.type !== "zone") continue;
       const zSys = getZoneSystem(zoneDoc);
-      const { heat, wanted, rep } = zSys;
+      const { heat, known, rep } = zSys;
 
       const zoneNpcOptions: Array<{ value: string; label: string; selected: boolean }> = [];
       const pocUuid = zSys.pointOfContactUuid.trim();
@@ -255,21 +292,31 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
         .map(buildUpgradeView);
       const { unlocked: unlockedUpgrades, locked: lockedUpgrades } =
         partitionZoneUpgrades(zUpgrades);
+      const upgradeGroups = groupZoneUpgradesByType(zUpgrades).filter((g) => g.items.length > 0);
+
+      const tutors: CrewZoneTutorView[] = [];
+      for (const tEntry of zSys.tutors) {
+        const tutorDoc = await fromUuid(tEntry.actorUuid);
+        if (!tutorDoc || !("items" in tutorDoc) || tutorDoc.type !== "npc") continue;
+        tutors.push({
+          uuid: tutorDoc.uuid,
+          name: tutorDoc.name,
+          slug: getNpcSystem(tutorDoc).slug,
+          unlocked: tEntry.unlocked,
+        });
+      }
 
       linkedZones.push({
         uuid: zoneDoc.uuid,
         name: zoneDoc.name,
         location: zSys.location,
+        isActiveZone: matchesActorRef(sys.activeZoneUuid, zoneDoc),
         heat,
-        wanted,
+        known,
         rep,
         heatBoxes: Array.from({ length: ZONE_MAX_HEAT }, (_, i) => ({
           value: i + 1,
           filled: i + 1 <= heat,
-        })),
-        wantedBoxes: Array.from({ length: ZONE_MAX_WANTED }, (_, i) => ({
-          value: i + 1,
-          filled: i + 1 <= wanted,
         })),
         repBoxes: Array.from({ length: ZONE_MAX_REP }, (_, i) => ({
           value: i + 1,
@@ -279,9 +326,28 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
         pocOptions: zoneNpcOptions,
         unlockedUpgrades,
         lockedUpgrades,
+        upgradeGroups,
+        tutors,
         zoneGmOffline: getClientCrossActorEditState(zoneDoc) === "gm-offline",
       });
     }
+
+    const knownZoneCount = linkedZones.filter((z) => z.known).length;
+    const infamy = computeCrewInfamy(knownZoneCount, sys.infamyModifier);
+    const infamyBoxes = Array.from({ length: CREW_MAX_INFAMY }, (_, i) => ({
+      value: i + 1,
+      filled: i + 1 <= infamy,
+    }));
+    const infamyModifierOptions: Array<{ value: number; label: string; selected: boolean }> = [];
+    for (let m = CREW_MIN_INFAMY_MOD; m <= CREW_MAX_INFAMY_MOD; m++) {
+      infamyModifierOptions.push({
+        value: m,
+        label: m > 0 ? `+${m}` : String(m),
+        selected: m === sys.infamyModifier,
+      });
+    }
+    const activeZoneMatch = linkedZones.find((z) => z.isActiveZone) ?? null;
+    const isGM = game.user?.isGM === true;
 
     // Resolve Crew's own clocks + PC members' Supply clocks.
     const ownClocks = await resolveLinkedClocks(sys.clocks);
@@ -382,6 +448,14 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       reputation,
       reputationPhrase,
       tierOptions,
+      infamy,
+      infamyMax: CREW_MAX_INFAMY,
+      infamyBoxes,
+      infamyModifier: sys.infamyModifier,
+      infamyModifierOptions,
+      activeZone: activeZoneMatch,
+      isGM,
+      settingsOpen: this.isEditable && isGM && this.#settingsOpen,
       crewAbilities,
       shipUpgradeGroups,
       coin,
@@ -509,6 +583,21 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
     return null;
   }
 
+  override _processFormData(
+    event: SubmitEvent | Event | null,
+    form: HTMLFormElement,
+    formData: foundry.applications.ux.FormDataExtended,
+  ): Record<string, unknown> {
+    const submitData = super._processFormData(event, form, formData);
+    return transformCrewSubmitData(submitData);
+  }
+
+  async _onToggleSettings(): Promise<void> {
+    if (!this.isEditable || game.user?.isGM !== true) return;
+    this.#settingsOpen = !this.#settingsOpen;
+    await this.render();
+  }
+
   async _onCreateCrewAbility(): Promise<void> {
     if (!this.isEditable) return;
     const created = await this.actor.createEmbeddedDocuments("Item", [
@@ -528,18 +617,17 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       {
         name: "New Ship Upgrade",
         type: "upgrade",
-        system: { scope: "ship", upgradeType, boxes: 1, filledBoxes: 0 },
+        system: { scope: "ship", upgradeType, unlocked: false },
       },
     ]);
     created[0]?.sheet?.render(true);
   }
 
-  async _onSetEmbeddedUpgradePip(_event: Event, target: HTMLElement): Promise<void> {
+  async _onToggleEmbeddedUpgrade(_event: Event, target: HTMLElement): Promise<void> {
     if (!this.isEditable) return;
     const itemId = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId;
-    const clickedVal = Number(target.dataset.value ?? 0);
-    if (itemId && clickedVal) {
-      await toggleEmbeddedUpgradePip(this.actor, itemId, clickedVal);
+    if (itemId) {
+      await toggleEmbeddedUpgradeUnlocked(this.actor, itemId);
     }
   }
 
@@ -565,6 +653,21 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
     if (zoneUuid) await unlinkZoneFromCrew(this.actor, zoneUuid);
   }
 
+  async _onSetActiveZone(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    const zoneUuid =
+      target.dataset.zoneUuid ?? target.closest<HTMLElement>("[data-zone-uuid]")?.dataset.zoneUuid;
+    if (!zoneUuid) return;
+    const current = getCrewSystem(this.actor).activeZoneUuid;
+    const isAlreadyActive = matchesActorRef(current, {
+      uuid: zoneUuid,
+      id: zoneUuid.split(".").pop() ?? zoneUuid,
+    });
+    await this.actor.update({
+      "system.activeZoneUuid": isAlreadyActive ? "" : zoneUuid,
+    });
+  }
+
   async _onSetZoneTrack(_event: Event, target: HTMLElement): Promise<void> {
     if (!this.isEditable) return;
     if (target.classList.contains("gm-offline")) {
@@ -573,18 +676,39 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
     }
     const zoneUuid =
       target.dataset.zoneUuid ?? target.closest<HTMLElement>("[data-zone-uuid]")?.dataset.zoneUuid;
-    const field = target.dataset.field as "heat" | "wanted" | "rep" | undefined;
+    const field = target.dataset.field as "heat" | "rep" | undefined;
     const clickedVal = Number(target.dataset.value ?? 0);
     if (!zoneUuid || !field || !(field in ZONE_TRACK_MAX) || !clickedVal) return;
     const zoneDoc = await fromUuid(zoneUuid);
     if (!zoneDoc || !("items" in zoneDoc) || zoneDoc.type !== "zone") return;
+    const zSys = getZoneSystem(zoneDoc);
+    if (field === "heat") {
+      const next = computeZoneHeatUpdate(zSys.heat, clickedVal, zSys.known);
+      await requestZoneStateUpdate(this.actor, zoneDoc, "heat", next.heat);
+      return;
+    }
     const maxVal = ZONE_TRACK_MAX[field];
-    const current = getZoneSystem(zoneDoc)[field];
+    const current = zSys[field];
     const next = clickedVal === current ? current - 1 : clickedVal;
     await requestZoneStateUpdate(this.actor, zoneDoc, field, Math.max(0, Math.min(maxVal, next)));
   }
 
-  async _onSetZoneUpgradePip(_event: Event, target: HTMLElement): Promise<void> {
+  async _onToggleZoneKnown(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    if (target.classList.contains("gm-offline")) {
+      warnGmRequired();
+      return;
+    }
+    const zoneUuid =
+      target.dataset.zoneUuid ?? target.closest<HTMLElement>("[data-zone-uuid]")?.dataset.zoneUuid;
+    if (!zoneUuid) return;
+    const zoneDoc = await fromUuid(zoneUuid);
+    if (!zoneDoc || !("items" in zoneDoc) || zoneDoc.type !== "zone") return;
+    const current = getZoneSystem(zoneDoc).known;
+    await requestZoneStateUpdate(this.actor, zoneDoc, "known", !current);
+  }
+
+  async _onToggleZoneUpgrade(_event: Event, target: HTMLElement): Promise<void> {
     if (!this.isEditable) return;
     if (target.classList.contains("gm-offline")) {
       warnGmRequired();
@@ -595,11 +719,27 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
     const itemId =
       target.dataset.itemId ??
       target.closest<HTMLElement>("[data-zone-upgrade-id]")?.dataset.zoneUpgradeId;
-    const clickedVal = Number(target.dataset.value ?? 0);
-    if (!zoneUuid || !itemId || !clickedVal) return;
+    if (!zoneUuid || !itemId) return;
     const zoneDoc = await fromUuid(zoneUuid);
     if (zoneDoc && "items" in zoneDoc && zoneDoc.type === "zone") {
-      await requestZoneUpgradePip(this.actor, zoneDoc, itemId, clickedVal);
+      await requestZoneUpgradeUnlocked(this.actor, zoneDoc, itemId);
+    }
+  }
+
+  async _onToggleZoneTutor(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    if (target.classList.contains("gm-offline")) {
+      warnGmRequired();
+      return;
+    }
+    const zoneUuid =
+      target.dataset.zoneUuid ?? target.closest<HTMLElement>("[data-zone-uuid]")?.dataset.zoneUuid;
+    const tutorUuid =
+      target.dataset.tutorUuid ?? target.closest<HTMLElement>("[data-tutor-uuid]")?.dataset.tutorUuid;
+    if (!zoneUuid || !tutorUuid) return;
+    const zoneDoc = await fromUuid(zoneUuid);
+    if (zoneDoc && "items" in zoneDoc && zoneDoc.type === "zone") {
+      await requestToggleZoneTutor(this.actor, zoneDoc, tutorUuid);
     }
   }
 

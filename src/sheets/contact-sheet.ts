@@ -1,12 +1,14 @@
 import { matchesActorRef, type Standing } from "../data/constants.js";
 import { createCategorizedClock } from "../documents/clock.js";
-import { getCharacterSystem, getNpcSystem } from "../types/system.js";
+import { getAbilitySystem, getCharacterSystem, getNpcSystem } from "../types/system.js";
 import { BaseDisjunctusActorSheet } from "./base-actor-sheet.js";
 import {
   addStringTag,
   enrichRichTextField,
+  removeArrayEntry,
   removeStringTag,
   resolveLinkedClocks,
+  resolveWorldItem,
 } from "./sheet-helpers.js";
 
 /**
@@ -74,6 +76,8 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
       createNpcClock: ContactSheet.prototype._onCreateNpcClock,
       setCohortHarm: ContactSheet.prototype._onSetCohortHarm,
       toggleCohortArmor: ContactSheet.prototype._onToggleCohortArmor,
+      openTutorAbility: ContactSheet.prototype._onOpenTutorAbility,
+      removeTutorAbility: ContactSheet.prototype._onRemoveTutorAbility,
     },
   };
 
@@ -100,6 +104,24 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
     const linkedClocks = await resolveLinkedClocks(sys.clocks);
     const factionRole = sys.factionRole.trim();
     const cohortHarmBoxes = [1, 2].map((value) => ({ value, filled: value <= sys.cohortHarm }));
+    const tutorAbilities: Array<{
+      readonly index: number;
+      readonly ref: string;
+      readonly uuid: string;
+      readonly name: string;
+      readonly isForcePower: boolean;
+    }> = [];
+    for (let i = 0; i < sys.tutorAbilities.length; i++) {
+      const ref = sys.tutorAbilities[i] ?? "";
+      const itemDoc = await resolveWorldItem(ref, ["ability"]);
+      tutorAbilities.push({
+        index: i,
+        ref,
+        uuid: itemDoc?.uuid ?? "",
+        name: itemDoc?.name ?? ref,
+        isForcePower: itemDoc ? getAbilitySystem(itemDoc).forcePower : false,
+      });
+    }
     const [descriptionField, notesField] = await Promise.all([
       enrichRichTextField(sys.description, this.actor, this.isEditable),
       enrichRichTextField(sys.notes, this.actor, this.isEditable),
@@ -117,6 +139,8 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
       isContact: sys.isContact,
       showClocks: sys.showClocks,
       isCohort: sys.isCohort,
+      isTutor: sys.isTutor,
+      tutorAbilities,
       cohortKindOptions: [
         { value: "gang", label: "Gang", selected: sys.cohortKind === "gang" },
         { value: "expert", label: "Expert", selected: sys.cohortKind === "expert" },
@@ -154,6 +178,42 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
       return actor;
     }
     return null;
+  }
+
+  override async _onDropItem(_event: DragEvent, item: Item): Promise<Item | null> {
+    if (!this.isEditable) return null;
+    if (item.type === "ability" && !getAbilitySystem(item).crewAbility) {
+      const sys = getNpcSystem(this.actor);
+      const alreadyPresent = sys.tutorAbilities.some(
+        (ref) => ref === item.uuid || ref.trim().toLowerCase() === item.name.trim().toLowerCase(),
+      );
+      if (!alreadyPresent) {
+        await this.actor.update({
+          "system.isTutor": true,
+          "system.tutorAbilities": [...sys.tutorAbilities, item.uuid],
+        });
+      } else if (!sys.isTutor) {
+        await this.actor.update({ "system.isTutor": true });
+      }
+      return item;
+    }
+    return null;
+  }
+
+  async _onOpenTutorAbility(_event: Event, target: HTMLElement): Promise<void> {
+    const uuid = target.dataset.uuid;
+    const ref = target.dataset.ref ?? "";
+    const doc = uuid ? await fromUuid(uuid) : await resolveWorldItem(ref, ["ability"]);
+    doc?.sheet?.render(true);
+  }
+
+  async _onRemoveTutorAbility(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    const idx = Number(target.dataset.index ?? -1);
+    const next = removeArrayEntry(getNpcSystem(this.actor).tutorAbilities, idx);
+    if (next) {
+      await this.actor.update({ "system.tutorAbilities": next });
+    }
   }
 
   async _onToggleSettings(): Promise<void> {

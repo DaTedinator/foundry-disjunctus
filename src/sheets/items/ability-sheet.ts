@@ -5,7 +5,7 @@ import {
 } from "../../data/constants.js";
 import { capitalizeLabel } from "../../logic/text.js";
 import { getAbilitySystem } from "../../types/system.js";
-import { enrichRichTextField } from "../sheet-helpers.js";
+import { enrichRichTextField, removeArrayEntry } from "../sheet-helpers.js";
 import { BaseDisjunctusItemSheet, type SelectOptionView } from "./base-item-sheet.js";
 
 type AbilityScope = "character" | "force" | "crew";
@@ -50,6 +50,13 @@ function buildSelectOptionsWithFallback(
  * Force Power toggle, discipline/category, ability type, subcategory, and rarity.
  */
 export class AbilitySheet extends BaseDisjunctusItemSheet {
+  static override DEFAULT_OPTIONS: foundry.applications.api.ApplicationConfiguration = {
+    actions: {
+      addAbilityEnhancement: AbilitySheet.prototype._onAddAbilityEnhancement,
+      removeAbilityEnhancement: AbilitySheet.prototype._onRemoveAbilityEnhancement,
+    },
+  };
+
   static override PARTS = {
     sheet: {
       template: "systems/disjunctus/templates/items/ability-sheet.hbs",
@@ -98,12 +105,20 @@ export class AbilitySheet extends BaseDisjunctusItemSheet {
       enrichRichTextField(sys.summary, this.item, this.isEditable),
       enrichRichTextField(sys.longDesc, this.item, this.isEditable),
     ]);
+    const enhancements = sys.enhancements.map((e, index) => ({
+      index,
+      label: e.label,
+      effect: e.effect,
+      unlocked: e.unlocked,
+    }));
+
     return {
       ...this.prepareBaseContext(),
       summaryField,
       longDescField,
       isForcePower: isForce,
       isCrewAbility,
+      enhancements,
       abilityScopeOptions: [
         { value: "character", label: "Character Ability", selected: abilityScope === "character" },
         { value: "force", label: "Force Power", selected: abilityScope === "force" },
@@ -113,5 +128,22 @@ export class AbilitySheet extends BaseDisjunctusItemSheet {
       abilityTypeOptions: this.#buildAbilityTypeOptions(isForce, sys.abilityType),
       abilityRarityOptions: this.#buildAbilityRarityOptions(isForce, sys.rarity),
     };
+  }
+
+  async _onAddAbilityEnhancement(): Promise<void> {
+    if (!this.isEditable) return;
+    const current = getAbilitySystem(this.item).enhancements;
+    await this.item.update({
+      "system.enhancements": [...current, { label: "", effect: "", unlocked: false }],
+    });
+  }
+
+  async _onRemoveAbilityEnhancement(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    const idx = Number(target.dataset.index ?? -1);
+    const next = removeArrayEntry(getAbilitySystem(this.item).enhancements, idx);
+    if (next) {
+      await this.item.update({ "system.enhancements": next });
+    }
   }
 }

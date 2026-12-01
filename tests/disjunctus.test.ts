@@ -34,12 +34,14 @@ import {
   resolveAutoContactFolder,
 } from "../src/documents/folders.js";
 import {
+  TOGGLE_ZONE_TUTOR_QUERY,
   callerOwnsActor,
   dispatchGmQuery,
   getClientCrossActorEditState,
   handleAdvanceClockQuery,
   handleEnsureAutoSortFolderQuery,
   handleSyncFactionRelationQuery,
+  handleToggleZoneTutorQuery,
   handleToggleZoneUpgradePipQuery,
   handleUpdateCohortStatusQuery,
   handleUpdateZoneStateQuery,
@@ -83,14 +85,21 @@ import {
 import { resolveFolderSegments } from "../src/logic/folders.js";
 import {
   clampRelationStatus,
+  collectAvailableTutorUuids,
+  computeCrewInfamy,
+  computeZoneHeatUpdate,
   formatRelationStatus,
   formatReputationPhrase,
   groupShipUpgradesByType,
+  groupZoneUpgradesByType,
   partitionZoneUpgrades,
   removeFactionRelation,
   removeZoneNpc,
+  removeZoneTutor,
+  toggleZoneTutorUnlocked,
   upsertFactionRelation,
   upsertZoneNpc,
+  upsertZoneTutor,
   wouldCreateParentCycle,
 } from "../src/logic/relations.js";
 import {
@@ -105,15 +114,24 @@ import {
 import {
   transformCharacterSubmitData,
   transformClockSubmitData,
+  transformCrewSubmitData,
   transformItemSubmitData,
 } from "../src/logic/sheet-submit.js";
 import { computeStressChange, evaluateDarkSideAct } from "../src/logic/stress.js";
 import { capitalizeLabel, escapeHtml, isRichTextEmpty } from "../src/logic/text.js";
 import {
-  clampUpgradeBoxes,
   getActiveUpgradeEffect,
-  isUpgradeUnlocked,
+  getActiveUpgradeImprovement,
+  getActiveUpgradeLabel,
+  getUnlockedEnhancements,
 } from "../src/logic/upgrades.js";
+import {
+  mergeAbilityPlayState,
+  mergeFactionPlayState,
+  mergeNpcPlayState,
+  mergeUpgradePlayState,
+  mergeZonePlayState,
+} from "../src/logic/vault-merge.js";
 import { DisjunctusRollDialog } from "../src/rolls/roll-dialog.js";
 import {
   BaseDisjunctusActorSheet,
@@ -227,7 +245,7 @@ test("attributes: caps, ratings excluding force pips, display names, and traditi
 
   assert.deepEqual(mapTraditionAttributes("light"), {
     insight: "Loss",
-    prowess: "Vestiges",
+    prowess: "Memory",
     resolve: "Regret",
   });
 });
@@ -1092,14 +1110,7 @@ test("rolls: classifyDieResult and groupDieResults handle normal & desperate dic
   ]);
 });
 
-test("upgrades logic: clampUpgradeBoxes, isUpgradeUnlocked, and getActiveUpgradeEffect", () => {
-  assert.deepEqual(clampUpgradeBoxes(0, 5), { boxes: 1, filledBoxes: 1 });
-  assert.deepEqual(clampUpgradeBoxes(9, 4), { boxes: 6, filledBoxes: 4 });
-  assert.deepEqual(clampUpgradeBoxes(3, -2), { boxes: 3, filledBoxes: 0 });
-
-  assert.equal(isUpgradeUnlocked(2, 1), false);
-  assert.equal(isUpgradeUnlocked(2, 2), true);
-
+test("upgrades logic: getActiveUpgradeImprovement, getActiveUpgradeEffect, getActiveUpgradeLabel, and getUnlockedEnhancements", () => {
   const options = [
     { label: "Hyperdrive", effect: "<p>+1d engagement</p>" },
     { label: "Blank", effect: "   " },
@@ -1120,17 +1131,63 @@ test("upgrades logic: clampUpgradeBoxes, isUpgradeUnlocked, and getActiveUpgrade
     getActiveUpgradeEffect({ effects: "<p>Base</p>", options, selectedOption: 9 }),
     "<p>Base</p>",
   );
+
+  // Highest unlocked improvement tier overrides base options & base effects
+  const improvements = [
+    {
+      unlocked: true,
+      selectedOption: 0,
+      options: [{ label: "Tier 1A", effect: "<p>T1 Effect</p>" }],
+    },
+    {
+      unlocked: false,
+      selectedOption: 0,
+      options: [{ label: "Tier 2Locked", effect: "<p>Should Not Apply</p>" }],
+    },
+  ];
+  assert.deepEqual(getActiveUpgradeImprovement(improvements), {
+    tierIndex: 0,
+    label: "Tier 1A",
+    effect: "<p>T1 Effect</p>",
+  });
+  assert.equal(
+    getActiveUpgradeEffect({ effects: "<p>Base</p>", options, selectedOption: 0, improvements }),
+    "<p>T1 Effect</p>",
+  );
+  assert.equal(
+    getActiveUpgradeLabel({ options, selectedOption: 0, improvements }),
+    "Tier 1A",
+  );
+  assert.equal(
+    getActiveUpgradeLabel({ options, selectedOption: 0, improvements: [] }),
+    "Hyperdrive",
+  );
+
+  const enh = getUnlockedEnhancements([
+    { label: "Drydock", effect: "-2 coin", unlocked: true },
+    { label: "Lookout Net", effect: "Sensors", unlocked: false },
+  ]);
+  assert.deepEqual(enh, [{ label: "Drydock", effect: "-2 coin", unlocked: true }]);
 });
 
-test("sheet submit transforms: abilityScope & upgrade options/boxes/selectedOption", () => {
+test("sheet submit transforms: abilityScope, enhancements, upgrade improvements, and Crew infamyModifier", () => {
   const crewAbOut = transformItemSubmitData(
-    { abilityScope: "crew" },
-    { type: "ability", system: { forcePower: false, crewAbility: false, category: "Combat" } },
+    {
+      abilityScope: "crew",
+      enhancement_unlocked_0: true,
+      enhancement_label_0: "Overcharge",
+      enhancement_effect_0: "+1d",
+    },
+    { type: "ability", system: { forcePower: false, crewAbility: false, category: "Combat", enhancements: [] } },
     null,
   );
   assert.equal("abilityScope" in crewAbOut, false);
+  assert.equal("enhancement_label_0" in crewAbOut, false);
   assert.equal((crewAbOut.system as Record<string, unknown>).crewAbility, true);
   assert.equal((crewAbOut.system as Record<string, unknown>).forcePower, false);
+  assert.deepEqual((crewAbOut.system as Record<string, unknown>).enhancements, [
+    { label: "Overcharge", effect: "+1d", unlocked: true },
+  ]);
 
   const forceAbOut = transformItemSubmitData(
     { abilityScope: "force", system: { category: "Combat" } },
@@ -1149,23 +1206,57 @@ test("sheet submit transforms: abilityScope & upgrade options/boxes/selectedOpti
       option_effect_0: "E2",
       option_label_1: "Second",
       option_effect_1: "E3",
-      system: { boxes: 2, filledBoxes: 5 },
+      improvement_unlocked_0: true,
+      improvement_selected_0: "1",
+      improvement_opt_label_0_0: "Choice A",
+      improvement_opt_effect_0_0: "Eff A",
+      improvement_opt_label_0_1: "Choice B",
+      improvement_opt_effect_0_1: "Eff B",
+      enhancement_unlocked_0: true,
+      enhancement_label_0: "Drydock",
+      enhancement_effect_0: "-2 coin",
+      system: { scope: "zone", upgradeType: "weapon", unlocked: true },
     },
-    { type: "upgrade", system: { boxes: 1, filledBoxes: 0, options: originalOpts, selectedOption: -1 } },
+    { type: "upgrade", system: { unlocked: false, options: originalOpts, selectedOption: -1 } },
     null,
   );
   assert.equal("selectedOption" in upgOut, false);
   assert.equal("option_label_0" in upgOut, false);
   assert.equal("option_effect_1" in upgOut, false);
+  assert.equal("improvement_unlocked_0" in upgOut, false);
+  assert.equal("enhancement_label_0" in upgOut, false);
   const upgSys = upgOut.system as Record<string, unknown>;
-  assert.equal(upgSys.boxes, 2);
-  assert.equal(upgSys.filledBoxes, 2);
+  assert.equal(upgSys.scope, "zone");
+  assert.equal(upgSys.upgradeType, "general");
+  assert.equal(upgSys.unlocked, true);
   assert.equal(upgSys.selectedOption, 1);
   assert.deepEqual(upgSys.options, [
     { label: "Updated", effect: "E2" },
     { label: "Second", effect: "E3" },
   ]);
+  assert.deepEqual(upgSys.improvements, [
+    {
+      unlocked: true,
+      selectedOption: 1,
+      options: [
+        { label: "Choice A", effect: "Eff A" },
+        { label: "Choice B", effect: "Eff B" },
+      ],
+    },
+  ]);
+  assert.deepEqual(upgSys.enhancements, [{ label: "Drydock", effect: "-2 coin", unlocked: true }]);
   assert.deepEqual(originalOpts, [{ label: "Old", effect: "E1" }]);
+
+  assert.equal(
+    (transformCrewSubmitData({ system: { infamyModifier: 9 } }).system as Record<string, unknown>)
+      .infamyModifier,
+    4,
+  );
+  assert.equal(
+    (transformCrewSubmitData({ system: { infamyModifier: -9 } }).system as Record<string, unknown>)
+      .infamyModifier,
+    -4,
+  );
 });
 
 test("actor links, drop guards, new TypeDataModels migrateData, UpgradeSheet/AbilitySheet, and tabs", async () => {
@@ -1191,27 +1282,35 @@ test("actor links, drop guards, new TypeDataModels migrateData, UpgradeSheet/Abi
 
   const zonePartial = ZoneData.migrateData({ slug: "Outer Rim" });
   assert.deepEqual(zonePartial, { slug: "Outer Rim" });
-  assert.deepEqual(ZoneData.migrateData({ heat: 12, wanted: -1, rep: 9 }), {
+  assert.deepEqual(ZoneData.migrateData({ heat: 12, wanted: 2, rep: 9 }), {
     heat: 8,
-    wanted: 0,
+    wanted: 2,
+    known: true,
     rep: 6,
   });
 
   const crewPartial = CrewData.migrateData({ shipName: "Mynock" });
   assert.deepEqual(crewPartial, { shipName: "Mynock" });
   assert.equal("levelUp" in crewPartial, false);
-  const crewLvl = CrewData.migrateData({ coin: 9, cred: -2, levelUp: { triggers: [] } });
+  const crewLvl = CrewData.migrateData({ coin: 9, cred: -2, infamyModifier: 9, levelUp: { triggers: [] } });
   assert.equal(crewLvl.coin, 4);
   assert.equal(crewLvl.cred, 0);
+  assert.equal(crewLvl.infamyModifier, 4);
   assert.equal((crewLvl.levelUp as { triggers: unknown[] }).triggers.length, DEFAULT_CREW_XP_TRIGGERS.length);
 
   const upgPartial = UpgradeData.migrateData({ fine: true });
   assert.deepEqual(upgPartial, { fine: true });
-  assert.deepEqual(UpgradeData.migrateData({ boxes: 0, filledBoxes: 5, selectedOption: -4 }), {
-    boxes: 1,
-    filledBoxes: 1,
-    selectedOption: -1,
-  });
+  assert.deepEqual(
+    UpgradeData.migrateData({ scope: "zone", upgradeType: "upgrade", boxes: 2, filledBoxes: 2, selectedOption: -4 }),
+    {
+      scope: "zone",
+      upgradeType: "general",
+      boxes: 2,
+      filledBoxes: 2,
+      unlocked: true,
+      selectedOption: -1,
+    },
+  );
 
   // AbilitySheet Crew Ability title & UpgradeSheet title/template
   const crewAbSheet = new AbilitySheet({
@@ -1689,10 +1788,16 @@ test("GM cross-actor query handlers validate activeGM, caller ownership, links, 
     name: "Nar Shaddaa",
     type: "zone",
     ownership: { default: 2 },
-    system: { heat: 1, wanted: 0, rep: 2, pointOfContactUuid: "" },
+    system: {
+      heat: 1,
+      known: false,
+      rep: 2,
+      pointOfContactUuid: "",
+      tutors: [{ actorUuid: "Actor.npc1", unlocked: false }],
+    },
     items: [
-      { id: "upZone", type: "upgrade", system: { scope: "zone", boxes: 2, filledBoxes: 0 } },
-      { id: "upShip", type: "upgrade", system: { scope: "ship", boxes: 2, filledBoxes: 0 } },
+      { id: "upZone", type: "upgrade", system: { scope: "zone", unlocked: false } },
+      { id: "upShip", type: "upgrade", system: { scope: "ship", unlocked: false } },
     ],
   });
   const unlinkedZone = makeActor({
@@ -1700,8 +1805,8 @@ test("GM cross-actor query handlers validate activeGM, caller ownership, links, 
     name: "Corellia",
     type: "zone",
     ownership: { default: 2 },
-    system: { heat: 0, wanted: 0, rep: 0, pointOfContactUuid: "" },
-    items: [{ id: "upZ2", type: "upgrade", system: { scope: "zone", boxes: 2, filledBoxes: 0 } }],
+    system: { heat: 0, known: false, rep: 0, pointOfContactUuid: "", tutors: [] },
+    items: [{ id: "upZ2", type: "upgrade", system: { scope: "zone", unlocked: false } }],
   });
   const linkedClock = makeActor({
     id: "clk1",
@@ -1791,7 +1896,7 @@ test("GM cross-actor query handlers validate activeGM, caller ownership, links, 
     assert.equal(cohort.system.cohortHarm, 2);
     assert.equal(cohort.system.cohortArmor, true);
 
-    // 3. Zone state: unlinked rejected, linked clamps tracks & validates PoC
+    // 3. Zone state: unlinked rejected, Heat=8 auto-flips known, manual known toggles
     assert.equal(
       await handleUpdateZoneStateQuery(
         { crewUuid: "Actor.crew1", zoneUuid: "Actor.zone2", field: "heat", value: 2 },
@@ -1806,6 +1911,16 @@ test("GM cross-actor query handlers validate activeGM, caller ownership, links, 
       ),
       true,
     );
+    assert.equal(zone.system.heat, 8);
+    assert.equal(zone.system.known, true);
+    assert.equal(
+      await handleUpdateZoneStateQuery(
+        { crewUuid: "Actor.crew1", zoneUuid: "Actor.zone1", field: "known", value: false },
+        { user: playerCaller },
+      ),
+      true,
+    );
+    assert.equal(zone.system.known, false);
     assert.equal(zone.system.heat, 8);
     assert.equal(
       await handleUpdateZoneStateQuery(
@@ -1833,22 +1948,39 @@ test("GM cross-actor query handlers validate activeGM, caller ownership, links, 
     );
     assert.equal(zone.system.pointOfContactUuid, "Actor.npc1");
 
-    // 4. Zone upgrade pip: ship scope or unlinked zone rejected; linked zone upgrade toggles
+    // 4. Zone upgrade & tutor unlock: ship scope / unauthorized rejected; linked toggles boolean unlocked
     assert.equal(
       await handleToggleZoneUpgradePipQuery(
-        { crewUuid: "Actor.crew1", zoneUuid: "Actor.zone1", itemId: "upShip", clickedVal: 1 },
+        { crewUuid: "Actor.crew1", zoneUuid: "Actor.zone1", itemId: "upShip" },
         { user: playerCaller },
       ),
       false,
     );
     assert.equal(
       await handleToggleZoneUpgradePipQuery(
-        { crewUuid: "Actor.crew1", zoneUuid: "Actor.zone1", itemId: "upZone", clickedVal: 2 },
+        { crewUuid: "Actor.crew1", zoneUuid: "Actor.zone1", itemId: "upZone" },
         { user: playerCaller },
       ),
       true,
     );
-    assert.equal(zone.items.get("upZone")?.system.filledBoxes, 2);
+    assert.equal(zone.items.get("upZone")?.system.unlocked, true);
+
+    assert.equal(
+      await handleToggleZoneTutorQuery(
+        { crewUuid: "Actor.crew1", zoneUuid: "Actor.zone1", tutorUuid: "Actor.npc1" },
+        { user: otherPlayer },
+      ),
+      false,
+    );
+    assert.equal(
+      await handleToggleZoneTutorQuery(
+        { crewUuid: "Actor.crew1", zoneUuid: "Actor.zone1", tutorUuid: "Actor.npc1" },
+        { user: playerCaller },
+      ),
+      true,
+    );
+    assert.deepEqual(zone.system.tutors, [{ actorUuid: "Actor.npc1", unlocked: true }]);
+    assert.ok(TOGGLE_ZONE_TUTOR_QUERY.endsWith("toggleZoneTutor"));
 
     // 5. Clock advance: linked through caller-owned Crew works, unlinked rejected
     assert.equal(
@@ -2081,14 +2213,26 @@ test("src/types/system.ts boundary accessors normalize defaults, bounds, and par
   assert.equal(fac.category, "isb");
   assert.deepEqual(fac.relations, [{ actorUuid: "Actor.c1", status: -3 }]);
 
-  const zone = getZoneSystem({ system: { heat: 99, wanted: 10, rep: -5, npcs: [{ actorUuid: "Actor.n1", role: "Boss" }] } });
+  const zone = getZoneSystem({
+    system: {
+      heat: 99,
+      wanted: 2,
+      rep: -5,
+      npcs: [{ actorUuid: "Actor.n1", role: "Boss" }],
+      tutors: [{ actorUuid: "Actor.t1", unlocked: true }],
+    },
+  });
   assert.equal(zone.heat, 8);
-  assert.equal(zone.wanted, 4);
+  assert.equal(zone.known, true);
   assert.equal(zone.rep, 0);
   assert.deepEqual(zone.npcs, [{ actorUuid: "Actor.n1", role: "Boss" }]);
+  assert.deepEqual(zone.tutors, [{ actorUuid: "Actor.t1", unlocked: true }]);
 
-  const crew = getCrewSystem({ system: { tier: 9, coin: 12, cred: -1, vault: 5, bank: 3, contacts: ["Actor.n1"] } });
+  const crew = getCrewSystem({
+    system: { tier: 9, infamyModifier: 9, coin: 12, cred: -1, vault: 5, bank: 3, contacts: ["Actor.n1"] },
+  });
   assert.equal(crew.tier, 5);
+  assert.equal(crew.infamyModifier, 4);
   assert.equal(crew.coin, 4);
   assert.equal(crew.cred, 0);
   assert.equal(crew.vault, 5);
@@ -2124,17 +2268,24 @@ test("src/types/system.ts boundary accessors normalize defaults, bounds, and par
   const upg = getUpgradeSystem({
     system: {
       scope: "zone",
-      upgradeType: "weapon",
-      boxes: 3,
-      filledBoxes: 9,
+      upgradeType: "base",
+      unlocked: true,
       options: [{ label: "Opt", effect: "Eff" }],
       selectedOption: 4,
+      enhancements: [{ label: "Drydock", effect: "-2 coin", unlocked: true }],
     },
   });
   assert.equal(upg.scope, "zone");
-  assert.equal(upg.upgradeType, "weapon");
-  assert.equal(upg.filledBoxes, 3);
+  assert.equal(upg.upgradeType, "base");
+  assert.equal(upg.unlocked, true);
   assert.equal(upg.selectedOption, -1);
+  assert.deepEqual(upg.enhancements, [{ label: "Drydock", effect: "-2 coin", unlocked: true }]);
+
+  const upgInvalidType = getUpgradeSystem({
+    system: { scope: "zone", upgradeType: "weapon", boxes: 3, filledBoxes: 9 },
+  });
+  assert.equal(upgInvalidType.upgradeType, "general");
+  assert.equal(upgInvalidType.unlocked, true);
 
   // Flags accessors
   assert.deepEqual(getDisjunctusChatFlags({ flags: { disjunctus: { desperateXpClaimed: true } } }), {
@@ -2614,15 +2765,16 @@ test("Phase 6: ZoneSheet._prepareContext builds tracks, PoC fallback, upgrade pa
     type: "zone",
     isOwner: true,
     items: makeMockItems([
-      { id: "u1", name: "Safe House", type: "upgrade", system: { scope: "zone", boxes: 2, filledBoxes: 2 } },
-      { id: "u2", name: "Black Market", type: "upgrade", system: { scope: "zone", boxes: 3, filledBoxes: 1 } },
-      { id: "u3", name: "Laser Turret", type: "upgrade", system: { scope: "ship", boxes: 2, filledBoxes: 2 } },
+      { id: "u1", name: "Safe House", type: "upgrade", system: { scope: "zone", upgradeType: "base", unlocked: true } },
+      { id: "u2", name: "Black Market", type: "upgrade", system: { scope: "zone", upgradeType: "general", unlocked: false } },
+      { id: "u3", name: "Laser Turret", type: "upgrade", system: { scope: "ship", unlocked: true } },
     ]),
     system: {
       heat: 5,
-      wanted: 2,
+      known: true,
       rep: 4,
       npcs: [{ actorUuid: "Actor.n1", role: "Fixer" }],
+      tutors: [{ actorUuid: "Actor.n1", unlocked: true }],
       pointOfContactUuid: "Actor.n2",
       factions: ["Actor.f1"],
       clocks: ["Actor.c1"],
@@ -2637,12 +2789,10 @@ test("Phase 6: ZoneSheet._prepareContext builds tracks, PoC fallback, upgrade pa
     const ctx = await sheet._prepareContext({});
 
     const heatBoxes = ctx.heatBoxes as Array<{ filled: boolean }>;
-    const wantedBoxes = ctx.wantedBoxes as Array<{ filled: boolean }>;
     const repBoxes = ctx.repBoxes as Array<{ filled: boolean }>;
     assert.equal(heatBoxes.length, 8);
     assert.equal(heatBoxes.filter((b) => b.filled).length, 5);
-    assert.equal(wantedBoxes.length, 4);
-    assert.equal(wantedBoxes.filter((b) => b.filled).length, 2);
+    assert.equal(ctx.known, true);
     assert.equal(repBoxes.length, 6);
     assert.equal(repBoxes.filter((b) => b.filled).length, 4);
 
@@ -2653,6 +2803,14 @@ test("Phase 6: ZoneSheet._prepareContext builds tracks, PoC fallback, upgrade pa
 
     assert.equal((ctx.unlockedUpgrades as unknown[]).length, 1);
     assert.equal((ctx.lockedUpgrades as unknown[]).length, 1);
+    assert.equal((ctx.zoneUpgradeGroups as Array<{ key: string; items: unknown[] }>).length, 3);
+    assert.deepEqual(
+      (ctx.zoneTutors as Array<{ uuid: string; unlocked: boolean }>).map((t) => ({
+        uuid: t.uuid,
+        unlocked: t.unlocked,
+      })),
+      [{ uuid: "Actor.n1", unlocked: true }],
+    );
     const linkedFactions = ctx.linkedFactions as Array<{ meta: string }>;
     assert.equal(linkedFactions.length, 1);
     assert.ok(linkedFactions[0]?.meta.includes("Tier 4"));
@@ -2732,9 +2890,9 @@ test("Phase 6: CrewSheet._prepareContext aggregates Ship upgrades, Zones, PC Sup
     type: "zone",
     isOwner: false,
     items: makeMockItems([
-      { id: "zu1", name: "Fuel Cache", type: "upgrade", system: { scope: "zone", boxes: 1, filledBoxes: 1 } },
+      { id: "zu1", name: "Fuel Cache", type: "upgrade", system: { scope: "zone", upgradeType: "general", unlocked: true } },
     ]),
-    system: { location: "Mid Rim", heat: 2, wanted: 1, rep: 3, npcs: [], pointOfContactUuid: "" },
+    system: { location: "Mid Rim", heat: 2, known: true, rep: 3, npcs: [], tutors: [], pointOfContactUuid: "" },
   };
   const coh1 = {
     id: "coh1",
@@ -2775,12 +2933,14 @@ test("Phase 6: CrewSheet._prepareContext aggregates Ship upgrades, Zones, PC Sup
     items: makeMockItems([
       { id: "ca1", name: "Stuffed Packs", type: "ability", system: { crewAbility: true, summary: "Extra load" } },
       { id: "ca2", name: "Lone Wolf", type: "ability", system: { crewAbility: false, summary: "PC only" } },
-      { id: "su1", name: "Quad Cannon", type: "upgrade", system: { scope: "ship", upgradeType: "weapon", boxes: 2, filledBoxes: 2 } },
-      { id: "su2", name: "Medbay", type: "upgrade", system: { scope: "ship", upgradeType: "room", boxes: 2, filledBoxes: 0 } },
+      { id: "su1", name: "Quad Cannon", type: "upgrade", system: { scope: "ship", upgradeType: "weapon", unlocked: true } },
+      { id: "su2", name: "Medbay", type: "upgrade", system: { scope: "ship", upgradeType: "room", unlocked: false } },
     ]),
     system: {
       reputation: "Elite",
       tier: 2,
+      infamyModifier: 1,
+      activeZoneUuid: "Actor.z1",
       coin: 3,
       cred: 1,
       vault: 4,
@@ -2807,6 +2967,9 @@ test("Phase 6: CrewSheet._prepareContext aggregates Ship upgrades, Zones, PC Sup
     const ctxOffline = await sheet._prepareContext({});
 
     assert.equal(ctxOffline.reputationPhrase, "An Elite Crew");
+    assert.equal(ctxOffline.infamy, 2);
+    assert.equal((ctxOffline.infamyBoxes as Array<{ filled: boolean }>).filter((b) => b.filled).length, 2);
+    assert.equal((ctxOffline.activeZone as { uuid: string } | null)?.uuid, "Actor.z1");
     const coinBoxes = ctxOffline.coinBoxes as Array<{ checked: boolean }>;
     const credBoxes = ctxOffline.credBoxes as Array<{ checked: boolean }>;
     assert.equal(coinBoxes.length, 4);
@@ -2884,8 +3047,7 @@ test("Phase 6: UpgradeSheet and AbilitySheet _prepareContext variants", async ()
       system: {
         scope: "ship",
         upgradeType: "weapon",
-        boxes: 3,
-        filledBoxes: 3,
+        unlocked: true,
         effects: "Base",
         options: [{ label: "Ion", effect: "Disable" }],
         selectedOption: 0,
@@ -2897,7 +3059,6 @@ test("Phase 6: UpgradeSheet and AbilitySheet _prepareContext variants", async ()
   assert.equal(ctxShipSel.isShip, true);
   assert.equal(ctxShipSel.isZone, false);
   assert.equal(ctxShipSel.unlocked, true);
-  assert.equal((ctxShipSel.installBoxes as Array<{ filled: boolean }>).filter((b) => b.filled).length, 3);
   assert.equal(ctxShipSel.noneSelected, false);
   assert.equal(ctxShipSel.activeEffect, "Disable");
 
@@ -2911,8 +3072,7 @@ test("Phase 6: UpgradeSheet and AbilitySheet _prepareContext variants", async ()
       system: {
         scope: "ship",
         upgradeType: "weapon",
-        boxes: 3,
-        filledBoxes: 3,
+        unlocked: true,
         effects: "Base",
         options: [{ label: "Ion", effect: "Disable" }],
         selectedOption: -1,
@@ -2930,7 +3090,7 @@ test("Phase 6: UpgradeSheet and AbilitySheet _prepareContext variants", async ()
       name: "Safehouse",
       type: "upgrade",
       isOwner: true,
-      system: { scope: "zone", boxes: 2, filledBoxes: 1 },
+      system: { scope: "zone", upgradeType: "base", unlocked: false },
     },
   });
   const ctxZone = await zoneSheet._prepareContext({});
@@ -2938,6 +3098,10 @@ test("Phase 6: UpgradeSheet and AbilitySheet _prepareContext variants", async ()
   assert.equal(ctxZone.isShip, false);
   assert.equal(ctxZone.isZone, true);
   assert.equal(ctxZone.unlocked, false);
+  assert.deepEqual(
+    (ctxZone.upgradeTypeOptions as Array<{ value: string }>).map((o) => o.value),
+    ["base", "vehicle", "general"],
+  );
 
   // AbilitySheet: Character Ability
   const charAbSheet = new AbilitySheet({
@@ -3309,6 +3473,282 @@ test("Inline click-edit: nature0/nature1 transforms, ClassSheet nature context, 
     assert.equal(ctxLinked.factionLocked, true);
     assert.equal(ctxLinked.factionUuid, "Actor.facL");
     assert.equal(ctxLinked.factionName, "Black Sun");
+  } finally {
+    g.fromUuid = prevFromUuid;
+  }
+});
+
+test("Milestone A: Infamy, Heat->Known auto-flip, Tutors, Vault merge, Trauma uncap & Character Train Tutor picker", async () => {
+  // 1. Infamy calculation & clamping
+  assert.equal(computeCrewInfamy(2, 0), 2);
+  assert.equal(computeCrewInfamy(2, 5), 4);
+  assert.equal(computeCrewInfamy(1, -4), 0);
+  assert.equal(computeCrewInfamy(3, -1), 2);
+
+  // 2. Heat=8 auto-flips Known and keeps Heat=8; manual Known stays when Heat drops
+  assert.deepEqual(computeZoneHeatUpdate(7, 8, false), { heat: 8, known: true });
+  assert.deepEqual(computeZoneHeatUpdate(8, 8, true), { heat: 7, known: true });
+  assert.deepEqual(computeZoneHeatUpdate(3, 3, false), { heat: 2, known: false });
+
+  // 3. Zone tutors CRUD & activeZone filtering
+  const tRef = { uuid: "Actor.t1", id: "t1" };
+  const tutorsAdded = upsertZoneTutor([], tRef, false);
+  assert.deepEqual(tutorsAdded, [{ actorUuid: "Actor.t1", unlocked: false }]);
+  assert.deepEqual(upsertZoneTutor(tutorsAdded, tRef, true), [
+    { actorUuid: "Actor.t1", unlocked: false },
+  ]);
+  const toggled = toggleZoneTutorUnlocked(tutorsAdded, tRef);
+  assert.equal(toggled.changed, true);
+  assert.equal(toggled.unlocked, true);
+  assert.deepEqual(removeZoneTutor(toggled.tutors, tRef), []);
+
+  // Zone upgrade grouping & unlock-first sort
+  const zGroups = groupZoneUpgradesByType([
+    { name: "Black Market", upgradeType: "general", unlocked: false },
+    { name: "Supply Caches", upgradeType: "general", unlocked: true },
+    { name: "Orbital Base", upgradeType: "base", unlocked: true },
+  ]);
+  assert.equal(zGroups[0]?.key, "base");
+  assert.equal(zGroups[1]?.items[0]?.name, "Supply Caches");
+
+  // collectAvailableTutorUuids respects activeZoneUuid with all-zones fallback
+  const zoneInputs = [
+    {
+      uuid: "Actor.zA",
+      id: "zA",
+      name: "Dellalt",
+      tutors: [
+        { actorUuid: "Actor.tA", unlocked: true },
+        { actorUuid: "Actor.tLocked", unlocked: false },
+      ],
+    },
+    {
+      uuid: "Actor.zB",
+      id: "zB",
+      name: "Raxus",
+      tutors: [{ actorUuid: "Actor.tB", unlocked: true }],
+    },
+  ];
+  assert.deepEqual(collectAvailableTutorUuids("Actor.zA", zoneInputs), [
+    { tutorUuid: "Actor.tA", zoneName: "Dellalt" },
+  ]);
+  assert.deepEqual(collectAvailableTutorUuids("", zoneInputs), [
+    { tutorUuid: "Actor.tA", zoneName: "Dellalt" },
+    { tutorUuid: "Actor.tB", zoneName: "Raxus" },
+  ]);
+
+  // 4. Non-destructive Vault merges
+  const mergedAb = mergeAbilityPlayState(
+    { enhancements: [{ label: "Effortless Awareness", effect: "Old", unlocked: true }, { label: "Custom", effect: "Mine", unlocked: true }] },
+    { enhancements: [{ label: "Effortless Awareness", effect: "Updated text", unlocked: false }] },
+  );
+  assert.deepEqual(mergedAb.enhancements, [
+    { label: "Effortless Awareness", effect: "Updated text", unlocked: true },
+    { label: "Custom", effect: "Mine", unlocked: true },
+  ]);
+
+  const mergedUpg = mergeUpgradePlayState(
+    getUpgradeSystem({
+      system: {
+        unlocked: true,
+        options: [{ label: "Opt1", effect: "OldEff1" }],
+        selectedOption: 0,
+        improvements: [{ unlocked: true, selectedOption: 1, options: [{ label: "A", effect: "E" }, { label: "B", effect: "F" }] }],
+        enhancements: [{ label: "Drydock", effect: "old", unlocked: true }],
+      },
+    }),
+    {
+      unlocked: false,
+      selectedOption: -1,
+      options: [{ label: "Opt1", effect: "Eff1" }],
+      improvements: [{ unlocked: false, selectedOption: -1, options: [{ label: "A", effect: "New A" }, { label: "B", effect: "New B" }] }],
+      enhancements: [{ label: "Drydock", effect: "New Drydock", unlocked: false }],
+    },
+  );
+  assert.equal(mergedUpg.unlocked, true);
+  assert.equal(mergedUpg.selectedOption, 0);
+  assert.equal((mergedUpg.improvements as Array<{ unlocked: boolean }>)[0]?.unlocked, true);
+  assert.equal((mergedUpg.enhancements as Array<{ unlocked: boolean; effect: string }>)[0]?.unlocked, true);
+  assert.equal((mergedUpg.enhancements as Array<{ effect: string }>)[0]?.effect, "New Drydock");
+
+  const mergedZone = mergeZonePlayState(
+    getZoneSystem({
+      system: {
+        heat: 6,
+        known: true,
+        rep: 4,
+        notes: "<p>Live Notes</p>",
+        clocks: ["Actor.c1"],
+        tutors: [{ actorUuid: "Actor.t1", unlocked: true }, { actorUuid: "Actor.tCustom", unlocked: false }],
+      },
+    }),
+    { heat: 0, known: false, rep: 0, notes: "", clocks: [], description: "<p>Vault Desc</p>" },
+    ["Actor.t1", "Actor.t2"],
+  );
+  assert.equal(mergedZone.heat, 6);
+  assert.equal(mergedZone.known, true);
+  assert.equal(mergedZone.notes, "<p>Live Notes</p>");
+  assert.equal(mergedZone.description, "<p>Vault Desc</p>");
+  assert.deepEqual(mergedZone.tutors, [
+    { actorUuid: "Actor.t1", unlocked: true },
+    { actorUuid: "Actor.t2", unlocked: false },
+    { actorUuid: "Actor.tCustom", unlocked: false },
+  ]);
+
+  const mergedNpc = mergeNpcPlayState(
+    getNpcSystem({ system: { isContact: false, notes: "<p>Keep</p>", clocks: ["Actor.c2"], contactTags: ["vip"] } }),
+    { isContact: false, notes: "", clocks: [], slug: "New Slug", contactTags: [] },
+  );
+  assert.equal(mergedNpc.notes, "<p>Keep</p>");
+  assert.deepEqual(mergedNpc.contactTags, ["vip"]);
+  assert.equal(mergedNpc.slug, "New Slug");
+
+  const mergedFac = mergeFactionPlayState(
+    getFactionSystem({ system: { relations: [{ actorUuid: "Actor.c1", status: 2 }], notes: "<p>FNotes</p>" } }),
+    { tier: 4, category: "criminal", relations: [], notes: "", description: "<p>Vault F</p>" },
+  );
+  assert.equal(mergedFac.notes, "<p>FNotes</p>");
+  assert.deepEqual(mergedFac.relations, [{ actorUuid: "Actor.c1", status: 2 }]);
+  assert.equal(mergedFac.description, "<p>Vault F</p>");
+
+  // 5. CharacterSheet: uncapped Trauma (>4 conditions -> >4 boxes), Ability enhancements, and Train Tutor picker
+  const g = globalThis as unknown as { fromUuid: (uuid: string) => Promise<unknown> };
+  const prevFromUuid = g.fromUuid;
+
+  const tutorDellalt = {
+    id: "tDel",
+    uuid: "Actor.tDel",
+    name: "Sassakawan",
+    type: "npc",
+    img: "npc.png",
+    isOwner: true,
+    items: makeMockItems([]),
+    system: { isTutor: true, slug: "Jedi Hermit", tutorAbilities: [] },
+  };
+  const tutorRaxus = {
+    id: "tRax",
+    uuid: "Actor.tRax",
+    name: "Young Lirio",
+    type: "npc",
+    img: "npc.png",
+    isOwner: true,
+    items: makeMockItems([]),
+    system: { isTutor: true, slug: "Street Runner", tutorAbilities: [] },
+  };
+  const zDellalt = {
+    id: "zDel",
+    uuid: "Actor.zDel",
+    name: "Dellalt",
+    type: "zone",
+    isOwner: true,
+    items: makeMockItems([]),
+    system: { tutors: [{ actorUuid: "Actor.tDel", unlocked: true }] },
+  };
+  const zRaxus = {
+    id: "zRax",
+    uuid: "Actor.zRax",
+    name: "Raxus",
+    type: "zone",
+    isOwner: true,
+    items: makeMockItems([]),
+    system: { tutors: [{ actorUuid: "Actor.tRax", unlocked: true }] },
+  };
+  const crewWithActive = {
+    id: "crewT",
+    uuid: "Actor.crewT",
+    name: "Starhoppers",
+    type: "crew",
+    isOwner: true,
+    items: makeMockItems([]),
+    system: { zones: ["Actor.zDel", "Actor.zRax"], activeZoneUuid: "Actor.zDel" },
+  };
+  const pcTest = {
+    id: "pcT",
+    uuid: "Actor.pcT",
+    name: "Korr",
+    type: "character",
+    isOwner: true,
+    derived: null,
+    items: makeMockItems([
+      {
+        id: "abEnh",
+        name: "Slippery",
+        type: "ability",
+        system: {
+          category: "Stealth",
+          summary: "<p>Base</p>",
+          enhancements: [
+            { label: "They're Just Gone", effect: "Vanish anytime", unlocked: true },
+            { label: "Locked", effect: "Hidden", unlocked: false },
+          ],
+        },
+      },
+    ]),
+    system: {
+      crewUuid: "Actor.crewT",
+      trauma: { value: 6, max: 4, conditions: ["Cold", "Haunted", "Obsessed", "Paranoid", "Soft", "Vicious"] },
+      stress: { value: 0, max: 6 },
+      harm: { entries: [], healingValue: 0 },
+      armor: { entries: [] },
+      load: { selected: "", discreetMax: 4, conspicuousMax: 6 },
+      attributes: {
+        insight: { labelMode: "standard", customLabel: "", bonus: 0, actions: {} },
+        prowess: { labelMode: "standard", customLabel: "", bonus: 0, actions: {} },
+        resolve: { labelMode: "standard", customLabel: "", bonus: 0, actions: {} },
+      },
+      downtime: { actionsTaken: 0, spendCoin: false },
+      levelUp: { level: 1, xp: 16, pendingDraws: 0, triggers: [] },
+    },
+  };
+  const abItemWorld = {
+    id: "abWorld1",
+    uuid: "Item.abWorld1",
+    name: "Martial Artist",
+    type: "ability",
+    system: { forcePower: false },
+  };
+
+  mockState.actorStore.push(tutorDellalt, tutorRaxus, zDellalt, zRaxus, crewWithActive, pcTest);
+  g.fromUuid = async (uuid: string) =>
+    mockState.actorStore.find((a) => a.uuid === uuid) ??
+    (uuid === abItemWorld.uuid ? abItemWorld : null);
+
+  try {
+    const charSheet = new CharacterSheet({ document: pcTest });
+    const ctxActive = await charSheet._prepareContext({});
+    assert.equal((ctxActive.traumaBoxes as Array<{ filled: boolean }>).length, 6);
+    assert.equal((ctxActive.traumaBoxes as Array<{ filled: boolean }>).filter((b) => b.filled).length, 6);
+
+    const charAbs = ctxActive.abilities as Array<{ unlockedEnhancements: Array<{ label: string }> }>;
+    assert.deepEqual(
+      charAbs[0]?.unlockedEnhancements.map((e) => e.label),
+      ["They're Just Gone"],
+    );
+
+    assert.equal(ctxActive.hasActiveZoneFilter, true);
+    assert.deepEqual(
+      (ctxActive.availableTutors as Array<{ name: string }>).map((t) => t.name),
+      ["Sassakawan"],
+    );
+
+    // Clear activeZoneUuid -> falls back to all unlocked Crew Zone tutors
+    crewWithActive.system.activeZoneUuid = "";
+    const ctxFallback = await charSheet._prepareContext({});
+    assert.equal(ctxFallback.hasActiveZoneFilter, false);
+    assert.deepEqual(
+      (ctxFallback.availableTutors as Array<{ name: string }>).map((t) => t.name),
+      ["Sassakawan", "Young Lirio"],
+    );
+
+    // 6. ContactSheet resolves Tutor abilities cleanly
+    (tutorDellalt.system as { tutorAbilities: string[] }).tutorAbilities = ["Item.abWorld1"];
+    const tutorSheet = new ContactSheet({ document: tutorDellalt });
+    const ctxTutor = await tutorSheet._prepareContext({});
+    assert.equal(ctxTutor.isTutor, true);
+    assert.deepEqual(
+      (ctxTutor.tutorAbilities as Array<{ name: string }>).map((a) => a.name),
+      ["Martial Artist"],
+    );
   } finally {
     g.fromUuid = prevFromUuid;
   }

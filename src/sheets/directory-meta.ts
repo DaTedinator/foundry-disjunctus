@@ -1,6 +1,7 @@
 import {
   FACTION_CATEGORY_LABELS,
   SHIP_UPGRADE_TYPE_LABELS,
+  ZONE_UPGRADE_TYPE_LABELS,
 } from "../data/constants.js";
 import {
   getAbilitySystem,
@@ -56,11 +57,16 @@ export function getDirectoryEntryMeta(doc: Actor | Item): string {
 
   if (doc.type === "upgrade") {
     const upSys = getUpgradeSystem(doc);
-    const boxText = upSys.boxes === 1 ? "1 box" : `${upSys.boxes} boxes`;
     if (upSys.scope === "zone") {
-      return `Zone · ${boxText}`;
+      const label =
+        ZONE_UPGRADE_TYPE_LABELS[upSys.upgradeType as keyof typeof ZONE_UPGRADE_TYPE_LABELS] ??
+        "General";
+      return `Zone · ${label}`;
     }
-    return `${SHIP_UPGRADE_TYPE_LABELS[upSys.upgradeType]} · ${boxText}`;
+    const label =
+      SHIP_UPGRADE_TYPE_LABELS[upSys.upgradeType as keyof typeof SHIP_UPGRADE_TYPE_LABELS] ??
+      "Upgrade";
+    return label;
   }
 
   if (doc.type === "gear") {
@@ -73,11 +79,11 @@ export function getDirectoryEntryMeta(doc: Actor | Item): string {
 }
 
 const DIRECTORY_TOP_LEVEL_KEYS = ["name", "img", "folder", "type"] as const;
-const ACTOR_DIRECTORY_SYSTEM_KEYS = ["slug", "location", "tier", "category", "shipName"] as const;
+const ACTOR_DIRECTORY_SYSTEM_KEYS = ["slug", "location", "tier", "category", "shipName", "isTutor"] as const;
 const ITEM_DIRECTORY_SYSTEM_KEYS = [
   "rarity",
   "load",
-  "boxes",
+  "unlocked",
   "scope",
   "upgradeType",
   "forcePower",

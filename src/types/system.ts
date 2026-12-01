@@ -4,16 +4,17 @@ import {
   BASE_MAX_STRESS,
   CREW_MAX_COIN,
   CREW_MAX_CRED,
+  CREW_MAX_INFAMY_MOD,
+  CREW_MIN_INFAMY_MOD,
   MAX_CLOCK_SEGMENTS,
   MAX_TRAUMA,
-  SHIP_UPGRADE_TYPES,
   SYSTEM_ID,
   UPGRADE_SCOPES,
   ZONE_MAX_HEAT,
   ZONE_MAX_REP,
-  ZONE_MAX_WANTED,
   normalizeClockCategory,
   normalizeFactionCategory,
+  normalizeUpgradeTypeForScope,
   type AbilityType,
   type Alignment,
   type AttributeKey,
@@ -27,6 +28,8 @@ import {
   type Standing,
   type TenetStatus,
   type UpgradeScope,
+  type UpgradeType,
+  type ZoneUpgradeType,
 } from "../data/constants.js";
 import type { ChangeLogFlag } from "../logging/change-log.js";
 import type { ContactLinkEntry } from "../logic/actor-links.js";
@@ -35,8 +38,16 @@ import type {
   AttributeLabelMode,
   AttributeState,
 } from "../logic/attributes.js";
-import type { FactionRelationEntry, ZoneNpcEntry } from "../logic/relations.js";
-import type { UpgradeOption } from "../logic/upgrades.js";
+import type {
+  FactionRelationEntry,
+  ZoneNpcEntry,
+  ZoneTutorEntry,
+} from "../logic/relations.js";
+import type {
+  EnhancementEntry,
+  UpgradeImprovementTier,
+  UpgradeOption,
+} from "../logic/upgrades.js";
 
 export type {
   AbilityType,
@@ -49,6 +60,7 @@ export type {
   ClockCount,
   ClockType,
   ContactLinkEntry,
+  EnhancementEntry,
   FactionCategory,
   FactionRelationEntry,
   LoadType,
@@ -56,9 +68,13 @@ export type {
   ShipUpgradeType,
   Standing,
   TenetStatus,
+  UpgradeImprovementTier,
   UpgradeOption,
   UpgradeScope,
+  UpgradeType,
   ZoneNpcEntry,
+  ZoneTutorEntry,
+  ZoneUpgradeType,
 };
 
 /**
@@ -284,6 +300,8 @@ export interface NpcSystem {
   readonly isContact: boolean;
   readonly showClocks: boolean;
   readonly isCohort: boolean;
+  readonly isTutor: boolean;
+  readonly tutorAbilities: readonly string[];
   readonly cohortKind: CohortKind;
   readonly cohortType: string;
   readonly cohortHarm: number;
@@ -329,11 +347,12 @@ export interface ZoneSystem {
   readonly slug: string;
   readonly location: string;
   readonly heat: number;
-  readonly wanted: number;
+  readonly known: boolean;
   readonly rep: number;
   readonly pointOfContactUuid: string;
   readonly factions: readonly string[];
   readonly npcs: readonly ZoneNpcEntry[];
+  readonly tutors: readonly ZoneTutorEntry[];
   readonly clocks: readonly string[];
   readonly autoSortClocks: boolean;
   readonly description: string;
@@ -349,6 +368,7 @@ export interface CrewSystem {
   readonly shipName: string;
   readonly shipClass: string;
   readonly reputation: string;
+  readonly infamyModifier: number;
   readonly coin: number;
   readonly vault: number;
   readonly cred: number;
@@ -401,6 +421,7 @@ export interface AbilitySystem {
   readonly rarity: Rarity;
   readonly summary: string;
   readonly longDesc: string;
+  readonly enhancements: readonly EnhancementEntry[];
 }
 
 /**
@@ -434,15 +455,16 @@ export interface SkillSystem {
  */
 export interface UpgradeSystem {
   readonly scope: UpgradeScope;
-  readonly upgradeType: ShipUpgradeType;
-  readonly boxes: number;
-  readonly filledBoxes: number;
+  readonly upgradeType: UpgradeType;
+  readonly unlocked: boolean;
   readonly fine: boolean;
   readonly summary: string;
   readonly effects: string;
   readonly description: string;
   readonly options: readonly UpgradeOption[];
   readonly selectedOption: number;
+  readonly improvements: readonly UpgradeImprovementTier[];
+  readonly enhancements: readonly EnhancementEntry[];
 }
 
 /**
@@ -847,6 +869,8 @@ export function getNpcSystem(actor: SystemCarrier | null | undefined): NpcSystem
     isContact: asBool(sys.isContact, true),
     showClocks: asBool(sys.showClocks, true),
     isCohort: sys.isCohort === true,
+    isTutor: sys.isTutor === true,
+    tutorAbilities: asStringList(sys.tutorAbilities, true),
     cohortKind: sys.cohortKind === "expert" ? "expert" : "gang",
     cohortType: asString(sys.cohortType),
     cohortHarm: asInt(sys.cohortHarm, 0, 2, 0),
@@ -917,16 +941,27 @@ export function getZoneSystem(actor: SystemCarrier | null | undefined): ZoneSyst
         }))
         .filter((e) => e.actorUuid.length > 0)
     : [];
+  const tutors: ZoneTutorEntry[] = Array.isArray(sys.tutors)
+    ? sys.tutors
+        .filter((e): e is Record<string, unknown> => isRecord(e))
+        .map((e) => ({
+          actorUuid: asString(e.actorUuid).trim(),
+          unlocked: e.unlocked === true,
+        }))
+        .filter((e) => e.actorUuid.length > 0)
+    : [];
+  const legacyKnown = sys.known === undefined && Number(sys.wanted ?? 0) > 0;
 
   return {
     slug: asString(sys.slug),
     location: asString(sys.location),
     heat: asInt(sys.heat, 0, ZONE_MAX_HEAT, 0),
-    wanted: asInt(sys.wanted, 0, ZONE_MAX_WANTED, 0),
+    known: sys.known === true || legacyKnown,
     rep: asInt(sys.rep, 0, ZONE_MAX_REP, 0),
     pointOfContactUuid: asString(sys.pointOfContactUuid),
     factions: asStringList(sys.factions),
     npcs,
+    tutors,
     clocks: asStringList(sys.clocks),
     autoSortClocks: sys.autoSortClocks === true,
     description: asString(sys.description),
@@ -948,6 +983,7 @@ export function getCrewSystem(actor: SystemCarrier | null | undefined): CrewSyst
     shipName: asString(sys.shipName),
     shipClass: asString(sys.shipClass),
     reputation: asString(sys.reputation),
+    infamyModifier: asInt(sys.infamyModifier, CREW_MIN_INFAMY_MOD, CREW_MAX_INFAMY_MOD, 0),
     coin: asInt(sys.coin, 0, CREW_MAX_COIN, 0),
     vault: asInt(sys.vault, 0, undefined, 0),
     cred: asInt(sys.cred, 0, CREW_MAX_CRED, 0),
@@ -1038,6 +1074,45 @@ export function getHeritageSystem(item: SystemCarrier | null | undefined): Herit
  * @param item - Ability Item document (or mock carrier).
  * @returns Normalized `AbilitySystem`.
  */
+function normalizeEnhancements(raw: unknown): EnhancementEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((entry) => {
+    const rec = isRecord(entry) ? entry : {};
+    return {
+      label: asString(rec.label),
+      effect: asString(rec.effect),
+      unlocked: rec.unlocked === true,
+    };
+  });
+}
+
+function normalizeUpgradeOptions(raw: unknown): UpgradeOption[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((entry) => {
+    const rec = isRecord(entry) ? entry : {};
+    return {
+      label: asString(rec.label),
+      effect: asString(rec.effect),
+    };
+  });
+}
+
+function normalizeUpgradeImprovements(raw: unknown): UpgradeImprovementTier[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((entry) => {
+    const rec = isRecord(entry) ? entry : {};
+    const options = normalizeUpgradeOptions(rec.options);
+    const rawSel = Number(rec.selectedOption ?? -1);
+    const selectedOption =
+      Number.isFinite(rawSel) && rawSel >= 0 && rawSel < options.length ? Math.trunc(rawSel) : -1;
+    return {
+      options,
+      selectedOption,
+      unlocked: rec.unlocked === true,
+    };
+  });
+}
+
 export function getAbilitySystem(item: SystemCarrier | null | undefined): AbilitySystem {
   const sys = readRawSystem(item);
   return {
@@ -1049,6 +1124,7 @@ export function getAbilitySystem(item: SystemCarrier | null | undefined): Abilit
     rarity: normalizeChoice(sys.rarity, RARITIES, "common"),
     summary: asString(sys.summary),
     longDesc: asString(sys.longDesc),
+    enhancements: normalizeEnhancements(sys.enhancements),
   };
 }
 
@@ -1099,17 +1175,16 @@ export function getSkillSystem(item: SystemCarrier | null | undefined): SkillSys
  */
 export function getUpgradeSystem(item: SystemCarrier | null | undefined): UpgradeSystem {
   const sys = readRawSystem(item);
-  const boxes = asInt(sys.boxes, 1, 6, 1);
-  const filledBoxes = asInt(sys.filledBoxes, 0, boxes, 0);
-  const options: UpgradeOption[] = Array.isArray(sys.options)
-    ? sys.options.map((entry) => {
-        const rec = isRecord(entry) ? entry : {};
-        return {
-          label: asString(rec.label),
-          effect: asString(rec.effect),
-        };
-      })
-    : [];
+  const scope = normalizeChoice(sys.scope, UPGRADE_SCOPES, "ship");
+  const legacyBoxes = asInt(sys.boxes, 1, 6, 1);
+  const legacyFilled = asInt(sys.filledBoxes, 0, legacyBoxes, 0);
+  const unlocked =
+    typeof sys.unlocked === "boolean"
+      ? sys.unlocked
+      : typeof sys.filledBoxes === "number" || typeof sys.boxes === "number"
+        ? legacyFilled >= legacyBoxes
+        : false;
+  const options = normalizeUpgradeOptions(sys.options);
   const rawSel = Number(sys.selectedOption ?? -1);
   const selectedOption =
     Number.isFinite(rawSel) && rawSel >= 0 && rawSel < options.length
@@ -1117,16 +1192,17 @@ export function getUpgradeSystem(item: SystemCarrier | null | undefined): Upgrad
       : -1;
 
   return {
-    scope: normalizeChoice(sys.scope, UPGRADE_SCOPES, "ship"),
-    upgradeType: normalizeChoice(sys.upgradeType, SHIP_UPGRADE_TYPES, "upgrade"),
-    boxes,
-    filledBoxes,
+    scope,
+    upgradeType: normalizeUpgradeTypeForScope(scope, sys.upgradeType),
+    unlocked,
     fine: sys.fine === true,
     summary: asString(sys.summary),
     effects: asString(sys.effects),
     description: asString(sys.description),
     options,
     selectedOption,
+    improvements: normalizeUpgradeImprovements(sys.improvements),
+    enhancements: normalizeEnhancements(sys.enhancements),
   };
 }
 

@@ -23,7 +23,7 @@ import { deleteEverything, importVaultData } from "./import/vault-importer.js";
 import { handleDeleteChangeLogMessage, wireChangeLogMessage } from "./logging/change-log.js";
 import { registerSystemSettings } from "./logging/settings.js";
 import { shouldEnforceActorLink } from "./logic/actor-links.js";
-import { removeFactionRelation, removeZoneNpc } from "./logic/relations.js";
+import { removeFactionRelation, removeZoneNpc, removeZoneTutor } from "./logic/relations.js";
 import {
   BaseDisjunctusActorSheet,
   DISJUNCTUS_PARTIAL_TEMPLATES,
@@ -377,7 +377,10 @@ Hooks.on("preCreateItem", (itemDoc: unknown) => {
   } else if (item.type === "upgrade" && pending.tabName === "upgrades") {
     const targetScope = pending.subtabKey === "zone" ? "zone" : "ship";
     if (item.system.scope !== targetScope) {
-      item.updateSource({ "system.scope": targetScope });
+      item.updateSource({
+        "system.scope": targetScope,
+        "system.upgradeType": targetScope === "zone" ? "general" : "upgrade",
+      });
     }
   }
 });
@@ -421,7 +424,14 @@ function rerenderSheetsDependingOnActor(actor: Actor): void {
         return charSys.clocks.some((c) => matchesActorRef(c, actor));
       }
       if (actor.type === "npc") {
-        return charSys.contacts.some((c) => matchesActorRef(c.actorUuid, actor));
+        return (
+          getNpcSystem(actor).isTutor ||
+          charSys.contacts.some((c) => matchesActorRef(c.actorUuid, actor))
+        );
+      }
+      if (actor.type === "zone") {
+        const crew = charSys.crewUuid ? game.actors.get(charSys.crewUuid.replace(/^Actor\./, "")) : undefined;
+        return crew?.type === "crew" && getCrewSystem(crew).zones.some((z) => matchesActorRef(z, actor));
       }
       if (actor.type === "crew") {
         return matchesActorRef(charSys.crewUuid, actor);
@@ -463,7 +473,8 @@ function rerenderSheetsDependingOnActor(actor: Actor): void {
       if (actor.type === "npc") {
         return (
           matchesActorRef(zSys.pointOfContactUuid, actor) ||
-          zSys.npcs.some((n) => matchesActorRef(n.actorUuid, actor))
+          zSys.npcs.some((n) => matchesActorRef(n.actorUuid, actor)) ||
+          zSys.tutors.some((t) => matchesActorRef(t.actorUuid, actor))
         );
       }
       if (actor.type === "clock") {
@@ -576,10 +587,16 @@ Hooks.on("deleteActor", (doc: unknown, _options: unknown, _userId: unknown) => {
     for (const zone of game.actors.filter((a) => a.type === "zone")) {
       const zSys = getZoneSystem(zone);
       const nextNpcs = removeZoneNpc(zSys.npcs, actor);
+      const nextTutors = removeZoneTutor(zSys.tutors, actor);
       const clearPoc = matchesActorRef(zSys.pointOfContactUuid, actor);
-      if (clearPoc || nextNpcs.length !== zSys.npcs.length) {
+      if (
+        clearPoc ||
+        nextNpcs.length !== zSys.npcs.length ||
+        nextTutors.length !== zSys.tutors.length
+      ) {
         void zone.update({
           "system.npcs": nextNpcs,
+          "system.tutors": nextTutors,
           ...(clearPoc ? { "system.pointOfContactUuid": "" } : {}),
         });
       }

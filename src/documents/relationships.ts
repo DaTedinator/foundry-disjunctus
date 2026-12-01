@@ -184,9 +184,14 @@ export async function linkZoneToCrew(crew: Actor, zoneUuid: string): Promise<voi
 export async function unlinkZoneFromCrew(crew: Actor, zoneUuid: string): Promise<void> {
   if (crew.type !== "crew") return;
   const targetRef = { uuid: zoneUuid, id: zoneUuid.split(".").pop() ?? zoneUuid };
-  const existing = getCrewSystem(crew).zones;
+  const crewSys = getCrewSystem(crew);
+  const existing = crewSys.zones;
   const next = existing.filter((u) => !matchesActorRef(u, targetRef));
-  if (next.length !== existing.length) {
-    await crew.update({ "system.zones": next });
+  const clearActive = matchesActorRef(crewSys.activeZoneUuid, targetRef);
+  if (next.length !== existing.length || clearActive) {
+    await crew.update({
+      "system.zones": next,
+      ...(clearActive ? { "system.activeZoneUuid": "" } : {}),
+    });
   }
 }

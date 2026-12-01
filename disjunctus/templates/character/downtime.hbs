@@ -74,6 +74,41 @@
         {{#if readyToLevel}}
           <div class="dt-ready-note">Ready to level!</div>
         {{/if}}
+        {{#if availableTutors.length}}
+          <div class="dt-tutor-picker">
+            <div class="dt-tutor-heading">
+              <span>Tutor</span>
+              {{#if hasActiveZoneFilter}}<small class="muted">({{activeZoneName}})</small>{{/if}}
+            </div>
+            <label class="dt-tutor-option">
+              <input
+                type="radio"
+                name="trainTutor"
+                value=""
+                data-action="selectTrainTutor"
+                data-tutor-uuid=""
+                {{#if soloTutorSelected}}checked{{/if}}
+              />
+              <span>None (Solo)</span>
+            </label>
+            {{#each availableTutors}}
+              <label class="dt-tutor-option">
+                <input
+                  type="radio"
+                  name="trainTutor"
+                  value="{{this.uuid}}"
+                  data-action="selectTrainTutor"
+                  data-tutor-uuid="{{this.uuid}}"
+                  {{#if this.selected}}checked{{/if}}
+                />
+                <span>
+                  {{this.name}}
+                  {{#unless ../hasActiveZoneFilter}}<small class="muted">({{this.zoneName}})</small>{{/unless}}
+                </span>
+              </label>
+            {{/each}}
+          </div>
+        {{/if}}
       </div>
     </div>
 

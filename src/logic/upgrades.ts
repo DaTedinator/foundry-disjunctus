@@ -8,51 +8,73 @@ export interface UpgradeOption {
 }
 
 /**
- * Clamp Upgrade `boxes` to `1..6` and `filledBoxes` to `0..boxes`.
- *
- * @param boxes - Configured total install boxes.
- * @param filledBoxes - Currently filled install boxes.
- * @returns Clamped integer `{ boxes, filledBoxes }` pair.
+ * Additive, independently unlockable enhancement on an Ability, Force Power, or Upgrade.
  */
-export function clampUpgradeBoxes(
-  boxes: number,
-  filledBoxes: number,
-): { readonly boxes: number; readonly filledBoxes: number } {
-  const clampedBoxes = Number.isFinite(boxes)
-    ? Math.max(1, Math.min(6, Math.trunc(boxes)))
-    : 1;
-  const clampedFilled = Number.isFinite(filledBoxes)
-    ? Math.max(0, Math.min(clampedBoxes, Math.trunc(filledBoxes)))
-    : 0;
-  return { boxes: clampedBoxes, filledBoxes: clampedFilled };
+export interface EnhancementEntry {
+  readonly label: string;
+  readonly effect: string;
+  readonly unlocked: boolean;
 }
 
 /**
- * Determine whether an `upgrade` Item has all required install boxes filled.
- *
- * @param boxes - Configured total install boxes (`1..6`).
- * @param filledBoxes - Currently filled install boxes (`0..boxes`).
- * @returns `true` when `filledBoxes >= boxes` after clamping.
+ * A single upgrade Improvement tier containing 1+ mutually exclusive choices.
+ * When unlocked with a valid `selectedOption`, the highest unlocked tier overrides
+ * base effects and base options.
  */
-export function isUpgradeUnlocked(boxes: number, filledBoxes: number): boolean {
-  const clamped = clampUpgradeBoxes(boxes, filledBoxes);
-  return clamped.filledBoxes >= clamped.boxes;
+export interface UpgradeImprovementTier {
+  readonly options: readonly UpgradeOption[];
+  readonly selectedOption: number;
+  readonly unlocked: boolean;
+}
+
+/**
+ * Resolve the highest unlocked `UpgradeImprovementTier` with a selected option.
+ *
+ * @param improvements - Ordered array of upgrade Improvement tiers (lowest to highest).
+ * @returns Highest active improvement tier selection, or `null` if none is unlocked & selected.
+ */
+export function getActiveUpgradeImprovement(
+  improvements: readonly UpgradeImprovementTier[],
+): { readonly tierIndex: number; readonly label: string; readonly effect: string } | null {
+  for (let i = improvements.length - 1; i >= 0; i--) {
+    const tier = improvements[i];
+    if (!tier || !tier.unlocked) continue;
+    const idx = Number.isFinite(tier.selectedOption) ? Math.trunc(tier.selectedOption) : -1;
+    const chosen = idx >= 0 && idx < tier.options.length ? tier.options[idx] : undefined;
+    if (chosen && (chosen.effect.trim().length > 0 || chosen.label.trim().length > 0)) {
+      return {
+        tierIndex: i,
+        label: chosen.label,
+        effect: chosen.effect,
+      };
+    }
+  }
+  return null;
 }
 
 /**
  * Resolve the active mechanical effect text for an `upgrade` Item.
  *
- * Returns the selected option's `effect` when `selectedOption` points to a valid
- * index in `options` with a non-empty `effect` string; otherwise falls back to `effects`.
+ * Precedence:
+ * 1. Highest unlocked improvement tier's selected choice effect (if non-empty).
+ * 2. Selected base option's `effect` (if non-empty).
+ * 3. Base `effects` fallback.
  *
- * @param upgrade - Upgrade effect & option fields.
+ * @param upgrade - Upgrade effect, option, and improvement tier fields.
  * @returns Active effect string.
  */
 export function getActiveUpgradeEffect(upgrade: {
   readonly effects?: string;
-  readonly options?: ReadonlyArray<UpgradeOption>;
+  readonly options?: readonly UpgradeOption[];
   readonly selectedOption?: number;
+  readonly improvements?: readonly UpgradeImprovementTier[];
 }): string {
+  const improvements = Array.isArray(upgrade.improvements) ? upgrade.improvements : [];
+  const activeImprovement = getActiveUpgradeImprovement(improvements);
+  if (activeImprovement && activeImprovement.effect.trim().length > 0) {
+    return activeImprovement.effect;
+  }
+
   const options = Array.isArray(upgrade.options) ? upgrade.options : [];
   const idx =
     typeof upgrade.selectedOption === "number" && Number.isFinite(upgrade.selectedOption)
@@ -63,4 +85,42 @@ export function getActiveUpgradeEffect(upgrade: {
     return selected.effect;
   }
   return upgrade.effects ?? "";
+}
+
+/**
+ * Resolve the active selected label for an `upgrade` Item card header (`Name (Label)`),
+ * preferring the highest unlocked improvement's chosen label over base `selectedOption`.
+ *
+ * @param upgrade - Upgrade option and improvement tier fields.
+ * @returns Selected option/improvement label, or `""` if none active.
+ */
+export function getActiveUpgradeLabel(upgrade: {
+  readonly options?: readonly UpgradeOption[];
+  readonly selectedOption?: number;
+  readonly improvements?: readonly UpgradeImprovementTier[];
+}): string {
+  const improvements = Array.isArray(upgrade.improvements) ? upgrade.improvements : [];
+  const activeImprovement = getActiveUpgradeImprovement(improvements);
+  if (activeImprovement && activeImprovement.label.trim().length > 0) {
+    return activeImprovement.label;
+  }
+
+  const options = Array.isArray(upgrade.options) ? upgrade.options : [];
+  const idx =
+    typeof upgrade.selectedOption === "number" && Number.isFinite(upgrade.selectedOption)
+      ? Math.trunc(upgrade.selectedOption)
+      : -1;
+  return idx >= 0 && idx < options.length ? (options[idx]?.label ?? "") : "";
+}
+
+/**
+ * Return only unlocked enhancements from an Ability or Upgrade `enhancements` array.
+ *
+ * @param enhancements - Configured `EnhancementEntry` list.
+ * @returns New array containing only unlocked enhancements.
+ */
+export function getUnlockedEnhancements(
+  enhancements: readonly EnhancementEntry[],
+): EnhancementEntry[] {
+  return enhancements.filter((e) => e.unlocked);
 }

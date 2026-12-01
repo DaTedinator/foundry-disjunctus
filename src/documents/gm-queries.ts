@@ -2,7 +2,6 @@ import {
   SYSTEM_ID,
   ZONE_MAX_HEAT,
   ZONE_MAX_REP,
-  ZONE_MAX_WANTED,
   matchesActorRef,
   normalizeClockCategory,
 } from "../data/constants.js";
@@ -14,9 +13,10 @@ import {
 import {
   clampRelationStatus,
   removeFactionRelation,
+  toggleZoneTutorUnlocked,
   upsertFactionRelation,
 } from "../logic/relations.js";
-import { toggleEmbeddedUpgradePip } from "../sheets/sheet-helpers.js";
+import { toggleEmbeddedUpgradeUnlocked } from "../sheets/sheet-helpers.js";
 import {
   getCharacterSystem,
   getCrewSystem,
@@ -36,12 +36,12 @@ export const SYNC_FACTION_RELATION_QUERY = `${SYSTEM_ID}.syncFactionRelation` as
 export const UPDATE_COHORT_STATUS_QUERY = `${SYSTEM_ID}.updateCohortStatus` as const;
 export const UPDATE_ZONE_STATE_QUERY = `${SYSTEM_ID}.updateZoneState` as const;
 export const TOGGLE_ZONE_UPGRADE_PIP_QUERY = `${SYSTEM_ID}.toggleZoneUpgradePip` as const;
+export const TOGGLE_ZONE_TUTOR_QUERY = `${SYSTEM_ID}.toggleZoneTutor` as const;
 export const ADVANCE_CLOCK_QUERY = `${SYSTEM_ID}.advanceClock` as const;
 
 const OWNER_ACTOR_TYPES = ["character", "npc", "faction", "zone", "crew"] as const;
-const ZONE_TRACK_MAX: Record<"heat" | "wanted" | "rep", number> = {
+const ZONE_TRACK_MAX: Record<"heat" | "rep", number> = {
   heat: ZONE_MAX_HEAT,
-  wanted: ZONE_MAX_WANTED,
   rep: ZONE_MAX_REP,
 };
 
@@ -206,8 +206,9 @@ export async function handleUpdateCohortStatusQuery(
 }
 
 /**
- * GM query handler (`UPDATE_ZONE_STATE_QUERY`): updates `heat`, `wanted`, `rep`, or
+ * GM query handler (`UPDATE_ZONE_STATE_QUERY`): updates `heat`, `known`, `rep`, or
  * `pointOfContactUuid` on a Zone linked to a caller-owned Crew.
+ * When `heat` reaches `8` (`ZONE_MAX_HEAT`), automatically sets `known: true`.
  */
 export async function handleUpdateZoneStateQuery(
   payload: unknown,
@@ -222,7 +223,7 @@ export async function handleUpdateZoneStateQuery(
   if (!crewUuid || !zoneUuid) return false;
   if (
     field !== "heat" &&
-    field !== "wanted" &&
+    field !== "known" &&
     field !== "rep" &&
     field !== "pointOfContactUuid"
   ) {
@@ -247,15 +248,25 @@ export async function handleUpdateZoneStateQuery(
     return true;
   }
 
+  if (field === "known") {
+    if (typeof payload.value !== "boolean") return false;
+    await zone.update({ "system.known": payload.value });
+    return true;
+  }
+
   if (typeof payload.value !== "number" || !Number.isFinite(payload.value)) return false;
   const maxVal = ZONE_TRACK_MAX[field];
   const clamped = Math.max(0, Math.min(maxVal, Math.trunc(payload.value)));
-  await zone.update({ [`system.${field}`]: clamped });
+  const updates: Record<string, unknown> = { [`system.${field}`]: clamped };
+  if (field === "heat" && clamped >= ZONE_MAX_HEAT) {
+    updates["system.known"] = true;
+  }
+  await zone.update(updates);
   return true;
 }
 
 /**
- * GM query handler (`TOGGLE_ZONE_UPGRADE_PIP_QUERY`): toggles `filledBoxes` on
+ * GM query handler (`TOGGLE_ZONE_UPGRADE_PIP_QUERY`): toggles `unlocked` on
  * an embedded Zone Upgrade owned by a Zone linked to a caller-owned Crew.
  */
 export async function handleToggleZoneUpgradePipQuery(
@@ -268,8 +279,7 @@ export async function handleToggleZoneUpgradePipQuery(
   const crewUuid = typeof payload.crewUuid === "string" ? payload.crewUuid.trim() : "";
   const zoneUuid = typeof payload.zoneUuid === "string" ? payload.zoneUuid.trim() : "";
   const itemId = typeof payload.itemId === "string" ? payload.itemId.trim() : "";
-  const clickedVal = typeof payload.clickedVal === "number" ? Math.trunc(payload.clickedVal) : 0;
-  if (!crewUuid || !zoneUuid || !itemId || clickedVal < 1 || clickedVal > 6) return false;
+  if (!crewUuid || !zoneUuid || !itemId) return false;
 
   const [crew, zone] = await Promise.all([fromUuid(crewUuid), fromUuid(zoneUuid)]);
   if (!crew || !zone || !("items" in crew) || !("items" in zone)) return false;
@@ -281,7 +291,38 @@ export async function handleToggleZoneUpgradePipQuery(
   const item = zone.items.get(itemId);
   if (!item || item.type !== "upgrade" || getUpgradeSystem(item).scope !== "zone") return false;
 
-  await toggleEmbeddedUpgradePip(zone, itemId, clickedVal);
+  await toggleEmbeddedUpgradeUnlocked(zone, itemId);
+  return true;
+}
+
+/**
+ * GM query handler (`TOGGLE_ZONE_TUTOR_QUERY`): toggles `unlocked` on a Tutor entry
+ * stored in `zone.system.tutors` for a Zone linked to a caller-owned Crew.
+ */
+export async function handleToggleZoneTutorQuery(
+  payload: unknown,
+  context?: { user?: UserDocument },
+): Promise<boolean> {
+  if (game.user?.isActiveGM !== true) return false;
+  if (!isRecord(payload)) return false;
+
+  const crewUuid = typeof payload.crewUuid === "string" ? payload.crewUuid.trim() : "";
+  const zoneUuid = typeof payload.zoneUuid === "string" ? payload.zoneUuid.trim() : "";
+  const tutorUuid = typeof payload.tutorUuid === "string" ? payload.tutorUuid.trim() : "";
+  if (!crewUuid || !zoneUuid || !tutorUuid) return false;
+
+  const [crew, zone] = await Promise.all([fromUuid(crewUuid), fromUuid(zoneUuid)]);
+  if (!crew || !zone || !("items" in crew) || !("items" in zone)) return false;
+  if (crew.type !== "crew" || zone.type !== "zone") return false;
+  if (!callerOwnsActor(crew, context?.user)) return false;
+  if (!getCrewSystem(crew).zones.some((z) => matchesActorRef(z, zone))) return false;
+
+  const res = toggleZoneTutorUnlocked(getZoneSystem(zone).tutors, {
+    uuid: tutorUuid,
+    id: tutorUuid.split(".").pop() ?? tutorUuid,
+  });
+  if (!res.changed) return false;
+  await zone.update({ "system.tutors": res.tutors });
   return true;
 }
 
@@ -380,6 +421,7 @@ export function registerGmQueries(): void {
   CONFIG.queries[UPDATE_COHORT_STATUS_QUERY] = handleUpdateCohortStatusQuery;
   CONFIG.queries[UPDATE_ZONE_STATE_QUERY] = handleUpdateZoneStateQuery;
   CONFIG.queries[TOGGLE_ZONE_UPGRADE_PIP_QUERY] = handleToggleZoneUpgradePipQuery;
+  CONFIG.queries[TOGGLE_ZONE_TUTOR_QUERY] = handleToggleZoneTutorQuery;
   CONFIG.queries[ADVANCE_CLOCK_QUERY] = handleAdvanceClockQuery;
   CONFIG.queries[ENSURE_AUTO_SORT_FOLDER_QUERY] = handleEnsureAutoSortFolderQuery;
 }
@@ -412,16 +454,21 @@ export async function requestCohortStatusUpdate(
 }
 
 /**
- * Update a linked Zone's Heat, Wanted, Rep, or Point of Contact directly (if owner) or via GM query.
+ * Update a linked Zone's Heat, Known toggle, Rep, or Point of Contact directly (if owner) or via GM query.
+ * Automatically sets `system.known = true` when `field === "heat"` and `value >= 8`.
  */
 export async function requestZoneStateUpdate(
   crew: Actor,
   zone: Actor,
-  field: "heat" | "wanted" | "rep" | "pointOfContactUuid",
-  value: number | string,
+  field: "heat" | "known" | "rep" | "pointOfContactUuid",
+  value: number | boolean | string,
 ): Promise<boolean> {
   if (zone.isOwner) {
-    await zone.update({ [`system.${field}`]: value });
+    const updates: Record<string, unknown> = { [`system.${field}`]: value };
+    if (field === "heat" && typeof value === "number" && value >= ZONE_MAX_HEAT) {
+      updates["system.known"] = true;
+    }
+    await zone.update(updates);
     return true;
   }
   const res = await dispatchGmQuery<boolean>(UPDATE_ZONE_STATE_QUERY, {
@@ -434,23 +481,46 @@ export async function requestZoneStateUpdate(
 }
 
 /**
- * Toggle an embedded Zone Upgrade box directly (if owner) or via GM query.
+ * Toggle an embedded Zone Upgrade's `unlocked` flag directly (if owner) or via GM query.
  */
-export async function requestZoneUpgradePip(
+export async function requestZoneUpgradeUnlocked(
   crew: Actor,
   zone: Actor,
   itemId: string,
-  clickedVal: number,
 ): Promise<boolean> {
   if (zone.isOwner) {
-    await toggleEmbeddedUpgradePip(zone, itemId, clickedVal);
+    await toggleEmbeddedUpgradeUnlocked(zone, itemId);
     return true;
   }
   const res = await dispatchGmQuery<boolean>(TOGGLE_ZONE_UPGRADE_PIP_QUERY, {
     crewUuid: crew.uuid,
     zoneUuid: zone.uuid,
     itemId,
-    clickedVal,
+  });
+  return res === true;
+}
+
+/**
+ * Toggle a Tutor's `unlocked` state on a Zone directly (if owner) or via GM query.
+ */
+export async function requestToggleZoneTutor(
+  crew: Actor,
+  zone: Actor,
+  tutorUuid: string,
+): Promise<boolean> {
+  if (zone.isOwner) {
+    const res = toggleZoneTutorUnlocked(getZoneSystem(zone).tutors, {
+      uuid: tutorUuid,
+      id: tutorUuid.split(".").pop() ?? tutorUuid,
+    });
+    if (!res.changed) return false;
+    await zone.update({ "system.tutors": res.tutors });
+    return true;
+  }
+  const res = await dispatchGmQuery<boolean>(TOGGLE_ZONE_TUTOR_QUERY, {
+    crewUuid: crew.uuid,
+    zoneUuid: zone.uuid,
+    tutorUuid,
   });
   return res === true;
 }
