@@ -18,6 +18,7 @@ import { computeCarriedLoad, computeLifestyleRating } from "../logic/rolls.js";
 import { computeStressChange } from "../logic/stress.js";
 import { getCharacterSystem, getCrewSystem } from "../types/system.js";
 import { GRANT_CONTACT_OBSERVER_QUERY } from "./actor-links.js";
+import { queueEnterTemptationEvent, queueTraumaEvent } from "./events.js";
 
 /**
  * Derived data computed on `character` Actors during `prepareDerivedData()`.
@@ -110,6 +111,23 @@ export class DisjunctusActor extends Actor {
       delta,
     );
 
+    if (!sys.forceSensitive && (result.triggeredTemptation || result.triggeredTrauma)) {
+      await this.update({
+        "system.stress.value": 0,
+        "system.tempted": false,
+      });
+      await recordSheetChange(
+        "stress",
+        this,
+        `Stress: ${currentVal} → 0 (Maxed)`,
+        "system.stress.value",
+        currentVal,
+        0,
+      );
+      await queueTraumaEvent(this, "Stress overflow", false);
+      return;
+    }
+
     await this.update({
       "system.stress.value": result.nextValue,
       "system.tempted": result.nextTempted,
@@ -133,13 +151,16 @@ export class DisjunctusActor extends Actor {
         true,
       );
       ui.notifications.warn(`${this.name} has entered Temptation!`);
+      await queueEnterTemptationEvent(this);
     } else if (result.triggeredTrauma) {
       ui.notifications.error(`${this.name} suffered a Trauma from Stress overflow!`);
+      await queueTraumaEvent(this, "Stress overflow", false);
     }
   }
 
   /**
-   * Set Stress directly to a clicked segment value (`0..max`) and log it.
+   * Set Stress directly to a clicked segment value (`0..max`), logging it and
+   * triggering Temptation or Trauma Events when hitting `max`.
    *
    * @param targetValue - Target Stress value.
    */
@@ -148,6 +169,35 @@ export class DisjunctusActor extends Actor {
     const sys = getCharacterSystem(this);
     const currentVal = sys.stress.value;
     const clamped = Math.max(0, Math.min(sys.stress.max, Math.round(targetValue)));
+
+    if (!sys.tempted && currentVal < sys.stress.max && clamped >= sys.stress.max) {
+      if (!sys.forceSensitive || sys.actualized) {
+        await this.updateLogged(
+          "stress",
+          `Stress: ${currentVal} → 0 (Maxed)`,
+          "system.stress.value",
+          0,
+        );
+        await queueTraumaEvent(this, "Maxed Stress", false);
+        return;
+      }
+
+      await this.update({
+        "system.stress.value": clamped,
+        "system.tempted": true,
+      });
+      await recordSheetChange(
+        "stress",
+        this,
+        `Stress: ${currentVal} → ${clamped}`,
+        "system.stress.value",
+        currentVal,
+        clamped,
+      );
+      await recordSheetChange("stress", this, "Tempted: No → Yes", "system.tempted", false, true);
+      await queueEnterTemptationEvent(this);
+      return;
+    }
 
     await this.updateLogged(
       "stress",

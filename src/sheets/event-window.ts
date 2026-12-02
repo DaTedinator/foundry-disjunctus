@@ -7,6 +7,7 @@ import {
 import { getGmPendingEvents } from "../logging/settings.js";
 import {
   describeEventReward,
+  type EventInputField,
   type PendingEvent,
 } from "../logic/events.js";
 import { escapeHtml } from "../logic/text.js";
@@ -21,9 +22,23 @@ export interface EventWindowOptions extends Record<string, unknown> {
   readonly selectedEventId?: string;
 }
 
-interface ActionChoiceContext {
-  readonly attributeLabel: string;
-  readonly candidates: ReadonlyArray<{ readonly action: string; readonly label: string }>;
+interface EventInputView {
+  readonly name: string;
+  readonly label: string;
+  readonly isSelect: boolean;
+  readonly isCombobox: boolean;
+  readonly isText: boolean;
+  readonly isTextarea: boolean;
+  readonly defaultValue: string;
+  readonly placeholder: string;
+  readonly rows: number;
+  readonly required: boolean;
+  readonly customInitiallyVisible: boolean;
+  readonly options: ReadonlyArray<{
+    readonly value: string;
+    readonly label: string;
+    readonly selected: boolean;
+  }>;
 }
 
 interface BonusGrantView {
@@ -39,11 +54,74 @@ interface EventOptionView {
   readonly badge: string;
   readonly isRare: boolean;
   readonly isMythic: boolean;
+  readonly toneClass: string;
+  readonly buttonLabel: string;
   readonly bonusItems: readonly string[];
   readonly disabled: boolean;
   readonly disabledReason: string;
   readonly rewardSummaries: readonly string[];
-  readonly actionChoice: ActionChoiceContext | null;
+  readonly inputs: readonly EventInputView[];
+}
+
+function toEventInputView(field: EventInputField): EventInputView {
+  const defaultValue = field.defaultValue ?? "";
+  if (field.kind === "select") {
+    const picked = defaultValue || field.options[0]?.value || "";
+    return {
+      name: field.name,
+      label: field.label,
+      isSelect: true,
+      isCombobox: false,
+      isText: false,
+      isTextarea: false,
+      defaultValue: picked,
+      placeholder: "",
+      rows: 2,
+      required: false,
+      customInitiallyVisible: false,
+      options: field.options.map((o) => ({
+        value: o.value,
+        label: o.label,
+        selected: o.value === picked,
+      })),
+    };
+  }
+  if (field.kind === "combobox") {
+    const useCustom = field.options.length === 0;
+    const picked = useCustom ? "__custom__" : defaultValue || field.options[0]!.value;
+    return {
+      name: field.name,
+      label: field.label,
+      isSelect: false,
+      isCombobox: true,
+      isText: false,
+      isTextarea: false,
+      defaultValue: picked,
+      placeholder: field.placeholder ?? "Enter custom value...",
+      rows: 2,
+      required: true,
+      customInitiallyVisible: useCustom,
+      options: field.options.map((o) => ({
+        value: o.value,
+        label: o.label,
+        selected: !useCustom && o.value === picked,
+      })),
+    };
+  }
+  return {
+    name: field.name,
+    label: field.label,
+    isSelect: false,
+    isCombobox: false,
+    isText: field.kind === "text",
+    isTextarea: field.kind === "textarea",
+    defaultValue,
+    placeholder: field.placeholder ?? "",
+    rows: field.kind === "textarea" ? (field.rows ?? 3) : 2,
+    required: field.required === true,
+    customInitiallyVisible: false,
+    options: [],
+  };
 }
 
 async function formatEventHtml(raw: string, relativeTo?: Actor): Promise<string> {
@@ -185,7 +263,7 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
     const isGmTarget = this.#target === "gm";
     const isCrewEvent = !isGmTarget && this.#target.type === "crew";
     const canAct = isGmTarget ? game.user?.isGM === true : this.#target.isOwner === true;
-    const canDismiss = game.user?.isGM === true || canAct;
+    const canDismiss = game.user?.isGM === true || (canAct && activeEvent?.dismissible !== false);
 
     const eventTabs = events.map((ev) => ({
       id: ev.id,
@@ -213,26 +291,54 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
       }),
     );
 
+    const rawOptions = activeEvent?.options ?? [];
+    const isSingleGrant = rawOptions.length === 1 && !rawOptions[0]?.disabled;
+
     const options: EventOptionView[] = await Promise.all(
-      (activeEvent?.options ?? []).map(async (opt) => {
-        let actionChoice: ActionChoiceContext | null = null;
+      rawOptions.map(async (opt) => {
+        const inputFields: EventInputField[] = [...(opt.inputs ?? [])];
         const bonusSet = new Set(opt.bonusItems ?? []);
         const rewardSummaries: string[] = [];
         for (const reward of opt.rewards) {
-          if (reward.kind === "chooseFirstActionPip" && !actionChoice) {
-            actionChoice = {
-              attributeLabel: reward.attributeLabel,
-              candidates: reward.candidates,
-            };
+          if (
+            reward.kind === "chooseFirstActionPip" &&
+            !inputFields.some((f) => f.name === "actionKey")
+          ) {
+            inputFields.push({
+              kind: "select",
+              name: "actionKey",
+              label: `Choose ${reward.attributeLabel} Action`,
+              options: reward.candidates.map((c) => ({ value: c.action, label: c.label })),
+              defaultValue: reward.candidates[0]?.action ?? "",
+            });
           }
           const summary = describeEventReward(reward);
           if (bonusSet.has(summary)) continue;
           if (reward.kind === "customText" && summary === opt.description.trim()) continue;
-          if (reward.kind === "addAbility" || reward.kind === "unlockEnhancement" || reward.kind === "addSkill") {
+          if (
+            reward.kind === "addAbility" ||
+            reward.kind === "unlockEnhancement" ||
+            reward.kind === "addSkill" ||
+            reward.kind === "noop" ||
+            reward.kind === "takeTrauma" ||
+            reward.kind === "rexTenet" ||
+            reward.kind === "actualize" ||
+            reward.kind === "selectUpgradeOption" ||
+            reward.kind === "unlockUpgradeImprovement" ||
+            reward.kind === "applyClassSetup" ||
+            reward.kind === "applyHeritageSetup"
+          ) {
             continue;
           }
           rewardSummaries.push(summary);
         }
+
+        const toneClass =
+          opt.tone === "muted"
+            ? "event-card--muted"
+            : opt.tone === "danger"
+              ? "event-card--danger"
+              : "";
 
         return {
           id: opt.id,
@@ -242,16 +348,19 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
           badge: opt.badge ?? "",
           isRare: opt.highlightRarity === "rare",
           isMythic: opt.highlightRarity === "mythic",
+          toneClass,
+          buttonLabel: opt.buttonLabel || (isSingleGrant ? "Accept" : "Choose"),
           bonusItems: opt.bonusItems ?? [],
           disabled: opt.disabled === true,
           disabledReason: opt.disabledReason ?? "",
           rewardSummaries,
-          actionChoice,
+          inputs: inputFields.map(toEventInputView),
         };
       }),
     );
 
-    const isSingleGrant = options.length === 1 && !options[0]?.disabled;
+    const tone = activeEvent?.tone ?? "reward";
+    const layout = activeEvent?.layout ?? "cards";
 
     return {
       targetName: isGmTarget ? "GM Event Inbox" : this.#target.name,
@@ -264,6 +373,8 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
       eventTabs,
       activeEvent,
       activeEventDescriptionHtml,
+      toneClass: `event-tone-${tone}`,
+      layoutClass: `event-layout-${layout}`,
       hasBonusGrants: bonusGrants.length > 0,
       bonusGrants,
       options,
@@ -271,6 +382,25 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
       hasDecider: Boolean(activeEvent?.deciderName),
       deciderName: activeEvent?.deciderName ?? "",
     };
+  }
+
+  override async _onRender(
+    context: Record<string, unknown>,
+    options: Record<string, unknown>,
+  ): Promise<void> {
+    await super._onRender(context, options);
+    this.element.querySelectorAll<HTMLElement>(".event-combobox-wrap").forEach((wrap) => {
+      if (wrap.dataset.bound === "true") return;
+      wrap.dataset.bound = "true";
+      const sel = wrap.querySelector<HTMLSelectElement>(".event-combobox-select");
+      const custom = wrap.querySelector<HTMLInputElement>(".event-combobox-custom");
+      if (!sel || !custom) return;
+      sel.addEventListener("change", () => {
+        const isCustom = sel.value === "__custom__";
+        custom.hidden = !isCustom;
+        if (isCustom) custom.focus();
+      });
+    });
   }
 
   async _onSelectEventTab(_event: Event, target: HTMLElement): Promise<void> {
@@ -294,14 +424,44 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
     if (!optionId || !activeEvent) return;
 
     const card = target.closest<HTMLElement>(".event-card");
-    const selectEl = card?.querySelector<HTMLSelectElement>(".event-action-select");
-    const chosenActionKey = selectEl?.value || undefined;
+    const inputValues: Record<string, string> = {};
+
+    if (card) {
+      for (const wrap of Array.from(card.querySelectorAll<HTMLElement>(".event-combobox-wrap"))) {
+        const name = wrap.dataset.inputName ?? "";
+        if (!name) continue;
+        const sel = wrap.querySelector<HTMLSelectElement>(".event-combobox-select");
+        const custom = wrap.querySelector<HTMLInputElement>(".event-combobox-custom");
+        const val =
+          sel?.value === "__custom__" ? (custom?.value.trim() ?? "") : (sel?.value.trim() ?? "");
+        if (!val) {
+          ui.notifications.warn("Please enter or choose a value before confirming.");
+          return;
+        }
+        inputValues[name] = val;
+      }
+
+      for (const el of Array.from(
+        card.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+          "[data-card-input-name]",
+        ),
+      )) {
+        const name = el.dataset.cardInputName ?? "";
+        if (!name) continue;
+        const val = el.value.trim();
+        if (el.dataset.required === "true" && !val) {
+          ui.notifications.warn("Please fill in the required field before confirming.");
+          return;
+        }
+        inputValues[name] = val;
+      }
+    }
 
     const applied = await applyEventOption(
       this.#target,
       activeEvent.id,
       optionId,
-      chosenActionKey,
+      inputValues,
     );
     if (!applied) return;
 

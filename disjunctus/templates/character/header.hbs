@@ -5,6 +5,12 @@
       <span>Unlinked token copy — edits here will not sync with the Actors directory or NPC PC Standings.</span>
     </div>
   {{/if}}
+  {{#if hasPendingEvents}}
+    <button type="button" class="pending-events-banner" data-action="openPendingEvents">
+      <i class="fas fa-bell"></i>
+      <span>You have {{pendingEventsCount}} pending event(s) — click to resolve</span>
+    </button>
+  {{/if}}
   <header class="sheet-header fixed-header {{#if headerCompact}}compact{{/if}}">
     <img
       class="portrait-2-3 {{#if editable}}clickable{{/if}}"

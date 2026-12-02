@@ -1,3 +1,9 @@
+{{#if hasPendingEvents}}
+  <button type="button" class="pending-events-banner" data-action="openPendingEvents">
+    <i class="fas fa-bell"></i>
+    <span>Crew has {{pendingEventsCount}} pending event(s) — click to resolve</span>
+  </button>
+{{/if}}
 <header class="sheet-header crew-header">
   <img
     class="portrait-2-3 {{#if editable}}clickable{{/if}}"

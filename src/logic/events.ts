@@ -39,6 +39,59 @@ function asRarity(raw: unknown): Rarity {
 }
 
 /**
+ * Visual presentation tone of an Event Window (`reward`, `warning`, or `consequence`).
+ */
+export type EventTone = "reward" | "warning" | "consequence";
+
+/**
+ * Grid layout style for Event option cards (`cards`, `compact`, or `form`).
+ */
+export type EventLayout = "cards" | "compact" | "form";
+
+/**
+ * Visual button/card tone for an individual Event option.
+ */
+export type EventOptionTone = "default" | "muted" | "danger";
+
+/**
+ * Interactive input field embedded inside an Event option card (collected and
+ * forwarded to `applyEventOption` when the option is confirmed).
+ */
+export type EventInputField =
+  | {
+      readonly kind: "select";
+      readonly name: string;
+      readonly label: string;
+      readonly options: ReadonlyArray<{ readonly value: string; readonly label: string }>;
+      readonly defaultValue?: string;
+    }
+  | {
+      readonly kind: "combobox";
+      readonly name: string;
+      readonly label: string;
+      readonly options: ReadonlyArray<{ readonly value: string; readonly label: string }>;
+      readonly placeholder?: string;
+      readonly defaultValue?: string;
+    }
+  | {
+      readonly kind: "text";
+      readonly name: string;
+      readonly label: string;
+      readonly placeholder?: string;
+      readonly defaultValue?: string;
+      readonly required?: boolean;
+    }
+  | {
+      readonly kind: "textarea";
+      readonly name: string;
+      readonly label: string;
+      readonly placeholder?: string;
+      readonly defaultValue?: string;
+      readonly rows?: number;
+      readonly required?: boolean;
+    };
+
+/**
  * Dynamic category draw specification resolved at clock-completion time
  * (used by Ability / Force Power Draw #3's 4-segment study projects).
  */
@@ -65,6 +118,7 @@ export type EventReward =
     }
   | {
       readonly kind: "unlockEnhancement";
+      readonly targetActorUuid?: string;
       readonly itemId?: string;
       readonly itemName: string;
       readonly enhancementIndex: number;
@@ -139,6 +193,69 @@ export type EventReward =
   | {
       readonly kind: "customText";
       readonly text: string;
+    }
+  | {
+      readonly kind: "noop";
+      readonly logMessage?: string;
+      readonly noteInputName?: string;
+    }
+  | {
+      readonly kind: "takeTrauma";
+      readonly inputName?: string;
+      readonly condition?: string;
+      readonly exitTemptation?: boolean;
+    }
+  | {
+      readonly kind: "rexTenet";
+      readonly heritageItemId: string;
+      readonly tenetIndex: number;
+      readonly textInputName?: string;
+      readonly reclaimInputName?: string;
+      readonly forcePipInputName?: string;
+    }
+  | {
+      readonly kind: "actualize";
+      readonly heritageItemId?: string;
+      readonly fulfilmentAbilityRef?: string;
+      readonly fulfilmentAbilityName?: string;
+    }
+  | {
+      readonly kind: "unlockUpgrade";
+      readonly targetActorUuid: string;
+      readonly itemId: string;
+      readonly itemName: string;
+      readonly triggerOptionsEvent?: boolean;
+    }
+  | {
+      readonly kind: "selectUpgradeOption";
+      readonly targetActorUuid: string;
+      readonly itemId: string;
+      readonly itemName: string;
+      readonly optionIndex: number;
+      readonly optionLabel: string;
+    }
+  | {
+      readonly kind: "unlockUpgradeImprovement";
+      readonly targetActorUuid: string;
+      readonly itemId: string;
+      readonly itemName: string;
+      readonly tierIndex: number;
+      readonly selectedOption?: number;
+      readonly triggerOptionsEvent?: boolean;
+    }
+  | {
+      readonly kind: "applyClassSetup";
+      readonly classItemUuid: string;
+      readonly classItemName: string;
+      readonly kitIndex: number | null;
+      readonly abilityInputName?: string;
+    }
+  | {
+      readonly kind: "applyHeritageSetup";
+      readonly heritageItemUuid: string;
+      readonly heritageItemName: string;
+      readonly powerRef?: string;
+      readonly powerName?: string;
     };
 
 /**
@@ -151,6 +268,10 @@ export interface EventOption {
   readonly description: string;
   readonly badge?: string;
   readonly highlightRarity?: "rare" | "mythic";
+  readonly tone?: EventOptionTone;
+  readonly buttonLabel?: string;
+  readonly inputs?: readonly EventInputField[];
+  readonly followUpEvent?: EventBlueprint;
   readonly bonusItems?: readonly string[];
   readonly rewards: readonly EventReward[];
   readonly disabled?: boolean;
@@ -165,6 +286,9 @@ export interface EventBlueprint {
   readonly title: string;
   readonly description: string;
   readonly sourceLabel?: string;
+  readonly tone?: EventTone;
+  readonly layout?: EventLayout;
+  readonly dismissible?: boolean;
   readonly deleteSourceClock?: boolean;
   readonly bonusGrants?: readonly EventReward[];
   readonly options: readonly EventOption[];
@@ -227,6 +351,9 @@ export function normalizeEventReward(raw: unknown): EventReward | null {
           : undefined;
       return {
         kind: "unlockEnhancement",
+        ...(typeof raw.targetActorUuid === "string" && raw.targetActorUuid.trim()
+          ? { targetActorUuid: raw.targetActorUuid.trim() }
+          : {}),
         ...(typeof raw.itemId === "string" && raw.itemId.trim() ? { itemId: raw.itemId.trim() } : {}),
         itemName: itemName || "Item",
         enhancementIndex,
@@ -349,9 +476,199 @@ export function normalizeEventReward(raw: unknown): EventReward | null {
       if (!text) return null;
       return { kind: "customText", text };
     }
+    case "noop":
+      return {
+        kind: "noop",
+        ...(typeof raw.logMessage === "string" && raw.logMessage.trim()
+          ? { logMessage: raw.logMessage.trim() }
+          : {}),
+        ...(typeof raw.noteInputName === "string" && raw.noteInputName.trim()
+          ? { noteInputName: raw.noteInputName.trim() }
+          : {}),
+      };
+    case "takeTrauma":
+      return {
+        kind: "takeTrauma",
+        ...(typeof raw.inputName === "string" && raw.inputName.trim()
+          ? { inputName: raw.inputName.trim() }
+          : {}),
+        ...(typeof raw.condition === "string" && raw.condition.trim()
+          ? { condition: raw.condition.trim() }
+          : {}),
+        ...(raw.exitTemptation === true ? { exitTemptation: true } : {}),
+      };
+    case "rexTenet": {
+      const heritageItemId = asString(raw.heritageItemId).trim();
+      if (!heritageItemId) return null;
+      return {
+        kind: "rexTenet",
+        heritageItemId,
+        tenetIndex: Math.max(0, asFiniteInt(raw.tenetIndex, 0)),
+        ...(typeof raw.textInputName === "string" && raw.textInputName.trim()
+          ? { textInputName: raw.textInputName.trim() }
+          : {}),
+        ...(typeof raw.reclaimInputName === "string" && raw.reclaimInputName.trim()
+          ? { reclaimInputName: raw.reclaimInputName.trim() }
+          : {}),
+        ...(typeof raw.forcePipInputName === "string" && raw.forcePipInputName.trim()
+          ? { forcePipInputName: raw.forcePipInputName.trim() }
+          : {}),
+      };
+    }
+    case "actualize":
+      return {
+        kind: "actualize",
+        ...(typeof raw.heritageItemId === "string" && raw.heritageItemId.trim()
+          ? { heritageItemId: raw.heritageItemId.trim() }
+          : {}),
+        ...(typeof raw.fulfilmentAbilityRef === "string" && raw.fulfilmentAbilityRef.trim()
+          ? { fulfilmentAbilityRef: raw.fulfilmentAbilityRef.trim() }
+          : {}),
+        ...(typeof raw.fulfilmentAbilityName === "string" && raw.fulfilmentAbilityName.trim()
+          ? { fulfilmentAbilityName: raw.fulfilmentAbilityName.trim() }
+          : {}),
+      };
+    case "unlockUpgrade": {
+      const targetActorUuid = asString(raw.targetActorUuid).trim();
+      const itemId = asString(raw.itemId).trim();
+      if (!targetActorUuid || !itemId) return null;
+      return {
+        kind: "unlockUpgrade",
+        targetActorUuid,
+        itemId,
+        itemName: asString(raw.itemName).trim() || "Upgrade",
+        ...(raw.triggerOptionsEvent !== undefined
+          ? { triggerOptionsEvent: raw.triggerOptionsEvent === true }
+          : {}),
+      };
+    }
+    case "selectUpgradeOption": {
+      const targetActorUuid = asString(raw.targetActorUuid).trim();
+      const itemId = asString(raw.itemId).trim();
+      if (!targetActorUuid || !itemId) return null;
+      return {
+        kind: "selectUpgradeOption",
+        targetActorUuid,
+        itemId,
+        itemName: asString(raw.itemName).trim() || "Upgrade",
+        optionIndex: Math.max(0, asFiniteInt(raw.optionIndex, 0)),
+        optionLabel: asString(raw.optionLabel).trim() || "Option",
+      };
+    }
+    case "unlockUpgradeImprovement": {
+      const targetActorUuid = asString(raw.targetActorUuid).trim();
+      const itemId = asString(raw.itemId).trim();
+      if (!targetActorUuid || !itemId) return null;
+      return {
+        kind: "unlockUpgradeImprovement",
+        targetActorUuid,
+        itemId,
+        itemName: asString(raw.itemName).trim() || "Upgrade",
+        tierIndex: Math.max(0, asFiniteInt(raw.tierIndex, 0)),
+        ...(typeof raw.selectedOption === "number" && Number.isFinite(raw.selectedOption)
+          ? { selectedOption: Math.max(0, Math.trunc(raw.selectedOption)) }
+          : {}),
+        ...(raw.triggerOptionsEvent !== undefined
+          ? { triggerOptionsEvent: raw.triggerOptionsEvent === true }
+          : {}),
+      };
+    }
+    case "applyClassSetup": {
+      const classItemUuid = asString(raw.classItemUuid).trim();
+      if (!classItemUuid) return null;
+      return {
+        kind: "applyClassSetup",
+        classItemUuid,
+        classItemName: asString(raw.classItemName).trim() || "Class",
+        kitIndex:
+          raw.kitIndex === null || raw.kitIndex === undefined
+            ? null
+            : Math.max(0, asFiniteInt(raw.kitIndex, 0)),
+        ...(typeof raw.abilityInputName === "string" && raw.abilityInputName.trim()
+          ? { abilityInputName: raw.abilityInputName.trim() }
+          : {}),
+      };
+    }
+    case "applyHeritageSetup": {
+      const heritageItemUuid = asString(raw.heritageItemUuid).trim();
+      if (!heritageItemUuid) return null;
+      return {
+        kind: "applyHeritageSetup",
+        heritageItemUuid,
+        heritageItemName: asString(raw.heritageItemName).trim() || "Heritage",
+        ...(typeof raw.powerRef === "string" && raw.powerRef.trim()
+          ? { powerRef: raw.powerRef.trim() }
+          : {}),
+        ...(typeof raw.powerName === "string" && raw.powerName.trim()
+          ? { powerName: raw.powerName.trim() }
+          : {}),
+      };
+    }
     default:
       return null;
   }
+}
+
+function normalizeEventInputField(raw: unknown): EventInputField | null {
+  if (!isRecord(raw) || typeof raw.kind !== "string") return null;
+  const name = asString(raw.name).trim();
+  const label = asString(raw.label).trim();
+  if (!name) return null;
+
+  if (raw.kind === "select" || raw.kind === "combobox") {
+    const options = Array.isArray(raw.options)
+      ? raw.options
+          .filter((o): o is Record<string, unknown> => isRecord(o))
+          .map((o) => ({
+            value: asString(o.value),
+            label: asString(o.label).trim() || asString(o.value),
+          }))
+      : [];
+    if (raw.kind === "select") {
+      return {
+        kind: "select",
+        name,
+        label: label || name,
+        options,
+        ...(typeof raw.defaultValue === "string" ? { defaultValue: raw.defaultValue } : {}),
+      };
+    }
+    return {
+      kind: "combobox",
+      name,
+      label: label || name,
+      options,
+      ...(typeof raw.placeholder === "string" && raw.placeholder ? { placeholder: raw.placeholder } : {}),
+      ...(typeof raw.defaultValue === "string" ? { defaultValue: raw.defaultValue } : {}),
+    };
+  }
+
+  if (raw.kind === "text") {
+    return {
+      kind: "text",
+      name,
+      label: label || name,
+      ...(typeof raw.placeholder === "string" && raw.placeholder ? { placeholder: raw.placeholder } : {}),
+      ...(typeof raw.defaultValue === "string" ? { defaultValue: raw.defaultValue } : {}),
+      ...(raw.required === true ? { required: true } : {}),
+    };
+  }
+
+  if (raw.kind === "textarea") {
+    return {
+      kind: "textarea",
+      name,
+      label: label || name,
+      ...(typeof raw.placeholder === "string" && raw.placeholder ? { placeholder: raw.placeholder } : {}),
+      ...(typeof raw.defaultValue === "string" ? { defaultValue: raw.defaultValue } : {}),
+      ...(typeof raw.rows === "number" && Number.isFinite(raw.rows)
+        ? { rows: Math.max(2, Math.min(8, Math.trunc(raw.rows))) }
+        : {}),
+      ...(raw.required === true ? { required: true } : {}),
+    };
+  }
+
+  return null;
 }
 
 /**
@@ -383,6 +700,14 @@ export function normalizeEventOption(raw: unknown, fallbackIndex: number): Event
         .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
         .map((item) => item.trim())
     : undefined;
+  const optionTone: EventOptionTone | undefined =
+    raw.tone === "muted" || raw.tone === "danger" || raw.tone === "default" ? raw.tone : undefined;
+  const inputs = Array.isArray(raw.inputs)
+    ? raw.inputs
+        .map((inp) => normalizeEventInputField(inp))
+        .filter((inp): inp is EventInputField => inp !== null)
+    : undefined;
+  const followUpEvent = normalizeEventBlueprint(raw.followUpEvent) ?? undefined;
 
   return {
     id,
@@ -391,6 +716,12 @@ export function normalizeEventOption(raw: unknown, fallbackIndex: number): Event
     description,
     ...(typeof raw.badge === "string" && raw.badge.trim() ? { badge: raw.badge.trim() } : {}),
     ...(highlightRarity ? { highlightRarity } : {}),
+    ...(optionTone ? { tone: optionTone } : {}),
+    ...(typeof raw.buttonLabel === "string" && raw.buttonLabel.trim()
+      ? { buttonLabel: raw.buttonLabel.trim() }
+      : {}),
+    ...(inputs && inputs.length > 0 ? { inputs } : {}),
+    ...(followUpEvent ? { followUpEvent } : {}),
     ...(bonusItems && bonusItems.length > 0 ? { bonusItems } : {}),
     rewards,
     ...(disabled ? { disabled: true } : {}),
@@ -440,12 +771,24 @@ export function normalizeEventBlueprint(raw: unknown): EventBlueprint | null {
     return null;
   }
 
+  const tone: EventTone | undefined =
+    raw.tone === "reward" || raw.tone === "warning" || raw.tone === "consequence"
+      ? raw.tone
+      : undefined;
+  const layout: EventLayout | undefined =
+    raw.layout === "cards" || raw.layout === "compact" || raw.layout === "form"
+      ? raw.layout
+      : undefined;
+
   return {
     title: title || "Event",
     description,
     ...(typeof raw.sourceLabel === "string" && raw.sourceLabel.trim()
       ? { sourceLabel: raw.sourceLabel.trim() }
       : {}),
+    ...(tone ? { tone } : {}),
+    ...(layout ? { layout } : {}),
+    ...(raw.dismissible === false ? { dismissible: false } : {}),
     ...(raw.deleteSourceClock === true ? { deleteSourceClock: true } : {}),
     ...(bonusGrants ? { bonusGrants } : {}),
     options,
@@ -517,6 +860,22 @@ export function appendPendingEvent(
 ): PendingEvent[] {
   if (list.some((e) => e.id === event.id)) return [...list];
   return [...list, event];
+}
+
+/**
+ * Return a new array with `event` inserted at the front (used for chained follow-up events
+ * so the open `EventWindow` transitions seamlessly to it).
+ *
+ * @param list - Existing `PendingEvent` list.
+ * @param event - Event to prepend.
+ * @returns New immutable array starting with `event`.
+ */
+export function prependPendingEvent(
+  list: readonly PendingEvent[],
+  event: PendingEvent,
+): PendingEvent[] {
+  const filtered = list.filter((e) => e.id !== event.id);
+  return [event, ...filtered];
 }
 
 /**
@@ -645,5 +1004,27 @@ export function describeEventReward(reward: EventReward): string {
       return `Start ${reward.max}-clock: ${reward.clockName}`;
     case "customText":
       return reward.text;
+    case "noop":
+      return reward.logMessage ?? "No change";
+    case "takeTrauma":
+      return reward.condition ? `Trauma: ${reward.condition}` : "Gain a Trauma condition";
+    case "rexTenet":
+      return `ReX Tenet #${reward.tenetIndex + 1}, Reclaim Attribute, & +1 Force pip`;
+    case "actualize":
+      return reward.fulfilmentAbilityName
+        ? `Full Actualization + ${reward.fulfilmentAbilityName}`
+        : "Full Actualization";
+    case "unlockUpgrade":
+      return `Unlock Upgrade: ${reward.itemName}`;
+    case "selectUpgradeOption":
+      return `${reward.itemName}: ${reward.optionLabel}`;
+    case "unlockUpgradeImprovement":
+      return `Unlock Improvement Tier ${reward.tierIndex + 1} on ${reward.itemName}`;
+    case "applyClassSetup":
+      return `${reward.classItemName} Setup`;
+    case "applyHeritageSetup":
+      return reward.powerName
+        ? `${reward.heritageItemName} (${reward.powerName})`
+        : `${reward.heritageItemName} Setup`;
   }
 }

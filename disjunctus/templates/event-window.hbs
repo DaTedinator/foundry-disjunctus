@@ -1,4 +1,4 @@
-<section class="disjunctus-event-window">
+<section class="disjunctus-event-window {{toneClass}}">
   {{#if hasEvents}}
     {{#if hasMultipleEvents}}
       <nav class="event-tabs" aria-label="Pending Events">
@@ -60,9 +60,9 @@
         </div>
       {{/if}}
 
-      <div class="event-cards-grid {{#if isSingleGrant}}single-option{{/if}}">
+      <div class="event-cards-grid {{layoutClass}} {{#if isSingleGrant}}single-option{{/if}}">
         {{#each options}}
-          <article class="event-card {{#if this.isRare}}event-card--rare{{/if}} {{#if this.isMythic}}event-card--mythic{{/if}} {{#if this.disabled}}event-card--disabled{{/if}}">
+          <article class="event-card {{this.toneClass}} {{#if this.isRare}}event-card--rare{{/if}} {{#if this.isMythic}}event-card--mythic{{/if}} {{#if this.disabled}}event-card--disabled{{/if}}">
             <header class="event-card-head">
               <div class="event-card-head-top">
                 <h3 class="event-card-title">{{this.title}}</h3>
@@ -97,16 +97,53 @@
                 </ul>
               {{/if}}
 
-              {{#if this.actionChoice}}
-                <label class="event-action-choice">
-                  <span>Choose {{this.actionChoice.attributeLabel}} Action:</span>
-                  <select class="event-action-select" data-option-id="{{this.id}}">
-                    {{#each this.actionChoice.candidates}}
-                      <option value="{{this.action}}">{{this.label}}</option>
-                    {{/each}}
-                  </select>
-                </label>
-              {{/if}}
+              {{#each this.inputs}}
+                <div class="event-input-group">
+                  <label class="event-input-label">{{this.label}}</label>
+                  {{#if this.isSelect}}
+                    <select class="event-input-control" data-card-input-name="{{this.name}}">
+                      {{#each this.options}}
+                        <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+                      {{/each}}
+                    </select>
+                  {{/if}}
+                  {{#if this.isCombobox}}
+                    <div class="event-combobox-wrap" data-input-name="{{this.name}}">
+                      <select class="event-input-control event-combobox-select">
+                        {{#each this.options}}
+                          <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+                        {{/each}}
+                        <option value="__custom__" {{#if this.customInitiallyVisible}}selected{{/if}}>Custom...</option>
+                      </select>
+                      <input
+                        type="text"
+                        class="event-input-control event-combobox-custom"
+                        placeholder="{{this.placeholder}}"
+                        {{#unless this.customInitiallyVisible}}hidden{{/unless}}
+                      />
+                    </div>
+                  {{/if}}
+                  {{#if this.isText}}
+                    <input
+                      type="text"
+                      class="event-input-control"
+                      data-card-input-name="{{this.name}}"
+                      data-required="{{this.required}}"
+                      value="{{this.defaultValue}}"
+                      placeholder="{{this.placeholder}}"
+                    />
+                  {{/if}}
+                  {{#if this.isTextarea}}
+                    <textarea
+                      class="event-input-control"
+                      data-card-input-name="{{this.name}}"
+                      data-required="{{this.required}}"
+                      rows="{{this.rows}}"
+                      placeholder="{{this.placeholder}}"
+                    >{{this.defaultValue}}</textarea>
+                  {{/if}}
+                </div>
+              {{/each}}
             </div>
 
             <footer class="event-card-footer">
@@ -119,7 +156,7 @@
                     class="event-choose-btn"
                     data-action="selectOption"
                     data-option-id="{{this.id}}"
-                  >{{#if @root.isSingleGrant}}Accept{{else}}Choose{{/if}}</button>
+                  >{{this.buttonLabel}}</button>
                 {{/if}}
               {{/if}}
             </footer>

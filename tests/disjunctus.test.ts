@@ -107,6 +107,16 @@ import {
   advanceWorldClock,
 } from "../src/documents/clock.js";
 import {
+  buildBreakTemptationEventBlueprint,
+  buildClassSetupEventBlueprint,
+  buildEnterTemptationEventBlueprint,
+  buildFinalActualizationEventBlueprint,
+  buildHeritageSetupEventBlueprint,
+  buildOverindulgeEventBlueprint,
+  buildTraumaEventBlueprint,
+  buildUpgradeOptionsEventBlueprint,
+} from "../src/logic/event-builders.js";
+import {
   appendPendingEvent,
   normalizeEventBlueprint,
   normalizePendingEvents,
@@ -180,6 +190,7 @@ import { UpgradeSheet } from "../src/sheets/items/upgrade-sheet.js";
 import {
   enrichRichTextField,
   removeStringTag,
+  toggleEmbeddedUpgradeUnlocked,
   type RichTextFieldView,
 } from "../src/sheets/sheet-helpers.js";
 import {
@@ -4581,5 +4592,314 @@ test("TODO fixes: Tutor embedded UUID matching, Bonus cap 1, Project draw invali
     assert.equal(clockDeleted, true);
   } finally {
     g.fromUuid = prevFromUuid;
+  }
+});
+
+test("EventWindow upgrades (A) & core game event flows (B): builders, inputs, chaining, Trauma, ReX->Actualize, Overindulge, Upgrade Options, and Class/Heritage setup", async () => {
+  mockState.reset();
+  const g = globalThis as Record<string, unknown>;
+  const prevFromUuid = g.fromUuid;
+
+  try {
+    // 1. Pure event builders produce expected tones, layouts, dismissible flags, & inputs
+    const traumaBp = buildTraumaEventBlueprint({
+      actorName: "Rook",
+      existingConditions: ["Cold"],
+      reason: "Maxed Stress",
+      exitTemptation: true,
+    });
+    assert.equal(traumaBp.tone, "consequence");
+    assert.equal(traumaBp.layout, "form");
+    assert.equal(traumaBp.dismissible, false);
+    assert.equal(traumaBp.options[0]?.inputs?.[0]?.kind, "combobox");
+
+    const temptBp = buildEnterTemptationEventBlueprint("Rook");
+    assert.equal(temptBp.tone, "warning");
+    assert.equal(temptBp.options[0]?.rewards[0]?.kind, "noop");
+
+    const breakBp = buildBreakTemptationEventBlueprint({
+      actorName: "Rook",
+      heritageItemId: "her1",
+      alignment: "light",
+      tenets: [
+        { original: "Protect", current: "Protect", status: "intact" },
+        { original: "Mercy", current: "Mercy", status: "reinterpreted" },
+        { original: "Truth", current: "Truth", status: "reinterpreted" },
+      ],
+      unreclaimedAttributes: [{ key: "insight", displayName: "Loss" }],
+      forcePipActions: [{ value: "insight::doctor", label: "Doctor (Loss, 0/1)" }],
+      existingTraumas: ["Cold"],
+    });
+    assert.equal(breakBp.options.length, 2); // 1 intact Tenet + Take Trauma Instead
+    assert.equal(breakBp.options[1]?.tone, "danger");
+
+    const overBp = buildOverindulgeEventBlueprint({ actorName: "Rook", currentStress: 5, wasTempted: true });
+    assert.equal(overBp.layout, "compact");
+    assert.equal(overBp.dismissible, false);
+    assert.equal(overBp.options.some((o) => o.tone === "muted" && o.rewards[0]?.kind === "noop"), true);
+
+    const upgBp = buildUpgradeOptionsEventBlueprint({
+      targetActorUuid: "Actor.crew1",
+      upgradeItemId: "upg1",
+      upgradeName: "Forward Weapons",
+      options: [
+        { label: "Ion Cannons", effect: "<p>Disable shields</p>" },
+        { label: "Torpedo Tubes", effect: "<p>Heavy hull hit</p>" },
+      ],
+    });
+    assert.equal(upgBp.options.length, 2);
+    assert.equal(upgBp.options[0]?.rewards[0]?.kind, "selectUpgradeOption");
+
+    const clsBp = buildClassSetupEventBlueprint({
+      classItemUuid: "Item.cls1",
+      classItemName: "Smuggler",
+      kits: [{ name: "Pilot Kit", actions: [{ action: "pilot", pips: 2 }], startingItems: [{ item: "Flight Suit", fine: false }] }],
+      abilityChoices: [{ ref: "Item.ab1", name: "Corellian Luck", summary: "<p>Lucky roll</p>" }],
+    });
+    assert.equal(clsBp.options[0]?.inputs?.[0]?.kind, "select");
+
+    const herBp = buildHeritageSetupEventBlueprint({
+      heritageItemUuid: "Item.her1",
+      heritageItemName: "Jedi Order",
+      alignment: "light",
+      powerChoices: [
+        { ref: "Item.p1", name: "Push", summary: "<p>Telekinesis</p>" },
+        { ref: "Item.p2", name: "Sense", summary: "<p>Awareness</p>" },
+      ],
+    });
+    assert.equal(herBp.options.length, 3); // 2 powers + No Starting Power muted card
+
+    // Verify Final Actualization helper directly as well
+    const actPreview = buildFinalActualizationEventBlueprint({
+      actorName: "Rook",
+      heritageName: "Jedi Order",
+      heritageItemId: "her1",
+      fulfilmentAbilityRef: "Item.fulfil1",
+      fulfilmentAbilityName: "One With The Force",
+      fulfilmentAbilitySummary: "<p>Transcend limits.</p>",
+    });
+    assert.equal(actPreview.dismissible, false);
+    assert.equal(actPreview.options[0]?.rewards[0]?.kind, "actualize");
+
+    // 2. EventWindow._prepareContext converts legacy chooseFirstActionPip -> generic select input & respects dismissible: false
+    const pcDoc = {
+      id: "pc-evu",
+      uuid: "Actor.pc-evu",
+      name: "Rook",
+      type: "character",
+      isOwner: true,
+      items: { contents: [], get: () => undefined },
+      system: {
+        pendingEvents: [
+          {
+            ...traumaBp,
+            id: "ev-trauma",
+            kind: "ad-hoc",
+            createdAt: 10,
+          },
+          {
+            id: "ev-legacy",
+            kind: "level-up",
+            createdAt: 20,
+            title: "Legacy Choice",
+            description: "",
+            options: [
+              {
+                id: "opt-leg",
+                title: "New Insight Action",
+                description: "",
+                rewards: [
+                  {
+                    kind: "chooseFirstActionPip",
+                    attribute: "insight",
+                    attributeLabel: "Insight",
+                    candidates: [{ action: "study", label: "Study" }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const playerUser = { id: "u1", isGM: false, isActiveGM: false };
+    (g.game as { user: unknown }).user = playerUser;
+    const winMandatory = new EventWindow({ target: pcDoc as unknown as never, selectedEventId: "ev-trauma" });
+    const ctxMand = await winMandatory._prepareContext({});
+    assert.equal(ctxMand.toneClass, "event-tone-consequence");
+    assert.equal(ctxMand.layoutClass, "event-layout-form");
+    assert.equal(ctxMand.canDismiss, false); // Hidden from non-GM player when dismissible: false
+    assert.equal((ctxMand.options as Array<{ inputs: Array<{ isCombobox: boolean }> }>)[0]?.inputs[0]?.isCombobox, true);
+
+    const winLegacy = new EventWindow({ target: pcDoc as unknown as never, selectedEventId: "ev-legacy" });
+    const ctxLeg = await winLegacy._prepareContext({});
+    assert.equal((ctxLeg.options as Array<{ inputs: Array<{ isSelect: boolean; name: string }> }>)[0]?.inputs[0]?.isSelect, true);
+    assert.equal((ctxLeg.options as Array<{ inputs: Array<{ isSelect: boolean; name: string }> }>)[0]?.inputs[0]?.name, "actionKey");
+
+    // 3. applyEventOption: ReX 3rd Tenet -> updates Tenet, reclaims Attribute, +1 Force pip, AND chains Final Actualization -> confirms Actualization
+    const herEmbedded = {
+      id: "her1",
+      name: "Jedi Order",
+      type: "heritage",
+      system: {
+        alignment: "light",
+        fulfilmentAbility: "Item.fulfil1",
+        tenets: [
+          { original: "Protect", current: "Protect", status: "intact" },
+          { original: "Mercy", current: "Mercy", status: "reinterpreted" },
+          { original: "Truth", current: "Truth", status: "reinterpreted" },
+        ],
+      },
+      async update(payload: Record<string, unknown>) {
+        if ("system.tenets" in payload) {
+          this.system.tenets = payload["system.tenets"] as typeof this.system.tenets;
+        }
+        return this;
+      },
+    };
+    const fulfilWorldItem = {
+      id: "fulfil1",
+      uuid: "Item.fulfil1",
+      name: "One With The Force",
+      type: "ability",
+      system: { summary: "<p>Transcend limits.</p>" },
+      toObject() {
+        return { name: this.name, type: this.type, system: { ...this.system } };
+      },
+    };
+    const embeddedCreates: unknown[] = [];
+    const pcRex = {
+      id: "pc-rex",
+      uuid: "Actor.pc-rex",
+      name: "Rook",
+      type: "character",
+      isOwner: true,
+      items: {
+        contents: [herEmbedded],
+        get: (id: string) => (id === "her1" ? herEmbedded : undefined),
+      },
+      derived: {
+        actionCaps: { maxNormalPips: 2, maxForcePips: 1, maxTotalPips: 3 },
+      },
+      system: {
+        forceSensitive: true,
+        tempted: true,
+        actualized: false,
+        stress: { value: 6, max: 6 },
+        trauma: { max: 4, conditions: [] as string[] },
+        attributes: {
+          insight: { labelMode: "heritage", reclaimed: false, bonus: 0, actions: { doctor: { pips: 1, forcePips: 0, visible: true } } },
+          prowess: { labelMode: "heritage", reclaimed: false, bonus: 0, actions: {} },
+          resolve: { labelMode: "heritage", reclaimed: false, bonus: 0, actions: {} },
+        },
+        levelUp: { level: 1, xp: 0, pendingDraws: 0, triggers: [] },
+        pendingEvents: [
+          {
+            ...breakBp,
+            id: "ev-rex",
+            kind: "ad-hoc",
+            createdAt: 100,
+          },
+        ],
+      },
+      async update(payload: Record<string, unknown>) {
+        if ("system.tempted" in payload) this.system.tempted = payload["system.tempted"] as boolean;
+        if ("system.actualized" in payload) this.system.actualized = payload["system.actualized"] as boolean;
+        if ("system.stress.value" in payload) this.system.stress.value = payload["system.stress.value"] as number;
+        if ("system.attributes.insight.reclaimed" in payload) {
+          this.system.attributes.insight.reclaimed = payload["system.attributes.insight.reclaimed"] as boolean;
+        }
+        if ("system.attributes.insight.actions.doctor.forcePips" in payload) {
+          this.system.attributes.insight.actions.doctor.forcePips = payload["system.attributes.insight.actions.doctor.forcePips"] as number;
+        }
+        if ("system.pendingEvents" in payload) {
+          this.system.pendingEvents = payload["system.pendingEvents"] as never[];
+        }
+        return this;
+      },
+      async createEmbeddedDocuments(_t: string, docs: unknown[]) {
+        embeddedCreates.push(...docs);
+        return docs;
+      },
+    };
+    (g.game as { items: { contents: unknown[] } }).items.contents = [fulfilWorldItem];
+    g.fromUuid = async (uuid: string) =>
+      uuid === "Item.fulfil1" ? (fulfilWorldItem as unknown as Item) : null;
+
+    const rexOk = await applyEventOption(pcRex as unknown as never, "ev-rex", "rex-tenet-0", {
+      tenetText: "Protect through wisdom",
+      reclaimAttr: "insight",
+      forcePipAction: "insight::doctor",
+    });
+    assert.equal(rexOk, true);
+    assert.equal(herEmbedded.system.tenets[0]?.status, "reinterpreted");
+    assert.equal(herEmbedded.system.tenets[0]?.current, "Protect through wisdom");
+    assert.equal(pcRex.system.tempted, false);
+    assert.equal(pcRex.system.stress.value, 0);
+    assert.equal(pcRex.system.attributes.insight.reclaimed, true);
+    assert.equal(pcRex.system.attributes.insight.actions.doctor.forcePips, 1);
+    // Chained Final Actualization Event should now sit at index 0!
+    assert.equal(pcRex.system.pendingEvents.length, 1);
+    assert.equal((pcRex.system.pendingEvents[0] as { title: string }).title, "Full Actualization");
+
+    const actId = (pcRex.system.pendingEvents[0] as { id: string }).id;
+    const actOk = await applyEventOption(pcRex as unknown as never, actId, "actualize-confirm");
+    assert.equal(actOk, true);
+    assert.equal(pcRex.system.actualized, true);
+    assert.equal(embeddedCreates.length, 1);
+    assert.equal((embeddedCreates[0] as { name: string }).name, "One With The Force");
+
+    // 4. toggleEmbeddedUpgradeUnlocked triggers Upgrade Options event on Crew when options >= 2
+    const shipUpgItem = {
+      id: "shipUpg1",
+      name: "Forward Weapons",
+      type: "upgrade",
+      system: {
+        unlocked: false,
+        selectedOption: -1,
+        options: [
+          { label: "Laser Cannons", effect: "<p>Fast fire</p>" },
+          { label: "Concussion Missiles", effect: "<p>Blast</p>" },
+        ],
+      },
+      async update(payload: Record<string, unknown>) {
+        if ("system.unlocked" in payload) this.system.unlocked = payload["system.unlocked"] as boolean;
+        return this;
+      },
+    };
+    const crewForUpg = {
+      id: "crew-upg",
+      uuid: "Actor.crew-upg",
+      name: "Mynock",
+      type: "crew",
+      isOwner: true,
+      items: {
+        contents: [shipUpgItem],
+        get: (id: string) => (id === "shipUpg1" ? shipUpgItem : undefined),
+      },
+      system: {
+        zones: [],
+        pendingEvents: [] as Array<{ id: string; title: string }>,
+      },
+      async update(payload: Record<string, unknown>) {
+        if ("system.pendingEvents" in payload) {
+          this.system.pendingEvents = payload["system.pendingEvents"] as Array<{ id: string; title: string }>;
+        }
+        return this;
+      },
+    };
+    await toggleEmbeddedUpgradeUnlocked(crewForUpg as unknown as Actor, "shipUpg1");
+    assert.equal(shipUpgItem.system.unlocked, true);
+    assert.equal(crewForUpg.system.pendingEvents.length, 1);
+    assert.equal(crewForUpg.system.pendingEvents[0]?.title, "Configure Forward Weapons");
+
+    // 5. Header templates include .pending-events-banner wired to openPendingEvents
+    const charHeaderTpl = fs.readFileSync("disjunctus/templates/character/header.hbs", "utf8");
+    const crewHeaderTpl = fs.readFileSync("disjunctus/templates/crew/header.hbs", "utf8");
+    assert.ok(charHeaderTpl.includes("pending-events-banner") && charHeaderTpl.includes('data-action="openPendingEvents"'));
+    assert.ok(crewHeaderTpl.includes("pending-events-banner") && crewHeaderTpl.includes('data-action="openPendingEvents"'));
+  } finally {
+    g.fromUuid = prevFromUuid;
+    (g.game as { items: { contents: unknown[] } }).items.contents = [];
   }
 });

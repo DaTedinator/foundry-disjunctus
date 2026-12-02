@@ -1,7 +1,7 @@
 import { DEFAULT_CREW_XP_PER_LEVEL, DEFAULT_XP_PER_LEVEL } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
 import { createCategorizedClock } from "../documents/clock.js";
-import { triggerCharacterLevelUp } from "../documents/events.js";
+import { triggerCharacterLevelUp, triggerOverindulgeEvent } from "../documents/events.js";
 import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
 import { getWorldNumberSetting } from "../logging/settings.js";
 import { computeAdvancementXp, computeIndulgeVice } from "../logic/downtime.js";
@@ -72,6 +72,7 @@ export async function handleIndulgeVice(actor: DisjunctusActor): Promise<void> {
       `Overindulged! (${actor.name} entered Indulge Vice with ${currentStress} Stress${tempted ? " while Tempted" : ""})`,
     );
     ui.notifications.warn(`${actor.name} Overindulged!`);
+    await triggerOverindulgeEvent(actor, currentStress, tempted);
   }
 }
 

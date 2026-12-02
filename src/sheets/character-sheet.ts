@@ -10,7 +10,7 @@ import {
   type Standing,
 } from "../data/constants.js";
 import { createCategorizedClock } from "../documents/clock.js";
-import { pushPendingEventToActor } from "../documents/events.js";
+import { pushPendingEventToActor, triggerBreakTemptationEvent } from "../documents/events.js";
 import { resolveAutoContactFolder } from "../documents/folders.js";
 import { recordSheetChange } from "../logging/change-log.js";
 import {
@@ -830,8 +830,7 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
   async _onReTenet(_event: Event, target: HTMLElement): Promise<void> {
     const idx = Number(target.dataset.index ?? -1);
     if (idx >= 0) {
-      await openTenetDialog(this.disjunctusActor, idx, false);
-      await this.render();
+      await triggerBreakTemptationEvent(this.disjunctusActor, idx);
     }
   }
 

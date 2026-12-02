@@ -5,7 +5,12 @@ import {
   type AttributeKey,
 } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
+import { queueBlueprintEventToActor } from "../documents/events.js";
 import { pickRandomContactsByTags } from "../logic/downtime.js";
+import {
+  buildClassSetupEventBlueprint,
+  buildHeritageSetupEventBlueprint,
+} from "../logic/event-builders.js";
 import {
   getAbilitySystem,
   getCharacterSystem,
@@ -15,7 +20,6 @@ import {
   getNpcSystem,
   type StartingItemEntry,
 } from "../types/system.js";
-import { openChooseClassSetupDialog, openChooseHeritagePowerDialog } from "./playbook-dialogs.js";
 import { resolveWorldItem } from "./sheet-helpers.js";
 
 function findAttributeForAction(actionLower: string): AttributeKey | null {
@@ -94,14 +98,21 @@ async function collectLinkedItems(
   }
 }
 
-async function handleHeritageDrop(
+/**
+ * Apply a Heritage Item's alignment, chosen starting Force Power, starting items,
+ * and embedded Heritage Item onto `actor`.
+ *
+ * @param actor - Receiving Character Actor.
+ * @param heritageItem - Heritage Item document.
+ * @param powerRef - Selected starting Force Power ref (`string`), or `null` for none.
+ */
+export async function completeHeritageDropSetup(
   actor: DisjunctusActor,
   heritageItem: Item,
-  pendingEmbeds: Record<string, unknown>[],
-  visited: Set<string>,
-): Promise<boolean> {
-  const selection = await openChooseHeritagePowerDialog(heritageItem);
-  if (selection.cancelled) return false;
+  powerRef: string | null,
+): Promise<void> {
+  const pendingEmbeds: Record<string, unknown>[] = [];
+  const visited = new Set<string>();
 
   if (!getCharacterSystem(actor).forceSensitive) {
     await actor.update({ "system.forceSensitive": true });
@@ -109,8 +120,8 @@ async function handleHeritageDrop(
 
   const heritageSys = getHeritageSystem(heritageItem);
   await actor.applyHeritageAlignment(heritageSys.alignment);
-  if (selection.powerRef) {
-    await collectLinkedItems(actor, [selection.powerRef], ["ability"], pendingEmbeds, visited);
+  if (powerRef) {
+    await collectLinkedItems(actor, [powerRef], ["ability"], pendingEmbeds, visited);
   }
   await collectLinkedItems(
     actor,
@@ -119,22 +130,69 @@ async function handleHeritageDrop(
     pendingEmbeds,
     visited,
   );
-  pendingEmbeds.push(heritageItem.toObject());
-  await actor.createEmbeddedDocuments("Item", pendingEmbeds);
+  if (!actor.items.contents.some((i) => i.type === "heritage" && i.name === heritageItem.name)) {
+    pendingEmbeds.push(heritageItem.toObject());
+  }
+  if (pendingEmbeds.length > 0) {
+    await actor.createEmbeddedDocuments("Item", pendingEmbeds);
+  }
+}
+
+async function handleHeritageDrop(
+  actor: DisjunctusActor,
+  heritageItem: Item,
+): Promise<boolean> {
+  const heritageSys = getHeritageSystem(heritageItem);
+  if (heritageSys.startingPowers.length < 2) {
+    await completeHeritageDropSetup(actor, heritageItem, heritageSys.startingPowers[0] ?? null);
+    return true;
+  }
+
+  const powerChoices = await Promise.all(
+    heritageSys.startingPowers.map(async (rawRef) => {
+      const trimmed = rawRef.trim();
+      const doc = await resolveWorldItem(trimmed, ["ability"]);
+      return {
+        ref: trimmed,
+        name: doc?.name ?? (trimmed.includes(".") ? (trimmed.split(".").pop() ?? trimmed) : trimmed),
+        summary: doc ? getAbilitySystem(doc).summary : "",
+      };
+    }),
+  );
+
+  const blueprint = buildHeritageSetupEventBlueprint({
+    heritageItemUuid: heritageItem.uuid,
+    heritageItemName: heritageItem.name,
+    alignment: heritageSys.alignment,
+    powerChoices,
+  });
+  await queueBlueprintEventToActor(actor, blueprint, "ad-hoc", {
+    idPrefix: "her",
+    openWindow: true,
+  });
   return true;
 }
 
-async function handleClassDrop(
+/**
+ * Apply a Class Item's actions, chosen starting Kit, chosen starting Ability, starting
+ * items, random contacts, and Force sensitivity unlock onto `actor`.
+ *
+ * @param actor - Receiving Character Actor.
+ * @param classItem - Class Item document.
+ * @param kitIndex - Selected kit index (`null` if no kits exist).
+ * @param abilityRef - Selected starting Ability ref (`null` for none).
+ */
+export async function completeClassDropSetup(
   actor: DisjunctusActor,
   classItem: Item,
-  pendingEmbeds: Record<string, unknown>[],
-  visited: Set<string>,
-): Promise<boolean> {
+  kitIndex: number | null,
+  abilityRef: string | null,
+): Promise<void> {
+  const pendingEmbeds: Record<string, unknown>[] = [];
+  const visited = new Set<string>();
   const classSys = getClassSystem(classItem);
   const kits = classSys.kits;
-  const selection = await openChooseClassSetupDialog(classItem);
-  if (selection.cancelled) return false;
-  const chosenKit = selection.kitIndex !== null ? kits[selection.kitIndex] : undefined;
+  const chosenKit = kitIndex !== null ? kits[kitIndex] : undefined;
 
   const updates: Record<string, unknown> = {};
   const charSys = getCharacterSystem(actor);
@@ -160,8 +218,8 @@ async function handleClassDrop(
     }
   }
 
-  if (selection.abilityRef) {
-    await collectLinkedItems(actor, [selection.abilityRef], ["ability"], pendingEmbeds, visited);
+  if (abilityRef) {
+    await collectLinkedItems(actor, [abilityRef], ["ability"], pendingEmbeds, visited);
   }
   await collectLinkedItems(
     actor,
@@ -173,7 +231,9 @@ async function handleClassDrop(
   if (chosenKit) {
     await collectLinkedItems(actor, chosenKit.startingItems, ["gear", "skill"], pendingEmbeds, visited);
   }
-  pendingEmbeds.push(classItem.toObject());
+  if (!actor.items.contents.some((i) => i.type === "class" && i.name === classItem.name)) {
+    pendingEmbeds.push(classItem.toObject());
+  }
 
   const unlocksForce = pendingEmbeds.some((obj) =>
     isForceUnlockingItem(obj as { type?: string; system?: Record<string, unknown> }),
@@ -184,7 +244,9 @@ async function handleClassDrop(
   if (Object.keys(updates).length > 0) {
     await actor.update(updates);
   }
-  await actor.createEmbeddedDocuments("Item", pendingEmbeds);
+  if (pendingEmbeds.length > 0) {
+    await actor.createEmbeddedDocuments("Item", pendingEmbeds);
+  }
 
   const classContactTags = classSys.contactTags;
   if (classContactTags.length > 0) {
@@ -200,6 +262,45 @@ async function handleClassDrop(
       await actor.linkContact(npcUuid);
     }
   }
+}
+
+async function handleClassDrop(
+  actor: DisjunctusActor,
+  classItem: Item,
+): Promise<boolean> {
+  const classSys = getClassSystem(classItem);
+  if (classSys.kits.length === 0 && classSys.startingAbilities.length <= 1) {
+    await completeClassDropSetup(
+      actor,
+      classItem,
+      null,
+      classSys.startingAbilities[0] ?? null,
+    );
+    return true;
+  }
+
+  const abilityChoices = await Promise.all(
+    classSys.startingAbilities.map(async (rawRef) => {
+      const trimmed = rawRef.trim();
+      const doc = await resolveWorldItem(trimmed, ["ability"]);
+      return {
+        ref: trimmed,
+        name: doc?.name ?? (trimmed.includes(".") ? (trimmed.split(".").pop() ?? trimmed) : trimmed),
+        summary: doc ? getAbilitySystem(doc).summary : "",
+      };
+    }),
+  );
+
+  const blueprint = buildClassSetupEventBlueprint({
+    classItemUuid: classItem.uuid,
+    classItemName: classItem.name,
+    kits: classSys.kits,
+    abilityChoices,
+  });
+  await queueBlueprintEventToActor(actor, blueprint, "ad-hoc", {
+    idPrefix: "cls",
+    openWindow: true,
+  });
   return true;
 }
 
@@ -255,12 +356,12 @@ export async function handleCharacterItemDrop(
   const visited = new Set<string>();
 
   if (droppedItem.type === "heritage") {
-    const applied = await handleHeritageDrop(actor, droppedItem, pendingEmbeds, visited);
+    const applied = await handleHeritageDrop(actor, droppedItem);
     return applied ? droppedItem : null;
   }
 
   if (droppedItem.type === "class") {
-    const applied = await handleClassDrop(actor, droppedItem, pendingEmbeds, visited);
+    const applied = await handleClassDrop(actor, droppedItem);
     return applied ? droppedItem : null;
   }
 

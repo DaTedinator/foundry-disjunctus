@@ -1,6 +1,7 @@
 import {
   ATTRIBUTE_ACTIONS,
   ATTRIBUTE_KEYS,
+  matchesActorRef,
   type AttributeKey,
 } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
@@ -11,7 +12,13 @@ import {
   type EventReward,
 } from "../logic/events.js";
 import { capitalizeLabel, escapeHtml } from "../logic/text.js";
-import { getAbilitySystem, getSkillSystem, getUpgradeSystem } from "../types/system.js";
+import {
+  getAbilitySystem,
+  getCharacterSystem,
+  getCrewSystem,
+  getSkillSystem,
+  getUpgradeSystem,
+} from "../types/system.js";
 
 type BuilderRewardKind =
   | "customText"
@@ -21,7 +28,9 @@ type BuilderRewardKind =
   | "addAbility"
   | "unlockEnhancement"
   | "addSkill"
-  | "addActionPip";
+  | "addActionPip"
+  | "unlockUpgrade"
+  | "unlockUpgradeImprovement";
 
 interface OptionDraftRow {
   readonly title: string;
@@ -32,6 +41,14 @@ interface OptionDraftRow {
   readonly itemUuid: string;
   readonly enhancementRef: string;
   readonly actionRef: string;
+  readonly upgradeRef: string;
+  readonly improvementRef: string;
+}
+
+interface TargetActorOption {
+  readonly uuid: string;
+  readonly label: string;
+  readonly actor: DisjunctusActor | null;
 }
 
 interface AbilityCatalogOption {
@@ -51,9 +68,27 @@ interface SkillCatalogOption {
   readonly summary: string;
 }
 
+interface UpgradeChoice {
+  readonly ref: string;
+  readonly label: string;
+  readonly actorUuid: string;
+  readonly itemId: string;
+  readonly itemName: string;
+}
+
+interface ImprovementChoice {
+  readonly ref: string;
+  readonly label: string;
+  readonly actorUuid: string;
+  readonly itemId: string;
+  readonly itemName: string;
+  readonly tierIndex: number;
+}
+
 interface EnhancementChoice {
   readonly ref: string;
   readonly label: string;
+  readonly targetActorUuid: string;
   readonly itemId: string;
   readonly itemName: string;
   readonly itemType: "ability" | "upgrade";
@@ -62,9 +97,78 @@ interface EnhancementChoice {
   readonly enhancementEffect: string;
 }
 
-function collectAbilityCatalog(): AbilityCatalogOption[] {
-  return game.items.contents
-    .filter((i) => i.type === "ability")
+interface BuilderCatalogs {
+  readonly abilities: readonly AbilityCatalogOption[];
+  readonly skills: readonly SkillCatalogOption[];
+  readonly upgrades: readonly UpgradeChoice[];
+  readonly improvements: readonly ImprovementChoice[];
+  readonly enhancements: readonly EnhancementChoice[];
+  readonly targetActor: DisjunctusActor | null;
+}
+
+function collectTargetActorOptions(initialTarget?: DisjunctusActor | null): TargetActorOption[] {
+  const seen = new Set<string>();
+  const out: TargetActorOption[] = [];
+
+  const pushActor = (actor: Actor | undefined | null, roleLabel?: string): void => {
+    if (!actor || !actor.uuid || seen.has(actor.uuid)) return;
+    seen.add(actor.uuid);
+    out.push({
+      uuid: actor.uuid,
+      label: roleLabel ? `${actor.name} (${roleLabel})` : actor.name,
+      actor: actor as DisjunctusActor,
+    });
+  };
+
+  if (initialTarget) {
+    pushActor(initialTarget, capitalizeLabel(initialTarget.type));
+    if (initialTarget.type === "character") {
+      const crewUuid = getCharacterSystem(initialTarget).crewUuid;
+      const crew = crewUuid
+        ? game.actors.contents.find((a) => a.type === "crew" && matchesActorRef(crewUuid, a))
+        : undefined;
+      if (crew) {
+        pushActor(crew, "Crew");
+        for (const zRef of getCrewSystem(crew).zones) {
+          const z = game.actors.contents.find((a) => a.type === "zone" && matchesActorRef(zRef, a));
+          pushActor(z, "Zone");
+        }
+      }
+    } else if (initialTarget.type === "crew") {
+      for (const zRef of getCrewSystem(initialTarget).zones) {
+        const z = game.actors.contents.find((a) => a.type === "zone" && matchesActorRef(zRef, a));
+        pushActor(z, "Zone");
+      }
+    }
+  }
+
+  for (const a of game.actors.contents) {
+    if (a.type === "crew" || a.type === "zone" || a.type === "character") {
+      pushActor(a, capitalizeLabel(a.type));
+    }
+  }
+
+  out.push({ uuid: "", label: "World / Any Target", actor: null });
+  return out;
+}
+
+function collectBuilderCatalogs(targetActor: DisjunctusActor | null): BuilderCatalogs {
+  const ownedAbilityNames = new Set(
+    targetActor
+      ? targetActor.items.contents
+          .filter((i) => i.type === "ability")
+          .map((i) => i.name.trim().toLowerCase())
+      : [],
+  );
+
+  const abilities = game.items.contents
+    .filter((i) => {
+      if (i.type !== "ability") return false;
+      const abSys = getAbilitySystem(i);
+      if (targetActor?.type === "crew" && !abSys.crewAbility) return false;
+      if (targetActor && ownedAbilityNames.has(i.name.trim().toLowerCase())) return false;
+      return true;
+    })
     .map((i) => {
       const sys = getAbilitySystem(i);
       return {
@@ -78,11 +182,17 @@ function collectAbilityCatalog(): AbilityCatalogOption[] {
       };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
-}
 
-function collectSkillCatalog(): SkillCatalogOption[] {
-  return game.items.contents
-    .filter((i) => i.type === "skill")
+  const ownedSkillNames = new Set(
+    targetActor
+      ? targetActor.items.contents
+          .filter((i) => i.type === "skill")
+          .map((i) => i.name.trim().toLowerCase())
+      : [],
+  );
+
+  const skills = game.items.contents
+    .filter((i) => i.type === "skill" && !ownedSkillNames.has(i.name.trim().toLowerCase()))
     .map((i) => {
       const sys = getSkillSystem(i);
       return {
@@ -93,128 +203,195 @@ function collectSkillCatalog(): SkillCatalogOption[] {
       };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
-}
 
-function collectEnhancementChoices(targetActor?: DisjunctusActor | null): EnhancementChoice[] {
-  const choices: EnhancementChoice[] = [];
-  const seenKeys = new Set<string>();
-  const sourceItems = targetActor
-    ? [...targetActor.items.contents, ...game.items.contents]
-    : [...game.items.contents];
+  // Collect Upgrades & Improvements from targetActor (or Crew + linked Zones, or all Crews/Zones)
+  const upgradeOwners: Actor[] = [];
+  if (targetActor && (targetActor.type === "crew" || targetActor.type === "zone")) {
+    upgradeOwners.push(targetActor);
+  }
+  if (targetActor?.type === "character") {
+    const crewUuid = getCharacterSystem(targetActor).crewUuid;
+    const crew = crewUuid
+      ? game.actors.contents.find((a) => a.type === "crew" && matchesActorRef(crewUuid, a))
+      : undefined;
+    if (crew) {
+      upgradeOwners.push(crew);
+      for (const zRef of getCrewSystem(crew).zones) {
+        const z = game.actors.contents.find((a) => a.type === "zone" && matchesActorRef(zRef, a));
+        if (z) upgradeOwners.push(z);
+      }
+    }
+  } else if (targetActor?.type === "crew") {
+    for (const zRef of getCrewSystem(targetActor).zones) {
+      const z = game.actors.contents.find((a) => a.type === "zone" && matchesActorRef(zRef, a));
+      if (z) upgradeOwners.push(z);
+    }
+  } else if (!targetActor) {
+    for (const a of game.actors.contents) {
+      if (a.type === "crew" || a.type === "zone") upgradeOwners.push(a);
+    }
+  }
 
-  for (const item of sourceItems) {
-    if (item.type !== "ability" && item.type !== "upgrade") continue;
-    const isEmbedded = Boolean(targetActor && targetActor.items.get(item.id) === item);
-    const enhs =
-      item.type === "upgrade"
-        ? getUpgradeSystem(item).enhancements
-        : getAbilitySystem(item).enhancements;
+  const seenOwners = new Set<string>();
+  const uniqueUpgradeOwners = upgradeOwners.filter((o) => {
+    if (seenOwners.has(o.uuid)) return false;
+    seenOwners.add(o.uuid);
+    return true;
+  });
 
-    enhs.forEach((enh, idx) => {
-      if (isEmbedded && enh.unlocked) return;
+  const upgrades: UpgradeChoice[] = [];
+  const improvements: ImprovementChoice[] = [];
+  const enhancements: EnhancementChoice[] = [];
+  const seenEnhKeys = new Set<string>();
+
+  for (const owner of uniqueUpgradeOwners) {
+    for (const item of owner.items.contents) {
+      if (item.type !== "upgrade") continue;
+      const sys = getUpgradeSystem(item);
+      if (!sys.unlocked) {
+        upgrades.push({
+          ref: `${owner.uuid}::${item.id}`,
+          label: `${item.name} (${owner.name})`,
+          actorUuid: owner.uuid,
+          itemId: item.id,
+          itemName: item.name,
+        });
+      }
+      sys.improvements.forEach((tier, idx) => {
+        if (tier.unlocked) return;
+        improvements.push({
+          ref: `${owner.uuid}::${item.id}::${idx}`,
+          label: `${item.name} — Tier ${idx + 1} (${owner.name})`,
+          actorUuid: owner.uuid,
+          itemId: item.id,
+          itemName: item.name,
+          tierIndex: idx,
+        });
+      });
+      sys.enhancements.forEach((enh, idx) => {
+        if (enh.unlocked) return;
+        const enhLabel = enh.label || `Enhancement ${idx + 1}`;
+        enhancements.push({
+          ref: `${owner.uuid}::${item.id}::${item.name}::${idx}`,
+          label: `${item.name} — ${enhLabel} (${owner.name})`,
+          targetActorUuid: owner.uuid,
+          itemId: item.id,
+          itemName: item.name,
+          itemType: "upgrade",
+          enhancementIndex: idx,
+          enhancementLabel: enhLabel,
+          enhancementEffect: enh.effect,
+        });
+        seenEnhKeys.add(`${owner.uuid}::${item.id}::${idx}`);
+      });
+    }
+  }
+
+  const abilitySources: Array<{ readonly actorUuid: string; readonly item: Item; readonly embedded: boolean }> =
+    targetActor
+      ? [
+          ...targetActor.items.contents.map((item) => ({
+            actorUuid: targetActor.uuid,
+            item,
+            embedded: true,
+          })),
+          ...game.items.contents.map((item) => ({
+            actorUuid: "",
+            item,
+            embedded: false,
+          })),
+        ]
+      : game.items.contents.map((item) => ({ actorUuid: "", item, embedded: false }));
+
+  for (const entry of abilitySources) {
+    if (entry.item.type !== "ability") continue;
+    const abSys = getAbilitySystem(entry.item);
+    abSys.enhancements.forEach((enh, idx) => {
+      if (entry.embedded && enh.unlocked) return;
+      const dedupeKey = `ab::${entry.item.name.trim().toLowerCase()}::${idx}`;
+      if (seenEnhKeys.has(dedupeKey)) return;
+      seenEnhKeys.add(dedupeKey);
       const enhLabel = enh.label || `Enhancement ${idx + 1}`;
-      const dedupeKey = `${item.name.trim().toLowerCase()}::${idx}`;
-      if (seenKeys.has(dedupeKey)) return;
-      seenKeys.add(dedupeKey);
-      choices.push({
-        ref: `${isEmbedded ? item.id : ""}::${item.name}::${idx}`,
-        label: `${item.name} — ${enhLabel}${isEmbedded ? " (Owned)" : ""}`,
-        itemId: isEmbedded ? item.id : "",
-        itemName: item.name,
-        itemType: item.type as "ability" | "upgrade",
+      enhancements.push({
+        ref: `${entry.actorUuid}::${entry.embedded ? entry.item.id : ""}::${entry.item.name}::${idx}`,
+        label: `${entry.item.name} — ${enhLabel}${entry.embedded ? " (Owned)" : ""}`,
+        targetActorUuid: entry.actorUuid,
+        itemId: entry.embedded ? entry.item.id : "",
+        itemName: entry.item.name,
+        itemType: "ability",
         enhancementIndex: idx,
         enhancementLabel: enhLabel,
         enhancementEffect: enh.effect,
       });
     });
   }
-  return choices;
+
+  return {
+    abilities,
+    skills,
+    upgrades,
+    improvements,
+    enhancements,
+    targetActor,
+  };
 }
 
 function toDraftRow(opt: EventOption): OptionDraftRow {
   const first = opt.rewards[0];
-  if (!first) {
-    return {
-      title: opt.title,
-      description: opt.description,
-      rewardKind: "customText",
-      textValue: opt.description || opt.title,
-      amountValue: 1,
-      itemUuid: "",
-      enhancementRef: "",
-      actionRef: "insight::doctor",
-    };
-  }
+  const base: OptionDraftRow = {
+    title: opt.title,
+    description: opt.description,
+    rewardKind: "customText",
+    textValue: opt.description || opt.title,
+    amountValue: 1,
+    itemUuid: "",
+    enhancementRef: "",
+    actionRef: "insight::doctor",
+    upgradeRef: "",
+    improvementRef: "",
+  };
+  if (!first) return base;
+
   switch (first.kind) {
     case "addXp":
     case "addStash":
     case "addCoin":
-      return {
-        title: opt.title,
-        description: opt.description,
-        rewardKind: first.kind,
-        textValue: "",
-        amountValue: first.amount,
-        itemUuid: "",
-        enhancementRef: "",
-        actionRef: "insight::doctor",
-      };
+      return { ...base, rewardKind: first.kind, textValue: "", amountValue: first.amount };
     case "addAbility":
     case "addSkill":
-      return {
-        title: opt.title,
-        description: opt.description,
-        rewardKind: first.kind,
-        textValue: "",
-        amountValue: 1,
-        itemUuid: first.itemUuid,
-        enhancementRef: "",
-        actionRef: "insight::doctor",
-      };
+      return { ...base, rewardKind: first.kind, textValue: "", itemUuid: first.itemUuid };
     case "unlockEnhancement":
       return {
-        title: opt.title,
-        description: opt.description,
+        ...base,
         rewardKind: "unlockEnhancement",
         textValue: "",
-        amountValue: 1,
-        itemUuid: "",
-        enhancementRef: `${first.itemId ?? ""}::${first.itemName}::${first.enhancementIndex}`,
-        actionRef: "insight::doctor",
+        enhancementRef: `${first.targetActorUuid ?? ""}::${first.itemId ?? ""}::${first.itemName}::${first.enhancementIndex}`,
       };
     case "addActionPip":
       return {
-        title: opt.title,
-        description: opt.description,
+        ...base,
         rewardKind: "addActionPip",
         textValue: "",
-        amountValue: 1,
-        itemUuid: "",
-        enhancementRef: "",
         actionRef: `${first.attribute}::${first.action}`,
       };
+    case "unlockUpgrade":
+      return {
+        ...base,
+        rewardKind: "unlockUpgrade",
+        textValue: "",
+        upgradeRef: `${first.targetActorUuid}::${first.itemId}`,
+      };
+    case "unlockUpgradeImprovement":
+      return {
+        ...base,
+        rewardKind: "unlockUpgradeImprovement",
+        textValue: "",
+        improvementRef: `${first.targetActorUuid}::${first.itemId}::${first.tierIndex}`,
+      };
     case "customText":
-      return {
-        title: opt.title,
-        description: opt.description,
-        rewardKind: "customText",
-        textValue: first.text,
-        amountValue: 1,
-        itemUuid: "",
-        enhancementRef: "",
-        actionRef: "insight::doctor",
-      };
+      return { ...base, rewardKind: "customText", textValue: first.text };
     default:
-      return {
-        title: opt.title,
-        description: opt.description,
-        rewardKind: "customText",
-        textValue: opt.description || opt.title,
-        amountValue: 1,
-        itemUuid: "",
-        enhancementRef: "",
-        actionRef: "insight::doctor",
-      };
+      return base;
   }
 }
 
@@ -251,7 +428,7 @@ function buildGroupedAbilityOptions(
       ];
 
   const html = groups.filter(Boolean).join("");
-  return html || '<option value="">(No Abilities in World)</option>';
+  return html || '<option value="">(No Eligible Abilities)</option>';
 }
 
 function buildGroupedSkillOptions(
@@ -272,7 +449,7 @@ function buildGroupedSkillOptions(
   const html = [renderGroup("Skills", normal), renderGroup("Force Talents", force)]
     .filter(Boolean)
     .join("");
-  return html || '<option value="">(No Skills in World)</option>';
+  return html || '<option value="">(No Eligible Skills)</option>';
 }
 
 function buildActionPipOptions(selectedRef: string): string {
@@ -287,28 +464,93 @@ function buildActionPipOptions(selectedRef: string): string {
   }).join("");
 }
 
+function populateCatalogSelectsOnRow(rowEl: HTMLElement, catalogs: BuilderCatalogs): void {
+  const preferCrewFirst = catalogs.targetActor?.type === "crew";
+
+  const abSel = rowEl.querySelector<HTMLSelectElement>('[data-field="abilityUuid"]');
+  if (abSel) {
+    abSel.innerHTML = buildGroupedAbilityOptions(catalogs.abilities, abSel.value, preferCrewFirst);
+  }
+
+  const skSel = rowEl.querySelector<HTMLSelectElement>('[data-field="skillUuid"]');
+  if (skSel) {
+    skSel.innerHTML = buildGroupedSkillOptions(catalogs.skills, skSel.value);
+  }
+
+  const enhSel = rowEl.querySelector<HTMLSelectElement>('[data-field="enhancementRef"]');
+  if (enhSel) {
+    const prev = enhSel.value;
+    enhSel.innerHTML =
+      catalogs.enhancements
+        .map(
+          (e) =>
+            `<option value="${escapeHtml(e.ref)}" ${prev === e.ref ? "selected" : ""}>${escapeHtml(e.label)}</option>`,
+        )
+        .join("") || '<option value="">(No Locked Enhancements Found)</option>';
+  }
+
+  const upgSel = rowEl.querySelector<HTMLSelectElement>('[data-field="upgradeRef"]');
+  if (upgSel) {
+    const prev = upgSel.value;
+    upgSel.innerHTML =
+      catalogs.upgrades
+        .map(
+          (u) =>
+            `<option value="${escapeHtml(u.ref)}" ${prev === u.ref ? "selected" : ""}>${escapeHtml(u.label)}</option>`,
+        )
+        .join("") || '<option value="">(No Locked Upgrades Found)</option>';
+  }
+
+  const impSel = rowEl.querySelector<HTMLSelectElement>('[data-field="improvementRef"]');
+  if (impSel) {
+    const prev = impSel.value;
+    impSel.innerHTML =
+      catalogs.improvements
+        .map(
+          (t) =>
+            `<option value="${escapeHtml(t.ref)}" ${prev === t.ref ? "selected" : ""}>${escapeHtml(t.label)}</option>`,
+        )
+        .join("") || '<option value="">(No Locked Improvement Tiers Found)</option>';
+  }
+}
+
 function renderOptionRowHtml(
   row: OptionDraftRow,
   index: number,
-  abilities: readonly AbilityCatalogOption[],
-  skills: readonly SkillCatalogOption[],
-  enhancements: readonly EnhancementChoice[],
-  preferCrewFirst: boolean,
+  catalogs: BuilderCatalogs,
 ): string {
-  const abilityOpts = buildGroupedAbilityOptions(abilities, row.itemUuid, preferCrewFirst);
-  const skillOpts = buildGroupedSkillOptions(skills, row.itemUuid);
-  const enhOpts = enhancements
-    .map(
-      (e) =>
-        `<option value="${escapeHtml(e.ref)}" ${row.enhancementRef === e.ref ? "selected" : ""}>${escapeHtml(e.label)}</option>`,
-    )
-    .join("");
+  const preferCrewFirst = catalogs.targetActor?.type === "crew";
+  const abilityOpts = buildGroupedAbilityOptions(catalogs.abilities, row.itemUuid, preferCrewFirst);
+  const skillOpts = buildGroupedSkillOptions(catalogs.skills, row.itemUuid);
+  const enhOpts =
+    catalogs.enhancements
+      .map(
+        (e) =>
+          `<option value="${escapeHtml(e.ref)}" ${row.enhancementRef === e.ref ? "selected" : ""}>${escapeHtml(e.label)}</option>`,
+      )
+      .join("") || '<option value="">(No Locked Enhancements Found)</option>';
+  const upgOpts =
+    catalogs.upgrades
+      .map(
+        (u) =>
+          `<option value="${escapeHtml(u.ref)}" ${row.upgradeRef === u.ref ? "selected" : ""}>${escapeHtml(u.label)}</option>`,
+      )
+      .join("") || '<option value="">(No Locked Upgrades Found)</option>';
+  const impOpts =
+    catalogs.improvements
+      .map(
+        (t) =>
+          `<option value="${escapeHtml(t.ref)}" ${row.improvementRef === t.ref ? "selected" : ""}>${escapeHtml(t.label)}</option>`,
+      )
+      .join("") || '<option value="">(No Locked Improvement Tiers Found)</option>';
   const actionOpts = buildActionPipOptions(row.actionRef);
 
   const kindOptions: Array<{ key: BuilderRewardKind; label: string }> = [
     { key: "customText", label: "Custom Text / Narrative Reward" },
     { key: "addAbility", label: "Grant Ability / Force Power / Crew Ability" },
     { key: "unlockEnhancement", label: "Unlock Enhancement" },
+    { key: "unlockUpgrade", label: "Unlock Ship / Zone Upgrade" },
+    { key: "unlockUpgradeImprovement", label: "Unlock Upgrade Improvement Tier" },
     { key: "addActionPip", label: "+1 Action Pip" },
     { key: "addSkill", label: "Grant Skill / Force Talent" },
     { key: "addXp", label: "Add XP" },
@@ -322,8 +564,10 @@ function renderOptionRowHtml(
   const isAbility = row.rewardKind === "addAbility";
   const isSkill = row.rewardKind === "addSkill";
   const isEnh = row.rewardKind === "unlockEnhancement";
+  const isUpg = row.rewardKind === "unlockUpgrade";
+  const isImp = row.rewardKind === "unlockUpgradeImprovement";
   const isAction = row.rewardKind === "addActionPip";
-  const showFilter = isAbility || isSkill || isEnh;
+  const showFilter = isAbility || isSkill || isEnh || isUpg || isImp;
 
   return `
     <fieldset class="event-builder-option" data-opt-index="${index}">
@@ -359,7 +603,15 @@ function renderOptionRowHtml(
       </div>
       <div class="form-group event-builder-sub" data-for="unlockEnhancement" ${isEnh ? "" : "hidden"}>
         <label>Enhancement</label>
-        <select data-field="enhancementRef">${enhOpts || '<option value="">(No Enhancements Found)</option>'}</select>
+        <select data-field="enhancementRef">${enhOpts}</select>
+      </div>
+      <div class="form-group event-builder-sub" data-for="unlockUpgrade" ${isUpg ? "" : "hidden"}>
+        <label>Upgrade</label>
+        <select data-field="upgradeRef">${upgOpts}</select>
+      </div>
+      <div class="form-group event-builder-sub" data-for="unlockUpgradeImprovement" ${isImp ? "" : "hidden"}>
+        <label>Improvement Tier</label>
+        <select data-field="improvementRef">${impOpts}</select>
       </div>
       <div class="form-group event-builder-sub" data-for="addActionPip" ${isAction ? "" : "hidden"}>
         <label>Action</label>
@@ -382,12 +634,19 @@ function syncSubFieldVisibility(rowEl: HTMLElement): void {
   rowEl.querySelectorAll<HTMLElement>(".event-builder-sub").forEach((sub) => {
     const target = sub.dataset.for;
     const visible =
-      (target === "filter" && (kind === "addAbility" || kind === "addSkill" || kind === "unlockEnhancement")) ||
+      (target === "filter" &&
+        (kind === "addAbility" ||
+          kind === "addSkill" ||
+          kind === "unlockEnhancement" ||
+          kind === "unlockUpgrade" ||
+          kind === "unlockUpgradeImprovement")) ||
       (target === "customText" && kind === "customText") ||
       (target === "amount" && (kind === "addXp" || kind === "addStash" || kind === "addCoin")) ||
       (target === "addAbility" && kind === "addAbility") ||
       (target === "addSkill" && kind === "addSkill") ||
       (target === "unlockEnhancement" && kind === "unlockEnhancement") ||
+      (target === "unlockUpgrade" && kind === "unlockUpgrade") ||
+      (target === "unlockUpgradeImprovement" && kind === "unlockUpgradeImprovement") ||
       (target === "addActionPip" && kind === "addActionPip");
     sub.hidden = !visible;
   });
@@ -402,7 +661,11 @@ function applySelectFilter(rowEl: HTMLElement, query: string): void {
         ? "skillUuid"
         : kind === "unlockEnhancement"
           ? "enhancementRef"
-          : "";
+          : kind === "unlockUpgrade"
+            ? "upgradeRef"
+            : kind === "unlockUpgradeImprovement"
+              ? "improvementRef"
+              : "";
   if (!selectField) return;
   const selectEl = rowEl.querySelector<HTMLSelectElement>(`[data-field="${selectField}"]`);
   if (!selectEl) return;
@@ -428,10 +691,7 @@ function isDefaultOrBlankTitle(raw: string): boolean {
 
 function bindOptionRowEvents(
   container: HTMLElement,
-  abilities: readonly AbilityCatalogOption[],
-  skills: readonly SkillCatalogOption[],
-  enhancements: readonly EnhancementChoice[],
-  preferCrewFirst: boolean,
+  getCatalogs: () => BuilderCatalogs,
 ): void {
   container.querySelectorAll<HTMLElement>(".event-builder-option").forEach((rowEl) => {
     if (rowEl.dataset.bound === "true") return;
@@ -443,19 +703,28 @@ function bindOptionRowEvents(
 
     const autoFillTitleFromSelection = () => {
       if (!titleInput || !isDefaultOrBlankTitle(titleInput.value)) return;
+      const catalogs = getCatalogs();
       const kind = kindSelect?.value as BuilderRewardKind;
       if (kind === "addAbility") {
         const uuid = rowEl.querySelector<HTMLSelectElement>('[data-field="abilityUuid"]')?.value ?? "";
-        const ab = abilities.find((a) => a.uuid === uuid);
+        const ab = catalogs.abilities.find((a) => a.uuid === uuid);
         if (ab) titleInput.value = ab.name;
       } else if (kind === "addSkill") {
         const uuid = rowEl.querySelector<HTMLSelectElement>('[data-field="skillUuid"]')?.value ?? "";
-        const sk = skills.find((s) => s.uuid === uuid);
+        const sk = catalogs.skills.find((s) => s.uuid === uuid);
         if (sk) titleInput.value = sk.name;
       } else if (kind === "unlockEnhancement") {
         const ref = rowEl.querySelector<HTMLSelectElement>('[data-field="enhancementRef"]')?.value ?? "";
-        const enh = enhancements.find((e) => e.ref === ref);
+        const enh = catalogs.enhancements.find((e) => e.ref === ref);
         if (enh) titleInput.value = `${enh.itemName}: ${enh.enhancementLabel}`;
+      } else if (kind === "unlockUpgrade") {
+        const ref = rowEl.querySelector<HTMLSelectElement>('[data-field="upgradeRef"]')?.value ?? "";
+        const upg = catalogs.upgrades.find((u) => u.ref === ref);
+        if (upg) titleInput.value = `Unlock ${upg.itemName}`;
+      } else if (kind === "unlockUpgradeImprovement") {
+        const ref = rowEl.querySelector<HTMLSelectElement>('[data-field="improvementRef"]')?.value ?? "";
+        const imp = catalogs.improvements.find((t) => t.ref === ref);
+        if (imp) titleInput.value = `${imp.itemName} Tier ${imp.tierIndex + 1}`;
       } else if (kind === "addActionPip") {
         const ref = rowEl.querySelector<HTMLSelectElement>('[data-field="actionRef"]')?.value ?? "";
         const actKey = ref.split("::")[1] ?? "";
@@ -476,7 +745,14 @@ function bindOptionRowEvents(
       applySelectFilter(rowEl, filterInput.value);
     });
 
-    for (const field of ["abilityUuid", "skillUuid", "enhancementRef", "actionRef"]) {
+    for (const field of [
+      "abilityUuid",
+      "skillUuid",
+      "enhancementRef",
+      "upgradeRef",
+      "improvementRef",
+      "actionRef",
+    ]) {
       rowEl.querySelector<HTMLSelectElement>(`[data-field="${field}"]`)?.addEventListener("change", () => {
         if (titleInput && titleInput.dataset.autoManaged === "true") {
           titleInput.value = "";
@@ -516,12 +792,14 @@ function bindOptionRowEvents(
         itemUuid: "",
         enhancementRef: "",
         actionRef: "insight::doctor",
+        upgradeRef: "",
+        improvementRef: "",
       };
       container.insertAdjacentHTML(
         "beforeend",
-        renderOptionRowHtml(blank, nextIdx, abilities, skills, enhancements, preferCrewFirst),
+        renderOptionRowHtml(blank, nextIdx, getCatalogs()),
       );
-      bindOptionRowEvents(container, abilities, skills, enhancements, preferCrewFirst);
+      bindOptionRowEvents(container, getCatalogs);
     });
   }
 }
@@ -529,6 +807,9 @@ function bindOptionRowEvents(
 /**
  * Open a dynamic Foundry `DialogV2` modal to author a 1–N option `EventBlueprint`
  * for either an ad-hoc Character/Crew/GM Event or a Clock's `completionEvent`.
+ *
+ * Includes a Target Actor filter (PC / Crew / Zone / World) that scopes available Abilities,
+ * Skills, Ship/Zone Upgrades, Improvement tiers, and Enhancements dynamically.
  *
  * @param config - Dialog title, submit label, optional initial blueprint, optional target Actor, and clock delete toggle.
  * @returns Normalized `EventBlueprint`, or `null` if cancelled.
@@ -540,10 +821,11 @@ export async function openEventBuilderDialog(config: {
   readonly targetActor?: DisjunctusActor | null;
   readonly showDeleteClockOption?: boolean;
 }): Promise<EventBlueprint | null> {
-  const abilities = collectAbilityCatalog();
-  const skills = collectSkillCatalog();
-  const enhancements = collectEnhancementChoices(config.targetActor);
-  const preferCrewFirst = config.targetActor?.type === "crew";
+  const targetOptions = collectTargetActorOptions(config.targetActor);
+  let activeCatalogs = collectBuilderCatalogs(
+    config.targetActor ?? targetOptions[0]?.actor ?? null,
+  );
+  const initialTargetUuid = config.targetActor?.uuid ?? targetOptions[0]?.uuid ?? "";
 
   const init = config.initialBlueprint;
   const rows: OptionDraftRow[] =
@@ -556,14 +838,20 @@ export async function openEventBuilderDialog(config: {
             rewardKind: "customText",
             textValue: "",
             amountValue: 1,
-            itemUuid: abilities[0]?.uuid ?? "",
-            enhancementRef: enhancements[0]?.ref ?? "",
+            itemUuid: activeCatalogs.abilities[0]?.uuid ?? "",
+            enhancementRef: activeCatalogs.enhancements[0]?.ref ?? "",
             actionRef: "insight::doctor",
+            upgradeRef: activeCatalogs.upgrades[0]?.ref ?? "",
+            improvementRef: activeCatalogs.improvements[0]?.ref ?? "",
           },
         ];
 
-  const rowsHtml = rows
-    .map((r, i) => renderOptionRowHtml(r, i, abilities, skills, enhancements, preferCrewFirst))
+  const rowsHtml = rows.map((r, i) => renderOptionRowHtml(r, i, activeCatalogs)).join("");
+  const targetOptsHtml = targetOptions
+    .map(
+      (o) =>
+        `<option value="${escapeHtml(o.uuid)}" ${o.uuid === initialTargetUuid ? "selected" : ""}>${escapeHtml(o.label)}</option>`,
+    )
     .join("");
 
   const deleteClockHtml = config.showDeleteClockOption
@@ -575,6 +863,10 @@ export async function openEventBuilderDialog(config: {
 
   const content = `
     <form class="disjunctus-roll-dialog event-builder-form">
+      <div class="form-group">
+        <label>Filter Rewards For Target</label>
+        <select name="targetActorUuid">${targetOptsHtml}</select>
+      </div>
       <div class="form-group">
         <label>Event Title</label>
         <input type="text" name="eventTitle" value="${escapeHtml(init?.title ?? "")}" placeholder="e.g., Force Breakthrough" />
@@ -598,8 +890,18 @@ export async function openEventBuilderDialog(config: {
     content,
     render: (_event, dialog) => {
       const wrap = dialog.element.querySelector<HTMLElement>(".event-builder-options-wrap");
+      const targetSel = dialog.element.querySelector<HTMLSelectElement>('[name="targetActorUuid"]');
+      if (targetSel && wrap) {
+        targetSel.addEventListener("change", () => {
+          const pickedOpt = targetOptions.find((o) => o.uuid === targetSel.value);
+          activeCatalogs = collectBuilderCatalogs(pickedOpt?.actor ?? null);
+          wrap.querySelectorAll<HTMLElement>(".event-builder-option").forEach((rowEl) => {
+            populateCatalogSelectsOnRow(rowEl, activeCatalogs);
+          });
+        });
+      }
       if (wrap) {
-        bindOptionRowEvents(wrap, abilities, skills, enhancements, preferCrewFirst);
+        bindOptionRowEvents(wrap, () => activeCatalogs);
       }
     },
     buttons: [
@@ -616,9 +918,8 @@ export async function openEventBuilderDialog(config: {
           );
 
           const options: EventOption[] = optionEls.map((el, idx) => {
-            const rawTitle =
+            let optTitle =
               el.querySelector<HTMLInputElement>('[data-field="optTitle"]')?.value.trim() ?? "";
-            let optTitle = rawTitle;
             let optDesc =
               el.querySelector<HTMLInputElement>('[data-field="optDesc"]')?.value.trim() ?? "";
             const rewardKind =
@@ -653,7 +954,7 @@ export async function openEventBuilderDialog(config: {
             } else if (rewardKind === "addAbility") {
               const uuid =
                 el.querySelector<HTMLSelectElement>('[data-field="abilityUuid"]')?.value ?? "";
-              const ab = abilities.find((a) => a.uuid === uuid);
+              const ab = activeCatalogs.abilities.find((a) => a.uuid === uuid);
               if (ab) {
                 if (isDefaultOrBlankTitle(optTitle)) optTitle = ab.name;
                 if (!optDesc && ab.summary) optDesc = ab.summary;
@@ -671,7 +972,7 @@ export async function openEventBuilderDialog(config: {
             } else if (rewardKind === "addSkill") {
               const uuid =
                 el.querySelector<HTMLSelectElement>('[data-field="skillUuid"]')?.value ?? "";
-              const sk = skills.find((s) => s.uuid === uuid);
+              const sk = activeCatalogs.skills.find((s) => s.uuid === uuid);
               if (sk) {
                 if (isDefaultOrBlankTitle(optTitle)) optTitle = sk.name;
                 if (!optDesc && sk.summary) optDesc = sk.summary;
@@ -686,7 +987,7 @@ export async function openEventBuilderDialog(config: {
             } else if (rewardKind === "unlockEnhancement") {
               const ref =
                 el.querySelector<HTMLSelectElement>('[data-field="enhancementRef"]')?.value ?? "";
-              const enh = enhancements.find((e) => e.ref === ref);
+              const enh = activeCatalogs.enhancements.find((e) => e.ref === ref);
               if (enh) {
                 if (isDefaultOrBlankTitle(optTitle)) {
                   optTitle = `${enh.itemName}: ${enh.enhancementLabel}`;
@@ -694,12 +995,44 @@ export async function openEventBuilderDialog(config: {
                 if (!optDesc && enh.enhancementEffect) optDesc = enh.enhancementEffect;
                 rewards.push({
                   kind: "unlockEnhancement",
+                  ...(enh.targetActorUuid ? { targetActorUuid: enh.targetActorUuid } : {}),
                   ...(enh.itemId ? { itemId: enh.itemId } : {}),
                   itemName: enh.itemName,
                   enhancementIndex: enh.enhancementIndex,
                   enhancementLabel: enh.enhancementLabel,
                   enhancementEffect: enh.enhancementEffect,
                   targetItemType: enh.itemType,
+                });
+              }
+            } else if (rewardKind === "unlockUpgrade") {
+              const ref =
+                el.querySelector<HTMLSelectElement>('[data-field="upgradeRef"]')?.value ?? "";
+              const upg = activeCatalogs.upgrades.find((u) => u.ref === ref);
+              if (upg) {
+                if (isDefaultOrBlankTitle(optTitle)) optTitle = `Unlock ${upg.itemName}`;
+                rewards.push({
+                  kind: "unlockUpgrade",
+                  targetActorUuid: upg.actorUuid,
+                  itemId: upg.itemId,
+                  itemName: upg.itemName,
+                  triggerOptionsEvent: true,
+                });
+              }
+            } else if (rewardKind === "unlockUpgradeImprovement") {
+              const ref =
+                el.querySelector<HTMLSelectElement>('[data-field="improvementRef"]')?.value ?? "";
+              const imp = activeCatalogs.improvements.find((t) => t.ref === ref);
+              if (imp) {
+                if (isDefaultOrBlankTitle(optTitle)) {
+                  optTitle = `${imp.itemName} (Tier ${imp.tierIndex + 1})`;
+                }
+                rewards.push({
+                  kind: "unlockUpgradeImprovement",
+                  targetActorUuid: imp.actorUuid,
+                  itemId: imp.itemId,
+                  itemName: imp.itemName,
+                  tierIndex: imp.tierIndex,
+                  triggerOptionsEvent: true,
                 });
               }
             } else if (rewardKind === "addActionPip") {

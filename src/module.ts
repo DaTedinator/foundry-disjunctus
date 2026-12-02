@@ -13,6 +13,7 @@ import { SkillData } from "./data/item/skill.js";
 import { UpgradeData } from "./data/item/upgrade.js";
 import { DisjunctusActor } from "./documents/actor.js";
 import { ensureLinkedActorTokens } from "./documents/actor-links.js";
+import { triggerBreakTemptationEvent } from "./documents/events.js";
 import { registerGmQueries } from "./documents/gm-queries.js";
 import {
   unlinkNpcFromFaction,
@@ -28,7 +29,6 @@ import {
   BaseDisjunctusActorSheet,
   DISJUNCTUS_PARTIAL_TEMPLATES,
 } from "./sheets/base-actor-sheet.js";
-import { openAddTraumaDialog } from "./sheets/character-dialogs.js";
 import { CharacterSheet } from "./sheets/character-sheet.js";
 import { ClockSheet } from "./sheets/clock-sheet.js";
 import { ClocksSidebarTab } from "./sheets/clocks-tab.js";
@@ -788,9 +788,8 @@ Hooks.on("renderChatMessageHTML", (message: unknown, html: unknown) => {
       if (!uuid) return;
       const actor = (await fromUuid(uuid)) as DisjunctusActor | null;
       if (actor?.isOwner) {
-        await actor.exitTemptationWithTrauma();
         traumaBtn.disabled = true;
-        void openAddTraumaDialog(actor);
+        await triggerBreakTemptationEvent(actor);
       }
     });
   }

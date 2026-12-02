@@ -1,4 +1,5 @@
 import {
+  ATTRIBUTE_ACTIONS,
   ATTRIBUTE_KEYS,
   SYSTEM_ID,
   matchesActorRef,
@@ -8,11 +9,20 @@ import { recordLogNote } from "../logging/change-log.js";
 import { getGmPendingEvents, setGmPendingEvents } from "../logging/settings.js";
 import { getTotalClockCapacity } from "../logic/clocks.js";
 import {
+  buildBreakTemptationEventBlueprint,
+  buildEnterTemptationEventBlueprint,
+  buildFinalActualizationEventBlueprint,
+  buildOverindulgeEventBlueprint,
+  buildTraumaEventBlueprint,
+  buildUpgradeOptionsEventBlueprint,
+} from "../logic/event-builders.js";
+import {
   appendPendingEvent,
   describeEventReward,
   normalizeEventBlueprint,
   normalizePendingEvent,
   pickRandomCrewDecider,
+  prependPendingEvent,
   removePendingEvent,
   resolveClockCompletionRecipient,
   setEventDecider,
@@ -21,7 +31,9 @@ import {
   type EventOption,
   type EventReward,
   type PendingEvent,
+  type PendingEventKind,
 } from "../logic/events.js";
+import { capitalizeLabel } from "../logic/text.js";
 import {
   generateCategoryDrawEvent,
   generateLevelUpEvent,
@@ -31,11 +43,17 @@ import {
   type LevelUpSkillSnapshot,
 } from "../logic/level-up.js";
 import {
+  completeClassDropSetup,
+  completeHeritageDropSetup,
+} from "../sheets/character-drops.js";
+import { EventWindow } from "../sheets/event-window.js";
+import {
   getAbilitySystem,
   getAdvancementSystem,
   getCharacterSystem,
   getClockSystem,
   getCrewSystem,
+  getHeritageSystem,
   getNpcSystem,
   getSkillSystem,
   getUpgradeSystem,
@@ -198,19 +216,277 @@ function getActorPendingEvents(actor: Actor): PendingEvent[] {
  * Queue a `PendingEvent` onto a Character or Crew Actor's `system.pendingEvents`.
  *
  * @param actor - Recipient `character` or `crew` Actor.
- * @param event - Pending event to append.
+ * @param event - Pending event to append or prepend.
+ * @param prepend - When `true`, inserts at index `0` so the open `EventWindow` shows it next.
  */
 export async function pushPendingEventToActor(
   actor: DisjunctusActor,
   event: PendingEvent,
+  prepend = false,
 ): Promise<void> {
   if (actor.type !== "character" && actor.type !== "crew") return;
   const current = getActorPendingEvents(actor);
-  const next = appendPendingEvent(current, {
-    ...event,
-    targetActorUuid: actor.uuid,
-  });
+  const stamped = { ...event, targetActorUuid: actor.uuid };
+  const next = prepend
+    ? prependPendingEvent(current, stamped)
+    : appendPendingEvent(current, stamped);
   await actor.update({ "system.pendingEvents": next });
+}
+
+/**
+ * Instantiate an `EventBlueprint` into a `PendingEvent` and queue it onto `actor`.
+ *
+ * @param actor - Recipient `character` or `crew` Actor.
+ * @param blueprint - Normalized Event definition.
+ * @param kind - Event kind (`"ad-hoc"`, `"clock-complete"`, or `"level-up"`).
+ * @param options - Optional prefix / prepend / sourceClockUuid metadata.
+ * @returns Newly created `PendingEvent`, or `null` if invalid.
+ */
+export async function queueBlueprintEventToActor(
+  actor: DisjunctusActor,
+  blueprint: EventBlueprint,
+  kind: PendingEventKind = "ad-hoc",
+  options?: {
+    readonly idPrefix?: string;
+    readonly sourceClockUuid?: string;
+    readonly prepend?: boolean;
+    readonly openWindow?: boolean;
+  },
+): Promise<PendingEvent | null> {
+  const event = normalizePendingEvent({
+    ...blueprint,
+    id: makeEventId(options?.idPrefix ?? "evt"),
+    kind,
+    createdAt: Date.now(),
+    ...(options?.sourceClockUuid ? { sourceClockUuid: options.sourceClockUuid } : {}),
+  });
+  if (!event) return null;
+  await pushPendingEventToActor(actor, event, options?.prepend === true);
+  if (options?.openWindow && actor.isOwner) {
+    await EventWindow.openForActor(actor, event.id);
+  }
+  return event;
+}
+
+/**
+ * Queue a mandatory **Suffer Trauma** Event onto a Character Actor when Stress overflows or maxes.
+ *
+ * @param actor - Character Actor taking Trauma.
+ * @param reason - Short trigger reason shown in the header pill.
+ * @param exitTemptation - Whether confirming should also clear Temptation & Stress.
+ */
+export async function queueTraumaEvent(
+  actor: DisjunctusActor,
+  reason: string,
+  exitTemptation = false,
+): Promise<PendingEvent | null> {
+  if (actor.type !== "character") return null;
+  const existing = getCharacterSystem(actor).trauma.conditions;
+  const blueprint = buildTraumaEventBlueprint({
+    actorName: actor.name,
+    existingConditions: existing,
+    reason,
+    exitTemptation,
+  });
+  return queueBlueprintEventToActor(actor, blueprint, "ad-hoc", {
+    idPrefix: "trauma",
+    openWindow: true,
+  });
+}
+
+/**
+ * Queue an **Entered Temptation** notice event when a Force-sensitive Character hits max Stress.
+ *
+ * @param actor - Character Actor entering Temptation.
+ */
+export async function queueEnterTemptationEvent(
+  actor: DisjunctusActor,
+): Promise<PendingEvent | null> {
+  if (actor.type !== "character") return null;
+  const blueprint = buildEnterTemptationEventBlueprint(actor.name);
+  return queueBlueprintEventToActor(actor, blueprint, "ad-hoc", {
+    idPrefix: "tempt",
+    openWindow: true,
+  });
+}
+
+function collectBreakTemptationInputs(actor: DisjunctusActor): {
+  readonly heritageItem: Item | null;
+  readonly alignment: "light" | "dark" | "gray";
+  readonly tenets: ReturnType<typeof getHeritageSystem>["tenets"];
+  readonly unreclaimedAttributes: Array<{ readonly key: AttributeKey; readonly displayName: string }>;
+  readonly forcePipActions: Array<{ readonly value: string; readonly label: string }>;
+} | null {
+  const heritage = actor.items.contents.find((i) => i.type === "heritage") ?? null;
+  if (!heritage) return null;
+  const heritageSys = getHeritageSystem(heritage);
+  const charSys = getCharacterSystem(actor);
+  const maxForcePips = actor.derived?.actionCaps.maxForcePips ?? (charSys.actualized ? 2 : 1);
+
+  const unreclaimedAttributes = ATTRIBUTE_KEYS.filter((k) => !charSys.attributes[k].reclaimed).map(
+    (k) => ({
+      key: k,
+      displayName: actor.derived?.attributes[k]?.displayName ?? capitalizeLabel(k),
+    }),
+  );
+
+  const forcePipActions: Array<{ readonly value: string; readonly label: string }> = [];
+  for (const attrKey of ATTRIBUTE_KEYS) {
+    const attrLabel = actor.derived?.attributes[attrKey]?.displayName ?? capitalizeLabel(attrKey);
+    for (const actKey of ATTRIBUTE_ACTIONS[attrKey]) {
+      const act = charSys.attributes[attrKey].actions[actKey];
+      if (!act?.visible) continue;
+      if (act.forcePips < maxForcePips) {
+        forcePipActions.push({
+          value: `${attrKey}::${actKey}`,
+          label: `${capitalizeLabel(actKey)} (${attrLabel}, ${act.forcePips}/${maxForcePips})`,
+        });
+      }
+    }
+  }
+
+  return {
+    heritageItem: heritage,
+    alignment: heritageSys.alignment,
+    tenets: heritageSys.tenets,
+    unreclaimedAttributes,
+    forcePipActions,
+  };
+}
+
+/**
+ * Trigger either a single-Tenet ReX Event (`singleTenetIndex` provided) or a unified
+ * **Break Temptation** Event offering intact Tenets + "Take a Trauma Instead".
+ * Falls back directly to `queueTraumaEvent` if no intact Tenets remain.
+ *
+ * @param actor - Character Actor ReXing a Tenet or exiting Temptation.
+ * @param singleTenetIndex - Optional specific Tenet index (`0..2`) clicked on the Details tab.
+ */
+export async function triggerBreakTemptationEvent(
+  actor: DisjunctusActor,
+  singleTenetIndex?: number,
+): Promise<PendingEvent | null> {
+  if (actor.type !== "character") return null;
+  const charSys = getCharacterSystem(actor);
+  const ctx = collectBreakTemptationInputs(actor);
+
+  if (
+    !ctx ||
+    (singleTenetIndex === undefined && !ctx.tenets.some((t) => t.status === "intact")) ||
+    (singleTenetIndex !== undefined && !ctx.tenets[singleTenetIndex])
+  ) {
+    return queueTraumaEvent(actor, "Break Temptation", true);
+  }
+
+  const blueprint = buildBreakTemptationEventBlueprint({
+    actorName: actor.name,
+    heritageItemId: ctx.heritageItem!.id,
+    alignment: ctx.alignment,
+    tenets: ctx.tenets,
+    unreclaimedAttributes: ctx.unreclaimedAttributes,
+    forcePipActions: ctx.forcePipActions,
+    existingTraumas: charSys.trauma.conditions,
+    ...(singleTenetIndex !== undefined ? { singleTenetIndex } : {}),
+  });
+
+  return queueBlueprintEventToActor(actor, blueprint, "ad-hoc", {
+    idPrefix: "rex",
+    openWindow: true,
+  });
+}
+
+/**
+ * Queue an **Overindulged!** Event onto `actor` when Indulge Vice triggers Overindulgence.
+ *
+ * @param actor - Character Actor who overindulged.
+ * @param currentStress - Character's Stress immediately before Indulge Vice.
+ * @param wasTempted - Whether the Character was Tempted before Indulge Vice.
+ */
+export async function triggerOverindulgeEvent(
+  actor: DisjunctusActor,
+  currentStress: number,
+  wasTempted: boolean,
+): Promise<PendingEvent | null> {
+  if (actor.type !== "character") return null;
+  const blueprint = buildOverindulgeEventBlueprint({
+    actorName: actor.name,
+    currentStress,
+    wasTempted,
+  });
+  return queueBlueprintEventToActor(actor, blueprint, "ad-hoc", {
+    idPrefix: "over",
+    openWindow: true,
+  });
+}
+
+/**
+ * Trigger an Upgrade Options selection event if a newly unlocked Ship/Zone Upgrade
+ * (or multi-option Improvement tier) has 2+ options and none selected yet.
+ * Queues on the owning Crew Actor when owned by Crew/Zone-linked Crew, else GM inbox.
+ *
+ * @param ownerActor - Actor owning the embedded `upgrade` Item (`crew` or `zone`).
+ * @param upgradeItem - Embedded `upgrade` Item document.
+ * @param tierIndex - Optional Improvement tier index (`undefined` checks base options).
+ */
+export async function triggerUpgradeOptionsIfNeeded(
+  ownerActor: Actor,
+  upgradeItem: Item,
+  tierIndex?: number,
+): Promise<void> {
+  if (upgradeItem.type !== "upgrade") return;
+  const upgSys = getUpgradeSystem(upgradeItem);
+
+  const options =
+    tierIndex !== undefined
+      ? (upgSys.improvements[tierIndex]?.options ?? [])
+      : upgSys.selectedOption < 0
+        ? upgSys.options
+        : [];
+  if (options.length < 2) return;
+
+  const blueprint = buildUpgradeOptionsEventBlueprint({
+    targetActorUuid: ownerActor.uuid,
+    upgradeItemId: upgradeItem.id,
+    upgradeName: upgradeItem.name,
+    options,
+    ...(tierIndex !== undefined ? { tierIndex } : {}),
+  });
+
+  if (ownerActor.type === "crew") {
+    await queueBlueprintEventToActor(ownerActor as DisjunctusActor, blueprint, "ad-hoc", {
+      idPrefix: "upg",
+      openWindow: true,
+    });
+    return;
+  }
+
+  if (ownerActor.type === "zone") {
+    const linkedCrews = game.actors.contents.filter(
+      (a) =>
+        a.type === "crew" &&
+        getCrewSystem(a).zones.some((zRef) => matchesActorRef(zRef, ownerActor)),
+    );
+    if (linkedCrews.length === 1 && (linkedCrews[0]!.isOwner || game.user?.isGM === true)) {
+      await queueBlueprintEventToActor(linkedCrews[0] as DisjunctusActor, blueprint, "ad-hoc", {
+        idPrefix: "upg",
+        openWindow: true,
+      });
+      return;
+    }
+  }
+
+  if (game.user?.isGM === true) {
+    const ev = normalizePendingEvent({
+      ...blueprint,
+      id: makeEventId("upg"),
+      kind: "ad-hoc",
+      createdAt: Date.now(),
+    });
+    if (ev) {
+      await pushPendingEventToGm(ev);
+      await EventWindow.openForGm(ev.id);
+    }
+  }
 }
 
 /**
@@ -292,11 +568,50 @@ async function resolveWorldItemByUuidOrName(
   );
 }
 
+async function resolveTargetActorDoc(
+  fallbackActor: DisjunctusActor,
+  targetActorUuid?: string,
+): Promise<Actor> {
+  const trimmed = targetActorUuid?.trim() ?? "";
+  if (!trimmed || trimmed === fallbackActor.uuid) return fallbackActor;
+  const found =
+    game.actors.contents.find((a) => matchesActorRef(trimmed, a)) ??
+    (await fromUuid(trimmed));
+  if (!found || !("items" in found)) {
+    throw new Error(`Could not find target actor (${trimmed}) for Event reward.`);
+  }
+  if (!found.isOwner && game.user?.isGM !== true) {
+    throw new Error(`Permission required on "${found.name}" to apply Event reward.`);
+  }
+  return found;
+}
+
+async function resolveWorldAnyItem(ref: string, expectedType?: string): Promise<Item | null> {
+  const trimmed = ref.trim();
+  if (!trimmed) return null;
+  if (trimmed.includes(".")) {
+    const byUuid = await fromUuid(trimmed);
+    if (byUuid && "toObject" in byUuid && (!expectedType || byUuid.type === expectedType)) {
+      return byUuid;
+    }
+  }
+  const needle = trimmed.toLowerCase();
+  return (
+    game.items.contents.find(
+      (i) =>
+        (!expectedType || i.type === expectedType) &&
+        (i.uuid === trimmed || i.id === trimmed || i.name.trim().toLowerCase() === needle),
+    ) ?? null
+  );
+}
+
 async function executeSingleReward(
   actor: DisjunctusActor,
   reward: EventReward,
-  chosenActionKey?: string,
+  inputValues: Readonly<Record<string, string>>,
+  followUpsOut: EventBlueprint[],
 ): Promise<string> {
+  const chosenActionKey = inputValues.actionKey || undefined;
   switch (reward.kind) {
     case "addAbility": {
       const worldDoc = await resolveWorldItemByUuidOrName(reward.itemUuid, reward.itemName, "ability");
@@ -356,9 +671,10 @@ async function executeSingleReward(
     }
 
     case "unlockEnhancement": {
+      const targetDoc = await resolveTargetActorDoc(actor, reward.targetActorUuid);
       const targetItem =
-        (reward.itemId ? actor.items.get(reward.itemId) : undefined) ??
-        actor.items.contents.find(
+        (reward.itemId ? targetDoc.items.get(reward.itemId) : undefined) ??
+        targetDoc.items.contents.find(
           (i) => i.name.trim().toLowerCase() === reward.itemName.trim().toLowerCase(),
         );
       if (targetItem) {
@@ -493,26 +809,275 @@ async function executeSingleReward(
 
     case "customText":
       return reward.text;
+
+    case "noop": {
+      const note = reward.noteInputName ? inputValues[reward.noteInputName]?.trim() : "";
+      const base = reward.logMessage ?? "Confirmed";
+      return note ? `${base}: ${note}` : base;
+    }
+
+    case "takeTrauma": {
+      if (actor.type !== "character") return describeEventReward(reward);
+      const condition =
+        (reward.inputName ? inputValues[reward.inputName] : undefined)?.trim() ||
+        reward.condition?.trim() ||
+        "";
+      if (!condition) {
+        throw new Error("Please select or enter a Trauma condition.");
+      }
+      const current = getCharacterSystem(actor).trauma.conditions;
+      const alreadyHas = current.some((c) => c.toLowerCase() === condition.toLowerCase());
+      const nextConditions = alreadyHas ? [...current] : [...current, condition];
+      const updates: Record<string, unknown> = {
+        "system.trauma.conditions": nextConditions,
+        "system.stress.value": 0,
+      };
+      if (reward.exitTemptation) {
+        updates["system.tempted"] = false;
+      }
+      await actor.update(updates);
+      return `Gained Trauma: ${condition}`;
+    }
+
+    case "rexTenet": {
+      if (actor.type !== "character") return describeEventReward(reward);
+      const heritage =
+        actor.items.get(reward.heritageItemId) ??
+        actor.items.contents.find((i) => i.type === "heritage");
+      if (!heritage) {
+        throw new Error("Cannot ReX Tenet: no Heritage item embedded on character.");
+      }
+      const heritageSys = getHeritageSystem(heritage);
+      const tenet = heritageSys.tenets[reward.tenetIndex];
+      if (!tenet) {
+        throw new Error(`Invalid Tenet index #${reward.tenetIndex + 1}.`);
+      }
+
+      const rawText = reward.textInputName ? inputValues[reward.textInputName]?.trim() : "";
+      const nextText = rawText || tenet.current;
+      const nextStatus =
+        heritageSys.alignment === "light"
+          ? "reinterpreted"
+          : heritageSys.alignment === "dark"
+            ? "rejected"
+            : "replaced";
+      const nextTenets = heritageSys.tenets.map((t, i) =>
+        i === reward.tenetIndex ? { ...t, current: nextText, status: nextStatus } : t,
+      );
+      await heritage.update({ "system.tenets": nextTenets });
+
+      const actorUpdates: Record<string, unknown> = {
+        "system.tempted": false,
+        "system.stress.value": 0,
+      };
+      const reclaimRaw = reward.reclaimInputName ? inputValues[reward.reclaimInputName] : "";
+      if (
+        reclaimRaw &&
+        ATTRIBUTE_KEYS.includes(reclaimRaw as AttributeKey)
+      ) {
+        actorUpdates[`system.attributes.${reclaimRaw}.reclaimed`] = true;
+      }
+
+      const charSys = getCharacterSystem(actor);
+      const forcePipRaw = reward.forcePipInputName ? inputValues[reward.forcePipInputName] : "";
+      if (forcePipRaw && forcePipRaw !== "none" && forcePipRaw.includes("::")) {
+        const [attrPart, actPart] = forcePipRaw.split("::");
+        if (attrPart && actPart && ATTRIBUTE_KEYS.includes(attrPart as AttributeKey)) {
+          const attrKey = attrPart as AttributeKey;
+          const curForce = charSys.attributes[attrKey].actions[actPart]?.forcePips ?? 0;
+          const cap = actor.derived?.actionCaps.maxForcePips ?? (charSys.actualized ? 2 : 1);
+          if (curForce < cap) {
+            actorUpdates[`system.attributes.${attrKey}.actions.${actPart}.forcePips`] =
+              curForce + 1;
+            actorUpdates[`system.attributes.${attrKey}.actions.${actPart}.visible`] = true;
+          }
+        }
+      }
+
+      await actor.update(actorUpdates);
+
+      // Check if all 3 Tenets are now actualized (non-intact) -> chain Final Actualization Event!
+      if (
+        nextTenets.length >= 3 &&
+        nextTenets.every((t) => t.status !== "intact") &&
+        !charSys.actualized
+      ) {
+        const fulfilmentRef = heritageSys.fulfilmentAbility.trim();
+        const fulfilmentDoc = fulfilmentRef ? await resolveWorldAnyItem(fulfilmentRef, "ability") : null;
+        followUpsOut.push(
+          buildFinalActualizationEventBlueprint({
+            actorName: actor.name,
+            heritageName: heritage.name,
+            heritageItemId: heritage.id,
+            fulfilmentAbilityRef: fulfilmentRef,
+            fulfilmentAbilityName: fulfilmentDoc?.name ?? fulfilmentRef,
+            fulfilmentAbilitySummary: fulfilmentDoc ? getAbilitySystem(fulfilmentDoc).summary : "",
+          }),
+        );
+      }
+
+      return `ReX'd Tenet #${reward.tenetIndex + 1}`;
+    }
+
+    case "actualize": {
+      if (actor.type !== "character") return describeEventReward(reward);
+      await actor.update({
+        "system.actualized": true,
+        "system.tempted": false,
+      });
+
+      const heritage =
+        (reward.heritageItemId ? actor.items.get(reward.heritageItemId) : undefined) ??
+        actor.items.contents.find((i) => i.type === "heritage");
+      const ref =
+        reward.fulfilmentAbilityRef?.trim() ||
+        (heritage ? getHeritageSystem(heritage).fulfilmentAbility.trim() : "");
+      if (ref) {
+        const abDoc = await resolveWorldAnyItem(ref, "ability");
+        const targetName = abDoc?.name ?? (reward.fulfilmentAbilityName?.trim() || ref);
+        const alreadyOwned = actor.items.contents.some(
+          (i) => i.type === "ability" && i.name.trim().toLowerCase() === targetName.toLowerCase(),
+        );
+        if (abDoc && !alreadyOwned) {
+          await actor.createEmbeddedDocuments("Item", [abDoc.toObject()]);
+        }
+        return `Fully Actualized (+${targetName})`;
+      }
+      return "Fully Actualized";
+    }
+
+    case "unlockUpgrade": {
+      const targetDoc = await resolveTargetActorDoc(actor, reward.targetActorUuid);
+      const item =
+        targetDoc.items.get(reward.itemId) ??
+        targetDoc.items.contents.find(
+          (i) => i.type === "upgrade" && i.name.trim().toLowerCase() === reward.itemName.trim().toLowerCase(),
+        );
+      if (!item || item.type !== "upgrade") {
+        throw new Error(`Upgrade "${reward.itemName}" not found on ${targetDoc.name}.`);
+      }
+      await item.update({ "system.unlocked": true });
+      const upgSys = getUpgradeSystem(item);
+      if (
+        reward.triggerOptionsEvent !== false &&
+        upgSys.options.length >= 2 &&
+        upgSys.selectedOption < 0
+      ) {
+        followUpsOut.push(
+          buildUpgradeOptionsEventBlueprint({
+            targetActorUuid: targetDoc.uuid,
+            upgradeItemId: item.id,
+            upgradeName: item.name,
+            options: upgSys.options,
+          }),
+        );
+      }
+      return `Unlocked Upgrade: ${item.name}`;
+    }
+
+    case "selectUpgradeOption": {
+      const targetDoc = await resolveTargetActorDoc(actor, reward.targetActorUuid);
+      const item = targetDoc.items.get(reward.itemId);
+      if (!item || item.type !== "upgrade") {
+        throw new Error(`Upgrade "${reward.itemName}" not found on ${targetDoc.name}.`);
+      }
+      await item.update({
+        "system.unlocked": true,
+        "system.selectedOption": reward.optionIndex,
+      });
+      return `${item.name}: selected ${reward.optionLabel}`;
+    }
+
+    case "unlockUpgradeImprovement": {
+      const targetDoc = await resolveTargetActorDoc(actor, reward.targetActorUuid);
+      const item = targetDoc.items.get(reward.itemId);
+      if (!item || item.type !== "upgrade") {
+        throw new Error(`Upgrade "${reward.itemName}" not found on ${targetDoc.name}.`);
+      }
+      const improvements = getUpgradeSystem(item).improvements;
+      const tier = improvements[reward.tierIndex];
+      if (!tier) {
+        throw new Error(`Improvement Tier ${reward.tierIndex + 1} not found on ${item.name}.`);
+      }
+      const updated = improvements.map((t, idx) =>
+        idx === reward.tierIndex
+          ? {
+              ...t,
+              unlocked: true,
+              ...(reward.selectedOption !== undefined
+                ? { selectedOption: reward.selectedOption }
+                : {}),
+            }
+          : t,
+      );
+      await item.update({ "system.improvements": updated });
+      if (
+        reward.selectedOption === undefined &&
+        reward.triggerOptionsEvent !== false &&
+        tier.options.length >= 2
+      ) {
+        followUpsOut.push(
+          buildUpgradeOptionsEventBlueprint({
+            targetActorUuid: targetDoc.uuid,
+            upgradeItemId: item.id,
+            upgradeName: item.name,
+            options: tier.options,
+            tierIndex: reward.tierIndex,
+          }),
+        );
+      }
+      return `Unlocked Tier ${reward.tierIndex + 1} on ${item.name}`;
+    }
+
+    case "applyClassSetup": {
+      if (actor.type !== "character") return describeEventReward(reward);
+      const classDoc = await resolveWorldAnyItem(reward.classItemUuid, "class");
+      if (!classDoc) {
+        throw new Error(`Class "${reward.classItemName}" could not be found.`);
+      }
+      const abilityRef = reward.abilityInputName
+        ? (inputValues[reward.abilityInputName]?.trim() || null)
+        : null;
+      await completeClassDropSetup(actor, classDoc, reward.kitIndex, abilityRef);
+      return `Completed Class Setup: ${classDoc.name}`;
+    }
+
+    case "applyHeritageSetup": {
+      if (actor.type !== "character") return describeEventReward(reward);
+      const heritageDoc = await resolveWorldAnyItem(reward.heritageItemUuid, "heritage");
+      if (!heritageDoc) {
+        throw new Error(`Heritage "${reward.heritageItemName}" could not be found.`);
+      }
+      await completeHeritageDropSetup(actor, heritageDoc, reward.powerRef || null);
+      return `Completed Heritage Setup: ${heritageDoc.name}`;
+    }
   }
 }
 
 /**
  * Apply the selected option (and any automatic `bonusGrants`) of a `PendingEvent`,
  * remove it from the recipient's queue (decrementing `pendingDraws` for level-ups),
- * and post a chat summary note.
+ * prepend any chained follow-up events, clean up any triggering clock, and post a chat note.
  *
  * @param target - Recipient `character`/`crew` Actor, or `"gm"` for the GM inbox.
  * @param eventId - Target event ID.
  * @param optionId - Chosen `EventOption.id`.
- * @param chosenActionKey - Selected Action key when the option includes `chooseFirstActionPip`.
- * @returns `true` if applied, `false` if missing or disabled.
+ * @param inputValuesOrActionKey - Card input map `{ fieldName: value }` (or legacy single `chosenActionKey`).
+ * @returns `true` if applied, `false` if missing, invalid input, or disabled.
  */
 export async function applyEventOption(
   target: DisjunctusActor | "gm",
   eventId: string,
   optionId: string,
-  chosenActionKey?: string,
+  inputValuesOrActionKey?: Readonly<Record<string, string>> | string,
 ): Promise<boolean> {
+  const inputValues: Record<string, string> =
+    typeof inputValuesOrActionKey === "string"
+      ? inputValuesOrActionKey
+        ? { actionKey: inputValuesOrActionKey }
+        : {}
+      : { ...(inputValuesOrActionKey ?? {}) };
+
   const queue = target === "gm" ? getGmPendingEvents() : getActorPendingEvents(target);
   const event = queue.find((e) => e.id === eventId);
   if (!event) return false;
@@ -530,7 +1095,17 @@ export async function applyEventOption(
     for (const reward of rewardsToApply) {
       summaries.push(describeEventReward(reward));
     }
-    await setGmPendingEvents(removePendingEvent(queue, eventId));
+    let nextGmQueue = removePendingEvent(queue, eventId);
+    if (option.followUpEvent) {
+      const followEv = normalizePendingEvent({
+        ...option.followUpEvent,
+        id: makeEventId("evt"),
+        kind: "ad-hoc",
+        createdAt: Date.now(),
+      });
+      if (followEv) nextGmQueue = prependPendingEvent(nextGmQueue, followEv);
+    }
+    await setGmPendingEvents(nextGmQueue);
     if (event.deleteSourceClock && event.sourceClockUuid) {
       await cleanupTriggeringClock(event.sourceClockUuid, null);
     }
@@ -540,6 +1115,7 @@ export async function applyEventOption(
     return true;
   }
 
+  const followUpBlueprints: EventBlueprint[] = [];
   try {
     // Pre-validate Crew Ability routing so failed Character -> Crew delivery aborts before side effects.
     if (target.type === "character") {
@@ -572,7 +1148,7 @@ export async function applyEventOption(
     }
 
     for (const reward of rewardsToApply) {
-      summaries.push(await executeSingleReward(target, reward, chosenActionKey));
+      summaries.push(await executeSingleReward(target, reward, inputValues, followUpBlueprints));
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to apply Event reward.";
@@ -580,7 +1156,24 @@ export async function applyEventOption(
     return false;
   }
 
-  const nextQueue = removePendingEvent(getActorPendingEvents(target), eventId);
+  if (option.followUpEvent) {
+    followUpBlueprints.push(option.followUpEvent);
+  }
+
+  let nextQueue = removePendingEvent(getActorPendingEvents(target), eventId);
+  for (let i = followUpBlueprints.length - 1; i >= 0; i -= 1) {
+    const followEv = normalizePendingEvent({
+      ...followUpBlueprints[i],
+      id: makeEventId("evt"),
+      kind: "ad-hoc",
+      createdAt: Date.now(),
+      targetActorUuid: target.uuid,
+    });
+    if (followEv) {
+      nextQueue = prependPendingEvent(nextQueue, followEv);
+    }
+  }
+
   const updates: Record<string, unknown> = {
     "system.pendingEvents": nextQueue,
   };

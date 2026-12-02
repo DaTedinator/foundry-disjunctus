@@ -1,4 +1,5 @@
 import type { DisjunctusActor } from "../documents/actor.js";
+import { triggerUpgradeOptionsIfNeeded } from "../documents/events.js";
 import {
   getClientCrossActorEditState,
   requestAdvanceClock,
@@ -534,7 +535,11 @@ export async function toggleEmbeddedUpgradeUnlocked(
   const item = owner.items.get(itemId);
   if (!item || item.type !== "upgrade") return;
   const { unlocked } = getUpgradeSystem(item);
-  await item.update({ "system.unlocked": !unlocked });
+  const nextUnlocked = !unlocked;
+  await item.update({ "system.unlocked": nextUnlocked });
+  if (nextUnlocked) {
+    await triggerUpgradeOptionsIfNeeded(owner, item);
+  }
 }
 
 /**
