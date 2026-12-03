@@ -223,6 +223,9 @@ export function mergeNpcPlayState(
   incomingSys: Record<string, unknown>,
 ): Record<string, unknown> {
   const incomingTags = Array.isArray(incomingSys.contactTags) ? incomingSys.contactTags : [];
+  const incomingTutorActions = Array.isArray(incomingSys.tutorActions)
+    ? incomingSys.tutorActions
+    : [];
   const incomingDesc = typeof incomingSys.description === "string" ? incomingSys.description : "";
 
   return {
@@ -235,6 +238,8 @@ export function mergeNpcPlayState(
     cohortType: existing.cohortType,
     cohortHarm: existing.cohortHarm,
     cohortArmor: existing.cohortArmor,
+    tutorActions:
+      incomingTutorActions.length > 0 ? incomingTutorActions : [...existing.tutorActions],
     contactTags: incomingTags.length > 0 ? incomingTags : [...existing.contactTags],
     clocks: [...existing.clocks],
     autoSortClocks: existing.autoSortClocks,

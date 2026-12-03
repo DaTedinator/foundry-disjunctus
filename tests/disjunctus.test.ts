@@ -28,7 +28,7 @@ import {
   handleGrantContactObserverQuery,
 } from "../src/documents/actor-links.js";
 import { createCategorizedClock, resolveAutoClockFolder } from "../src/documents/clock.js";
-import { applyEventOption } from "../src/documents/events.js";
+import { applyEventOption, applyEventOptions } from "../src/documents/events.js";
 import {
   ENSURE_AUTO_SORT_FOLDER_QUERY,
   findExistingFolderPath,
@@ -84,7 +84,11 @@ import {
   computeWorkProjectTicks,
   pickRandomContactsByTags,
 } from "../src/logic/downtime.js";
-import { resolveFolderSegments } from "../src/logic/folders.js";
+import {
+  collectDocumentsInFolderTree,
+  collectFolderTreeIds,
+  resolveFolderSegments,
+} from "../src/logic/folders.js";
 import {
   clampRelationStatus,
   collectAvailableTutorUuids,
@@ -130,12 +134,23 @@ import {
   TUTOR_RARITY_WEIGHTS,
   buildEffectiveLevelUpState,
   generateCategoryDrawEvent,
+  generateCrewLevelUpEvent,
   generateLevelUpEvent,
   getAccessedAbilityCategories,
   getAccessedForceDisciplines,
+  isEligibleCrewDrawAbility,
   isEligibleNormalDrawAbility,
+  type CrewLevelUpEngineInput,
   type LevelUpEngineInput,
 } from "../src/logic/level-up.js";
+import {
+  buildNpcActorCreateData,
+  buildNpcPortraitPrompt,
+  buildPortraitPromptFromActorSnapshot,
+  createNpcGenerator,
+  generateNpcSlug,
+  translateContactTagsToGeneratorOverrides,
+} from "../src/logic/npc-generator/index.js";
 import {
   classifyDieResult,
   computeCarriedLoad,
@@ -152,7 +167,12 @@ import {
   transformItemSubmitData,
 } from "../src/logic/sheet-submit.js";
 import { computeStressChange, evaluateDarkSideAct } from "../src/logic/stress.js";
-import { capitalizeLabel, escapeHtml, isRichTextEmpty } from "../src/logic/text.js";
+import {
+  capitalizeLabel,
+  escapeHtml,
+  isDefaultDocumentImage,
+  isRichTextEmpty,
+} from "../src/logic/text.js";
 import {
   getActiveUpgradeEffect,
   getActiveUpgradeImprovement,
@@ -167,11 +187,12 @@ import {
   mergeZonePlayState,
 } from "../src/logic/vault-merge.js";
 import { DisjunctusRollDialog } from "../src/rolls/roll-dialog.js";
+import { UseTheForceDialog } from "../src/rolls/use-force-dialog.js";
 import {
   BaseDisjunctusActorSheet,
   DISJUNCTUS_PARTIAL_TEMPLATES,
 } from "../src/sheets/base-actor-sheet.js";
-import { handleCharacterActorDrop, handleCharacterItemDrop } from "../src/sheets/character-drops.js";
+import { handleCharacterActorDrop, handleCharacterItemDrop, completeClassDropSetup } from "../src/sheets/character-drops.js";
 import { CharacterSheet } from "../src/sheets/character-sheet.js";
 import { ClockSheet } from "../src/sheets/clock-sheet.js";
 import { ClocksSidebarTab } from "../src/sheets/clocks-tab.js";
@@ -672,6 +693,7 @@ test("contacts: matchesActorRef & collectPcStandings resolve world and token UUI
       uuid: "Actor.pc1",
       name: "Kael",
       img: "kael.png",
+      hasCustomImage: true,
       symbol: "\u25B2",
       cssClass: "standing-up",
     },
@@ -679,6 +701,7 @@ test("contacts: matchesActorRef & collectPcStandings resolve world and token UUI
       uuid: "Actor.pc2",
       name: "Lyra",
       img: "lyra.png",
+      hasCustomImage: true,
       symbol: "\u25BC",
       cssClass: "standing-down",
     },
@@ -2236,6 +2259,7 @@ test("src/types/system.ts boundary accessors normalize defaults, bounds, and par
     category: "other",
     completionEvent: null,
     completionTriggered: false,
+    deleteOnComplete: false,
   });
 
   const fac = getFactionSystem({ system: { tier: 0, category: "ISB", relations: [{ actorUuid: "Actor.c1", status: -8 }] } });
@@ -2481,6 +2505,7 @@ test("Phase 6: template PARTS coverage, data-action <-> sheet action wiring, and
     SkillSheet,
     UpgradeSheet,
     DisjunctusRollDialog,
+    UseTheForceDialog,
   ];
 
   const collectInheritedActions = (cls: unknown): Set<string> => {
@@ -2602,6 +2627,7 @@ test("Phase 6: template PARTS coverage, data-action <-> sheet action wiring, and
   assert.deepEqual([...chatActions].sort(), [
     "apply-push-stress",
     "exit-temptation-trauma",
+    "grant-crit-edge",
     "grant-desperate-xp",
   ]);
   for (const action of chatActions) {
@@ -2612,8 +2638,13 @@ test("Phase 6: template PARTS coverage, data-action <-> sheet action wiring, and
   }
 });
 
-function makeMockItems<T>(items: T[]): T[] & { contents: T[] } {
-  return Object.assign([...items], { contents: items });
+function makeMockItems<T extends { id?: string }>(
+  items: T[],
+): T[] & { contents: T[]; get: (id: string) => T | undefined } {
+  return Object.assign([...items], {
+    contents: items,
+    get: (id: string) => items.find((i) => i.id === id),
+  });
 }
 
 test("Phase 6: FactionSheet._prepareContext resolves hierarchy, members, relations, clocks, and GM-offline state", async () => {
@@ -4085,15 +4116,22 @@ test("Milestone B: level-up draw rules, weighting, action rating, tutors, and ca
     }
   }
 
-  // Test Tutor Draw #2 auto-grant when Tutor has no unowned abilities -> always grants shared enhancement in bonusGrants
+  // Test Tutor Hands & [Ability] Mastery selectable card when Tutor has no unowned abilities
   const tutorEnhOnlyInput: LevelUpEngineInput = {
     ...baseInput,
-    tutor: { name: "Master Vex", abilityRefs: ["Item.ab1"] },
+    tutor: { name: "Master Vex", abilityRefs: ["Item.ab1"], actions: ["doctor", "slice"] },
   };
   const evTutorEnh = generateLevelUpEvent(tutorEnhOnlyInput, { id: "tutor-enh", rng: () => 0.99 });
+  assert.equal(evTutorEnh.title, "Training with Master Vex");
+  assert.equal(evTutorEnh.options.length, 4);
   assert.ok(
-    evTutorEnh.bonusGrants?.some(
-      (r) => r.kind === "unlockEnhancement" && r.itemName === "Form II: Makashi" && r.enhancementLabel === "Parry",
+    evTutorEnh.options.some((o) =>
+      o.rewards.some((r) => r.kind === "chooseAbilityEnhancement" && r.itemName === "Form II: Makashi"),
+    ),
+  );
+  assert.ok(
+    evTutorEnh.options.some((o) =>
+      o.rewards.some((r) => r.kind === "addActionPip" || r.kind === "revealAction"),
     ),
   );
 
@@ -4401,14 +4439,19 @@ test("TODO fixes: Tutor embedded UUID matching, Bonus cap 1, Project draw invali
     assert.equal(effective.usedKeys.has("ab:rare form"), true);
 
     const lvlEv = generateLevelUpEvent(input, { id: "lvl-todo", rng: () => 0.99 });
-    // Tutor matched embedded "Form II: Makashi" -> Riposte via world UUID Item.makashiWorld!
+    // Tutor matched embedded "Form II: Makashi" -> Riposte via world UUID Item.makashiWorld on a Tutor Hand card!
     assert.ok(
-      lvlEv.bonusGrants?.some(
-        (r) => r.kind === "unlockEnhancement" && r.enhancementLabel === "Riposte",
+      lvlEv.options.some((o) =>
+        o.rewards.some(
+          (r) =>
+            r.kind === "chooseAbilityEnhancement" &&
+            r.candidates.some((c) => c.label === "Riposte"),
+        ),
       ),
     );
-    // Attribute Draw #5 must never grant +1 bonus to insight (already has bonus: 1), only prowess (bonus: 0, rating 3)
-    for (const opt of lvlEv.options) {
+    // Test Action Draw #5 without Tutor (normal hands) -> only prowess (bonus: 0, rating 3, <=4 actions), never insight (bonus: 1)
+    const noTutorLvlEv = generateLevelUpEvent({ ...input, tutor: null }, { id: "lvl-no-tutor", rng: () => 0.99 });
+    for (const opt of noTutorLvlEv.options) {
       for (const rew of opt.rewards) {
         if (rew.kind === "addAttributeBonus") {
           assert.equal(rew.attribute, "prowess");
@@ -4419,7 +4462,7 @@ test("TODO fixes: Tutor embedded UUID matching, Bonus cap 1, Project draw invali
       }
     }
 
-    // 4. EventWindow renders HTML bonusGrants details and combo bonusItems cleanly
+    // 4. EventWindow renders legacy bonusGrants as leading alwaysSelected card and HTML descriptions cleanly
     const pcWithHtmlEv = {
       id: "pc-html",
       uuid: "Actor.pc-html",
@@ -4474,9 +4517,10 @@ test("TODO fixes: Tutor embedded UUID matching, Bonus cap 1, Project draw invali
     const winHtml = new EventWindow({ target: pcWithHtmlEv as unknown as never });
     const ctxHtml = await winHtml._prepareContext({});
     assert.equal(ctxHtml.activeEventDescriptionHtml, "<p>Intro <em>HTML</em></p>");
-    const bgView = (ctxHtml.bonusGrants as Array<{ label: string; detailHtml: string }>)[0];
-    assert.equal(bgView?.detailHtml, "<p>+1d counter</p>");
-    const optView = (ctxHtml.options as Array<{ descriptionHtml: string; bonusItems: string[] }>)[0];
+    const alwaysCard = (ctxHtml.options as Array<{ alwaysSelected: boolean; descriptionHtml: string }>)[0];
+    assert.equal(alwaysCard?.alwaysSelected, true);
+    assert.ok(alwaysCard?.descriptionHtml.includes("<p>+1d counter</p>"));
+    const optView = (ctxHtml.options as Array<{ descriptionHtml: string; bonusItems: string[] }>)[1];
     assert.equal(optView?.descriptionHtml, "<p>Learn <strong>Rare Form</strong></p>");
     assert.deepEqual(optView?.bonusItems, ["+4 Stash"]);
 
@@ -4902,4 +4946,885 @@ test("EventWindow upgrades (A) & core game event flows (B): builders, inputs, ch
     g.fromUuid = prevFromUuid;
     (g.game as { items: { contents: unknown[] } }).items.contents = [];
   }
+});
+
+test("Wave 1: Spend Coin toggle, Crew Zone subtabs, hidden default portraits, and recursive folder drops", async () => {
+  mockState.reset();
+
+  // 1. isDefaultDocumentImage helper
+  assert.equal(isDefaultDocumentImage(""), true);
+  assert.equal(isDefaultDocumentImage(null), true);
+  assert.equal(isDefaultDocumentImage("icons/svg/mystery-man.svg"), true);
+  assert.equal(isDefaultDocumentImage("icons/svg/item-bag.svg"), true);
+  assert.equal(isDefaultDocumentImage("worlds/sw/portraits/pc.webp"), false);
+
+  // 2. Recursive folder traversal (with cycle protection)
+  const fA = { id: "fA", folder: null };
+  const fB = { id: "fB", folder: fA };
+  const fC = { id: "fC", folder: fB };
+  const fCycle = { id: "fCycle", folder: fC };
+  const folders = [fA, fB, fC, fCycle];
+  assert.deepEqual(collectFolderTreeIds("fA", folders), ["fA", "fB", "fC", "fCycle"]);
+  assert.deepEqual(
+    collectFolderTreeIds("fX", [
+      { id: "fX", folder: { id: "fY" } },
+      { id: "fY", folder: { id: "fX" } },
+    ]),
+    ["fX", "fY"],
+  );
+
+  const docs = [
+    { id: "d3", folder: fC },
+    { id: "d1", folder: fA },
+    { id: "dOther", folder: null },
+    { id: "d2", folder: fB },
+  ];
+  assert.deepEqual(
+    collectDocumentsInFolderTree("fA", folders, docs).map((d) => d.id),
+    ["d1", "d2", "d3"],
+  );
+
+  // 3. Downtime Spend Coin toggle action on CharacterSheet
+  const pcForToggle = {
+    id: "pc-coin-toggle",
+    uuid: "Actor.pc-coin-toggle",
+    name: "Korr",
+    type: "character",
+    img: "icons/svg/mystery-man.svg",
+    isOwner: true,
+    items: makeMockItems([]),
+    system: {
+      downtime: { actionsTaken: 1, spendCoin: false },
+    },
+    async update(payload: Record<string, unknown>) {
+      if ("system.downtime.spendCoin" in payload) {
+        this.system.downtime.spendCoin = payload["system.downtime.spendCoin"] as boolean;
+      }
+      return this;
+    },
+  };
+  const charSheet = new CharacterSheet({ document: pcForToggle });
+  await charSheet._onToggleDowntimeSpendCoin();
+  assert.equal(pcForToggle.system.downtime.spendCoin, true);
+  await charSheet._onToggleDowntimeSpendCoin();
+  assert.equal(pcForToggle.system.downtime.spendCoin, false);
+
+  // 4. Crew Zone subtabs default selection + Heat readout
+  const g = globalThis as Record<string, unknown>;
+  const prevFromUuid = g.fromUuid;
+  try {
+    const z1 = {
+      id: "z1",
+      uuid: "Actor.z1",
+      name: "Coruscant Underlevels",
+      type: "zone",
+      img: "icons/svg/planet.svg",
+      isOwner: true,
+      items: makeMockItems([]),
+      system: { location: "Coruscant", heat: 5, known: true, rep: 2, pointOfContactUuid: "", tutors: [], linkedNpcs: [], linkedFactions: [], clocks: [], notes: "" },
+    };
+    const z2 = {
+      id: "z2",
+      uuid: "Actor.z2",
+      name: "Nar Shaddaa Docks",
+      type: "zone",
+      img: "icons/svg/planet.svg",
+      isOwner: true,
+      items: makeMockItems([]),
+      system: { location: "Hutt Space", heat: 2, known: false, rep: 0, pointOfContactUuid: "", tutors: [], linkedNpcs: [], linkedFactions: [], clocks: [], notes: "" },
+    };
+    g.fromUuid = async (uuid: string) => (uuid === "Actor.z1" ? z1 : uuid === "Actor.z2" ? z2 : null);
+
+    const crewDoc = {
+      id: "crew-subtabs",
+      uuid: "Actor.crew-subtabs",
+      name: "Stardust",
+      type: "crew",
+      img: "icons/svg/mystery-man.svg",
+      isOwner: true,
+      items: makeMockItems([]),
+      system: {
+        reputation: "Sharp",
+        tier: 1,
+        infamyModifier: 0,
+        activeZoneUuid: "Actor.z2",
+        zones: ["Actor.z1", "Actor.z2"],
+        coin: 0,
+        cred: 0,
+        vault: 0,
+        bank: 0,
+        clocks: [],
+        contacts: [],
+        relations: [],
+        levelUp: { level: 0, xp: 0, pendingDraws: 0, triggers: [] },
+        pendingEvents: [],
+        notes: "",
+      },
+    };
+    const crewSheet = new CrewSheet({ document: crewDoc });
+    const ctx1 = await crewSheet._prepareContext({});
+    assert.equal(ctx1.hasCustomImage, false);
+    assert.equal((ctx1.selectedZone as { uuid: string }).uuid, "Actor.z2");
+    assert.equal((ctx1.linkedZones as Array<{ heat: number }>)[0]?.heat, 5);
+    assert.equal((ctx1.linkedZones as Array<{ known: boolean }>)[0]?.known, true);
+
+    await crewSheet._onSelectZoneTab(new Event("click"), { dataset: { zoneUuid: "Actor.z1" } } as unknown as HTMLElement);
+    const ctx2 = await crewSheet._prepareContext({});
+    assert.equal((ctx2.selectedZone as { uuid: string }).uuid, "Actor.z1");
+  } finally {
+    g.fromUuid = prevFromUuid;
+  }
+});
+
+test("Wave 2: Multi-select EventWindow, alwaysSelected Bonus Card, modified Draws, and Tutor Actions/Hands", async () => {
+  mockState.reset();
+  const g = globalThis as Record<string, unknown>;
+  const prevCreate = g.ChatMessage;
+
+  try {
+    const chatPosts: string[] = [];
+    g.ChatMessage = {
+      create: async (payload: { content: string }) => {
+        chatPosts.push(payload.content);
+        return payload;
+      },
+    };
+
+    // 1. Multi-select EventWindow (pickCount: 2) + alwaysSelected first card
+    const multiBp = normalizeEventBlueprint({
+      title: "Boons & Bargains",
+      description: "Choose 2 boons",
+      pickCount: 2,
+      options: [
+        { id: "o1", title: "+2 XP", description: "", rewards: [{ kind: "addXp", amount: 2 }] },
+        {
+          id: "o-bonus",
+          title: "Not Done Learning",
+          alwaysSelected: true,
+          description: "+4 XP automatic",
+          rewards: [{ kind: "addXp", amount: 4 }],
+        },
+        { id: "o2", title: "+3 Stash", description: "", rewards: [{ kind: "addStash", amount: 3 }] },
+        { id: "o3", title: "+1 Coin", description: "", rewards: [{ kind: "addCoin", amount: 1 }] },
+      ],
+    });
+    assert.ok(multiBp && multiBp.pickCount === 2);
+
+    const pcMulti = {
+      id: "pc-multi",
+      uuid: "Actor.pc-multi",
+      name: "Jax",
+      type: "character",
+      isOwner: true,
+      items: makeMockItems([]),
+      system: {
+        coin: 0,
+        stash: 0,
+        levelUp: { level: 1, xp: 0, pendingDraws: 0, triggers: [] },
+        pendingEvents: [
+          {
+            ...multiBp,
+            id: "ev-m1",
+            kind: "ad-hoc",
+            createdAt: 100,
+          },
+        ],
+      },
+      async update(payload: Record<string, unknown>) {
+        if ("system.levelUp.xp" in payload) this.system.levelUp.xp = Number(payload["system.levelUp.xp"]);
+        if ("system.stash" in payload) this.system.stash = Number(payload["system.stash"]);
+        if ("system.coin" in payload) this.system.coin = Number(payload["system.coin"]);
+        if ("system.pendingEvents" in payload) {
+          this.system.pendingEvents = payload["system.pendingEvents"] as unknown[];
+        }
+        return this;
+      },
+    };
+
+    const winMulti = new EventWindow({ target: pcMulti as unknown as never });
+    const winCtx = await winMulti._prepareContext({});
+    assert.equal(winCtx.isMultiSelect, true);
+    assert.equal(winCtx.effectivePickCount, 2);
+    // alwaysSelected card sorted first!
+    assert.equal((winCtx.options as Array<{ id: string; alwaysSelected: boolean }>)[0]?.id, "o-bonus");
+    assert.equal((winCtx.options as Array<{ id: string; alwaysSelected: boolean }>)[0]?.alwaysSelected, true);
+
+    // Rejects wrong pickCount (only 1 selected when 2 required)
+    const rejected = await applyEventOptions(pcMulti as unknown as never, "ev-m1", [{ optionId: "o1" }]);
+    assert.equal(rejected, false);
+    assert.equal(pcMulti.system.levelUp.xp, 0);
+
+    // Accepts 2 selections + automatically includes alwaysSelected o-bonus (+4 XP + 2 XP = 6 XP, +3 Stash)
+    const okMulti = await applyEventOptions(pcMulti as unknown as never, "ev-m1", [
+      { optionId: "o1" },
+      { optionId: "o2" },
+    ]);
+    assert.equal(okMulti, true);
+    assert.equal(pcMulti.system.levelUp.xp, 6);
+    assert.equal(pcMulti.system.stash, 3);
+    assert.equal(pcMulti.system.coin, 0);
+    assert.equal(pcMulti.system.pendingEvents.length, 0);
+
+    // 2. Modified Draws: New Understanding requires total attribute pips <= 4; Incredible [Attr] requires <= 4 actions; Initial [Category] Studies draws unaccessed
+    const attrsCapCheck = getCharacterSystem({
+      system: {
+        attributes: {
+          insight: {
+            bonus: 1,
+            actions: {
+              doctor: { pips: 1, visible: true },
+              investigate: { pips: 1, visible: true },
+              network: { pips: 1, visible: true },
+              repair: { pips: 1, visible: true },
+              slice: { pips: 0, visible: false }, // 4 actions + 1 bonus = 5 total attribute pips (> 4) -> ineligible for New Understanding!
+            },
+          },
+          prowess: {
+            bonus: 0,
+            actions: {
+              hunt: { pips: 1, visible: true },
+              pilot: { pips: 1, visible: true },
+              prowl: { pips: 1, visible: true },
+              skirmish: { pips: 0, visible: true },
+              wreck: { pips: 0, visible: true }, // 5 actions on sheet -> ineligible for Incredible Prowess even at rating 3!
+            },
+          },
+          resolve: {
+            bonus: 0,
+            actions: {
+              clash: { pips: 2, visible: true },
+              conceal: { pips: 0, visible: true },
+              persuade: { pips: 2, visible: true },
+              provoke: { pips: 2, visible: true },
+              rush: { pips: 0, visible: false }, // 3 rating, 4 visible actions -> eligible for Incredible Resolve AND New Understanding!
+            },
+          },
+        },
+      },
+    }).attributes;
+
+    const modInput: LevelUpEngineInput = {
+      actorName: "Tala",
+      forceSensitive: true,
+      attributes: attrsCapCheck,
+      ownedItems: [
+        {
+          id: "own-fp1",
+          uuid: "Item.own-fp1",
+          type: "ability",
+          name: "Sense Danger",
+          category: "Sense",
+          rarity: "common",
+          forcePower: true,
+          crewAbility: false,
+          forceSkill: false,
+          enhancements: [],
+        },
+      ],
+      contacts: [],
+      catalogAbilities: [
+        {
+          id: "ab-tech",
+          uuid: "Item.ab-tech",
+          name: "Quick Bypass",
+          category: "Tech",
+          rarity: "common",
+          forcePower: false,
+          crewAbility: false,
+          summary: "Fast slicing",
+          enhancements: [],
+        },
+        {
+          id: "fp-alt",
+          uuid: "Item.fp-alt",
+          name: "Telekinesis",
+          category: "Alter",
+          rarity: "common",
+          forcePower: true,
+          crewAbility: false,
+          summary: "Move objects",
+          enhancements: [],
+        },
+      ],
+      catalogSkills: [],
+      tutor: null,
+    };
+
+    const seenTitles = new Set<string>();
+    const seenSubtitles = new Set<string>();
+    const rarityLabelRe = /\b(Common|Uncommon|Unusual|Rare|Mythic|Universal|Unique|Special)\b/i;
+    for (let i = 0; i < 40; i += 1) {
+      let s = (i + 1) * 0.023;
+      const rng = () => {
+        s = (s * 9301 + 49297) % 233280;
+        return s / 233280;
+      };
+      const ev = generateLevelUpEvent(modInput, { id: `m-${i}`, rng });
+      for (const opt of ev.options) {
+        seenTitles.add(opt.title);
+        if (opt.subtitle) seenSubtitles.add(opt.subtitle);
+        assert.equal(rarityLabelRe.test(opt.title), false, `Title should not show rarity: ${opt.title}`);
+        assert.equal(rarityLabelRe.test(opt.subtitle ?? ""), false, `Subtitle should not show rarity: ${opt.subtitle}`);
+        for (const rew of opt.rewards) {
+          if (rew.kind === "addAttributeBonus") {
+            // Prowess has 5 visible actions so only Resolve (<= 4 visible actions, rating 3) can draw Incredible!
+            assert.equal(rew.attribute, "resolve");
+          }
+          if (rew.kind === "revealAction" && opt.subtitle === "New Understanding") {
+            // Insight has 5 total pips (> 4); Resolve has 3 total pips (<= 4) and 1 off-sheet action (rush)
+            assert.equal(rew.attribute, "resolve");
+          }
+        }
+      }
+    }
+    assert.ok(seenSubtitles.has("Initial Tech Studies") || seenSubtitles.has("Tech Ability") || seenSubtitles.has("Initial Tech Ability"));
+    assert.ok(seenTitles.has("Tech Hack") || seenTitles.has("Draw 3 Tech abilities, pick 1"));
+
+    // 3. NpcData schema & Tutor Mastery "__new__" flagging + Tutor Actions
+    const tutorData = NpcData.migrateData({
+      isTutor: true,
+      tutorAbilities: ["Item.ab1"],
+      tutorActions: ["doctor", "slice"],
+    });
+    assert.deepEqual(tutorData.tutorActions, ["doctor", "slice"]);
+    const mergedNpc = mergeNpcPlayState(
+      getNpcSystem({ system: { isTutor: true, tutorActions: ["doctor"] } }),
+      { isTutor: true, tutorActions: ["doctor", "investigate"] },
+    );
+    assert.deepEqual(mergedNpc.tutorActions, ["doctor", "investigate"]);
+
+    // Tutor Mastery card + applying "__new__" creates a "New Enhancement" ("Effect TBD") placeholder & posts GM chat notice
+    const updatedEnhancements: Array<{ label: string; effect: string; unlocked: boolean }> = [];
+    const ownedAb = {
+      id: "abOwn1",
+      name: "Blade Work",
+      type: "ability",
+      system: {
+        category: "Combat",
+        rarity: "common",
+        forcePower: false,
+        crewAbility: false,
+        summary: "",
+        enhancements: [{ label: "Riposte", effect: "+1d", unlocked: false }],
+      },
+      async update(payload: Record<string, unknown>) {
+        const list = payload["system.enhancements"] as Array<{ label: string; effect: string; unlocked: boolean }>;
+        if (Array.isArray(list)) {
+          this.system.enhancements = list;
+          updatedEnhancements.splice(0, updatedEnhancements.length, ...list);
+        }
+        return this;
+      },
+    };
+    const pcMastery = {
+      id: "pc-mastery",
+      uuid: "Actor.pc-mastery",
+      name: "Dax",
+      type: "character",
+      isOwner: true,
+      items: makeMockItems([ownedAb]),
+      system: {
+        levelUp: { level: 2, xp: 0, pendingDraws: 1, triggers: [] },
+        pendingEvents: [
+          {
+            id: "ev-mast",
+            kind: "level-up",
+            createdAt: 100,
+            title: "Training with Master",
+            description: "Pick one",
+            options: [
+              {
+                id: "m-1",
+                title: "Blade Work Mastery",
+                description: "Choose enhancement",
+                rewards: [
+                  {
+                    kind: "chooseAbilityEnhancement",
+                    itemId: "abOwn1",
+                    itemName: "Blade Work",
+                    inputName: "enhancementChoice",
+                    candidates: [{ enhancementIndex: 0, label: "Riposte", effect: "+1d" }],
+                    allowCustomNew: true,
+                  },
+                  { kind: "addXp", amount: 6 },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      async update(payload: Record<string, unknown>) {
+        if ("system.levelUp.xp" in payload) this.system.levelUp.xp = Number(payload["system.levelUp.xp"]);
+        if ("system.levelUp.pendingDraws" in payload) {
+          this.system.levelUp.pendingDraws = Number(payload["system.levelUp.pendingDraws"]);
+        }
+        if ("system.pendingEvents" in payload) {
+          this.system.pendingEvents = payload["system.pendingEvents"] as unknown[];
+        }
+        return this;
+      },
+    };
+    const appliedNew = await applyEventOption(pcMastery as unknown as never, "ev-mast", "m-1", {
+      enhancementChoice: "__new__",
+    });
+    assert.equal(appliedNew, true);
+    assert.equal(pcMastery.system.levelUp.xp, 6);
+    assert.equal(pcMastery.system.levelUp.pendingDraws, 0);
+    assert.equal(updatedEnhancements.length, 2);
+    assert.deepEqual(updatedEnhancements[1], {
+      label: "New Enhancement",
+      effect: "<p>Effect TBD</p>",
+      unlocked: true,
+    });
+    assert.ok(chatPosts.some((msg) => msg.includes("Custom Enhancement Requested") && msg.includes("Blade Work")));
+  } finally {
+    g.ChatMessage = prevCreate;
+  }
+});
+
+test("Wave 3: Integrated NPC generator, contact tag translation, portrait prompt builder, and Class drop contact generation", async () => {
+  mockState.reset();
+  const g = globalThis as Record<string, unknown>;
+  const prevFetch = g.fetch;
+  const prevActorCreate = (g.Actor as { create: unknown }).create;
+
+  try {
+    // 1. Load real generator data via node fs loader
+    const gen = createNpcGenerator({
+      basePath: "disjunctus/data/npc_generator",
+      loader: async (relPath: string) => {
+        const full = path.join("disjunctus/data/npc_generator", relPath);
+        return JSON.parse(fs.readFileSync(full, "utf8"));
+      },
+    });
+
+    const npcA = await gen.generateCharacter({ seed: "sw-test-42", species: "twilek", tags: ["imperial", "techie"] });
+    const npcB = await gen.generateCharacter({ seed: "sw-test-42", species: "twilek", tags: ["imperial", "techie"] });
+    assert.deepEqual(npcA, npcB);
+    assert.equal(npcA.identity.species, "Twi'lek");
+    assert.ok(npcA.name.first.length >= 2);
+    assert.ok(npcA.identity.homeworld.length >= 2);
+
+    // 2. Contact tag translation handles "droid", "core", and "outer_rim"
+    const droidTr = translateContactTagsToGeneratorOverrides(["droid", "core"]);
+    assert.equal(droidTr.overrides.species, "droid");
+    assert.deepEqual(droidTr.overrides.tags, ["core_world"]);
+    assert.equal(droidTr.overrides.supplementCanonicalTag, true);
+    assert.deepEqual(droidTr.actorTags, ["droid", "core"]);
+
+    const droidNpc = await gen.generateCharacter({ ...droidTr.overrides, seed: "sw-droid-7" });
+    assert.equal(droidNpc.identity.species, "Droid");
+    assert.equal(droidNpc.name.title, null);
+    assert.ok(droidNpc.identity.tags.some((t) => t !== "core_world"));
+
+    // 3. Portrait prompt & Actor payload creation
+    const prompt = buildNpcPortraitPrompt(npcA);
+    assert.ok(prompt.includes("Full-body standing character concept illustration"));
+    assert.ok(prompt.includes("Twi'lek"));
+    assert.ok(prompt.includes("lekku"));
+    assert.ok(prompt.includes("light neutral gray background"));
+    assert.equal(prompt.includes("ref_images"), false);
+
+    const manualPrompt = buildPortraitPromptFromActorSnapshot({
+      name: "Vorn",
+      species: "Trandoshan",
+      slug: "Bounty Hunter",
+      tags: ["bounty_hunter"],
+      descriptionText: "<p>Scarred scale hide</p>",
+    });
+    assert.ok(manualPrompt.includes("Trandoshan") && manualPrompt.includes("light neutral gray background"));
+
+    const actorData = buildNpcActorCreateData(npcA, { isContact: true, grantObserver: true, extraTags: ["core"] });
+    assert.equal(actorData.name, npcA.name.full);
+    assert.equal(actorData.type, "npc");
+    assert.equal((actorData.flags as { disjunctus: { portraitPrompt: string } }).disjunctus.portraitPrompt, prompt);
+    assert.ok((actorData.system as { contactTags: string[] }).contactTags.includes("core"));
+
+    // 4. completeClassDropSetup generates fresh NPCs via system generator & links them onto PC
+    g.fetch = async (url: string) => {
+      const prefix = "systems/disjunctus/data/npc_generator/";
+      const rel = url.startsWith(prefix) ? decodeURIComponent(url.slice(prefix.length)) : url;
+      const full = path.join("disjunctus/data/npc_generator", rel);
+      const raw = fs.readFileSync(full, "utf8");
+      return {
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        json: async () => JSON.parse(raw),
+      };
+    };
+
+    const createdNpcs: Array<Record<string, unknown>> = [];
+    (g.Actor as { create: unknown }).create = async (payload: Record<string, unknown>) => {
+      const idx = createdNpcs.length + 1;
+      const created = {
+        ...payload,
+        id: `gen-npc-${idx}`,
+        uuid: `Actor.gen-npc-${idx}`,
+        sheet: { render: () => {} },
+      };
+      createdNpcs.push(created);
+      return created;
+    };
+
+    const linkedContacts: string[] = [];
+    const pcForClass = {
+      id: "pc-class-gen",
+      uuid: "Actor.pc-class-gen",
+      name: "Bex",
+      type: "character",
+      isOwner: true,
+      folder: null,
+      items: makeMockItems([]),
+      system: {
+        forceSensitive: false,
+        autoSortContacts: false,
+        contacts: [] as Array<{ actorUuid: string; standing: number }>,
+        attributes: getCharacterSystem({ system: {} }).attributes,
+      },
+      async update() {
+        return this;
+      },
+      async createEmbeddedDocuments(_t: string, docs: unknown[]) {
+        return docs;
+      },
+      async linkContact(uuid: string) {
+        linkedContacts.push(uuid);
+      },
+    };
+    const classItem = {
+      id: "cls-scout",
+      uuid: "Item.cls-scout",
+      name: "Scout",
+      type: "class",
+      system: {
+        actions: [],
+        startingAbilities: [],
+        startingItems: [],
+        contactTags: ["outer_rim", "droid"],
+        kits: [],
+      },
+      toObject() {
+        return { name: this.name, type: this.type, system: { ...this.system } };
+      },
+    };
+
+    await completeClassDropSetup(pcForClass as unknown as never, classItem as unknown as Item, null, null);
+    assert.equal(createdNpcs.length, 2);
+    assert.deepEqual(linkedContacts, ["Actor.gen-npc-1", "Actor.gen-npc-2"]);
+    assert.ok((createdNpcs[0]!.flags as { disjunctus: { portraitPrompt: string } }).disjunctus.portraitPrompt.length > 20);
+    assert.equal((createdNpcs[1]!.system as { species: string }).species, "Droid");
+
+    // 5. GM-only guards on templates & directory button config
+    const detailsTpl = fs.readFileSync("disjunctus/templates/character/details.hbs", "utf8");
+    const genIdx = detailsTpl.indexOf('data-action="generateContact"');
+    assert.ok(genIdx > 0 && detailsTpl.slice(0, genIdx).includes("isGM"));
+
+    const contactTpl = fs.readFileSync("disjunctus/templates/contact-sheet.hbs", "utf8");
+    assert.ok(contactTpl.includes('name="flags.disjunctus.portraitPrompt"') && contactTpl.includes('data-action="copyPortraitPrompt"'));
+  } finally {
+    g.fetch = prevFetch;
+    (g.Actor as { create: unknown }).create = prevActorCreate;
+  }
+});
+
+test("TODO fixes batch: NPC slugs, Crew level-ups, Overindulge clearTempted, Actualize +3 Stress, Clock deleteOnComplete & Class Setup bold fine items", async () => {
+  // 1. ClockData schema & migration for deleteOnComplete
+  const migratedClk = ClockData.migrateData({
+    completionEvent: { title: "Done", deleteSourceClock: true, options: [] },
+  });
+  assert.equal(migratedClk.deleteOnComplete, true);
+  assert.equal(getClockSystem({ system: { deleteOnComplete: true } }).deleteOnComplete, true);
+
+  // 2. NPC Generator builds lowercase Disjunctus indefinite-article slugs
+  const gen = createNpcGenerator({
+    basePath: "disjunctus/data/npc_generator",
+    loader: async (relPath: string) =>
+      JSON.parse(fs.readFileSync(path.join("disjunctus/data/npc_generator", relPath), "utf8")),
+  });
+  const npc = await gen.generateCharacter({ seed: "slug-test-7", species: "twilek", tags: ["criminal"] });
+  assert.ok(/^(a|an) [a-z]/i.test(npc.identity.slug), `Expected 'a/an ...' slug, got: ${npc.identity.slug}`);
+  const createPayload = buildNpcActorCreateData(npc, { isContact: true });
+  assert.equal((createPayload.system as { slug: string }).slug, npc.identity.slug);
+
+  const deterministicSlug = generateNpcSlug(
+    {
+      species: "Human",
+      isDroid: true,
+      homeworld: "Corellia",
+      profession: "Analyst",
+      descriptors: ["scarred"],
+      demeanor: ["nervous"],
+    },
+    {
+      seed: "det",
+      next: () => 0.1,
+      float: () => 0,
+      int: (min) => min,
+      chance: () => true,
+      pick: (arr) => arr[0] ?? null,
+      bellCurveInt: (min) => min,
+      pickWeightedKey: () => null,
+      pickWeighted: (arr) => arr[0] ?? null,
+      pickUniqueWeighted: (arr) => [...arr.slice(0, 1)],
+    },
+  );
+  assert.equal(deterministicSlug, "a nervous Corellia analyst droid");
+
+  const vowelSlug = generateNpcSlug(
+    {
+      species: "Human",
+      isDroid: false,
+      homeworld: "Corellia",
+      profession: "Smuggler",
+      descriptors: [],
+      demeanor: ["intense"],
+    },
+    {
+      seed: "vow",
+      next: () => 0.1,
+      float: () => 0,
+      int: (min) => min,
+      chance: () => true,
+      pick: (arr) => arr[0] ?? null,
+      bellCurveInt: (min) => min,
+      pickWeightedKey: () => null,
+      pickWeighted: (arr) => arr[0] ?? null,
+      pickUniqueWeighted: (arr) => [...arr.slice(0, 1)],
+    },
+  );
+  assert.ok(vowelSlug.startsWith("an intense "), `Expected 'an intense ...', got: ${vowelSlug}`);
+
+  // 3. [Category] Studies typo fix ("abilities", never "abilitys") & excludes General
+  const abInput: LevelUpEngineInput = {
+    actorUuid: "Actor.pc-ab",
+    actorName: "Sora",
+    forceSensitive: false,
+    actualized: false,
+    attributes: getCharacterSystem({ system: {} }).attributes,
+    ownedItems: [
+      {
+        id: "own-gen",
+        uuid: "Item.own-gen",
+        type: "ability",
+        name: "General Grit",
+        category: "General",
+        rarity: "common",
+        forcePower: false,
+        crewAbility: false,
+        forceSkill: false,
+        enhancements: [],
+      },
+    ],
+    contacts: [],
+    catalogAbilities: [
+      {
+        id: "cat-gen-1",
+        uuid: "Item.cat-gen-1",
+        name: "Another General",
+        category: "General",
+        rarity: "common",
+        forcePower: false,
+        crewAbility: false,
+        summary: "",
+        enhancements: [],
+      },
+      {
+        id: "cat-com-1",
+        uuid: "Item.cat-com-1",
+        name: "Deadeye",
+        category: "Combat",
+        rarity: "common",
+        forcePower: false,
+        crewAbility: false,
+        summary: "",
+        enhancements: [],
+      },
+    ],
+    catalogSkills: [],
+    tutor: {
+      uuid: "Actor.tut-1",
+      name: "Vex",
+      abilityRefs: ["Item.cat-com-1"],
+      actionKeys: [],
+    },
+  };
+  for (let i = 0; i < 20; i += 1) {
+    let s = (i + 1) * 0.037;
+    const rng = () => {
+      s = (s * 9301 + 49297) % 233280;
+      return s / 233280;
+    };
+    const ev = generateLevelUpEvent({ ...abInput, tutor: null }, { id: `ab-${i}`, rng });
+    for (const opt of ev.options) {
+      assert.equal(opt.title.includes("General Studies"), false);
+      assert.equal(opt.subtitle?.includes("General Studies") ?? false, false);
+      assert.equal(opt.subtitle?.includes("abilitys") ?? false, false);
+      assert.equal(opt.description.includes("abilitys"), false);
+    }
+  }
+  const tutorEv = generateLevelUpEvent(abInput, { id: "tut-cat", rng: () => 0.01 });
+  assert.ok(tutorEv.options.some((o) => o.title === "Deadeye" && o.subtitle === "Combat Lessons"));
+  for (const o of tutorEv.options) {
+    assert.equal(/\b(Common|Uncommon|Unusual|Rare|Mythic)\b/i.test(o.title), false);
+    assert.equal(/\b(Common|Uncommon|Unusual|Rare|Mythic)\b/i.test(o.subtitle ?? ""), false);
+  }
+
+  const catDrawEv = generateCategoryDrawEvent(
+    { ...abInput, tutor: null },
+    { category: "Combat", forcePower: false, count: 1 },
+    { id: "cat-draw-rarity", rng: () => 0.1 },
+  );
+  assert.equal(catDrawEv.options[0]?.title, "Deadeye");
+  assert.equal(catDrawEv.options[0]?.subtitle, "Combat");
+
+  // 4. Crew Level-Up Engine: Common hands + Mythic 3-Goody hand
+  const crewInput: CrewLevelUpEngineInput = {
+    crewUuid: "Actor.crew-lvl",
+    crewName: "Nebula Hawks",
+    ownedCrewAbilityNames: [],
+    catalogCrewAbilities: [
+      {
+        id: "ca-1",
+        uuid: "Item.ca-1",
+        name: "Synchronized Fire",
+        category: "Crew",
+        rarity: "common",
+        forcePower: false,
+        crewAbility: true,
+        summary: "Coordinated salvoes",
+        enhancements: [],
+      },
+      {
+        id: "ca-2",
+        uuid: "Item.ca-2",
+        name: "Smuggler's Instinct",
+        category: "Crew",
+        rarity: "rare",
+        forcePower: false,
+        crewAbility: true,
+        summary: "Always an exit",
+        enhancements: [],
+      },
+    ],
+    lockedZoneUpgrades: [
+      { zoneUuid: "Actor.z1", zoneName: "Nar Shaddaa", itemId: "zu1", itemName: "Safe House", summary: "Hidden bolt-hole" },
+      { zoneUuid: "Actor.z2", zoneName: "Ord Mantell", itemId: "zu2", itemName: "Chop Shop", summary: "Ship repairs" },
+    ],
+  };
+
+  assert.equal(isEligibleCrewDrawAbility({ crewAbility: true, rarity: "common" }), true);
+  assert.equal(isEligibleCrewDrawAbility({ crewAbility: false, rarity: "common" }), false);
+  assert.equal(isEligibleCrewDrawAbility({ crewAbility: true, rarity: "unique" }), false);
+
+  let sawCommonCrewWithAuto = false;
+  let sawCrewAbilityOption = false;
+  for (let i = 0; i < 12; i += 1) {
+    let calls = 0;
+    const rng = () => ((calls++ === 0 ? i / 14 : (calls * 0.37) % 1));
+    const ev = generateCrewLevelUpEvent(crewInput, { id: `clvl-${i}`, rng });
+    assert.equal(ev.title, "Crew Level Up");
+    assert.equal(ev.options.length, 3);
+    const alwaysCount = ev.options.filter((o) => o.alwaysSelected).length;
+    if (alwaysCount === 1) sawCommonCrewWithAuto = true;
+    if (ev.options.some((o) => o.rewards.some((r) => r.kind === "addAbility" && r.crewAbility))) {
+      sawCrewAbilityOption = true;
+    }
+  }
+  assert.ok(sawCommonCrewWithAuto, "Crew common hands should have 1 alwaysSelected + 2 selectable");
+  assert.ok(sawCrewAbilityOption, "Crew level-up should offer Crew Abilities when eligible abilities exist");
+
+  const abilityOnlyCrewEv = generateCrewLevelUpEvent(
+    { ...crewInput, lockedZoneUpgrades: [] },
+    { id: "clvl-ab-only", rng: () => 0.05 },
+  );
+  assert.ok(
+    abilityOnlyCrewEv.options.some((o) => o.rewards.some((r) => r.kind === "addAbility" && r.crewAbility)),
+    "Crew with no locked zone upgrades should still draw Crew Ability hands",
+  );
+  const crewAbilityCard = abilityOnlyCrewEv.options.find((o) =>
+    o.rewards.some((r) => r.kind === "addAbility" && r.crewAbility),
+  );
+  assert.ok(crewAbilityCard);
+  assert.equal(crewAbilityCard.subtitle, "Crew Ability");
+  assert.equal(/\b(Common|Uncommon|Unusual|Rare|Mythic)\b/i.test(crewAbilityCard.title), false);
+  assert.equal(/\b(Common|Uncommon|Unusual|Rare|Mythic)\b/i.test(crewAbilityCard.subtitle ?? ""), false);
+
+  const mythicCrewEv = generateCrewLevelUpEvent(crewInput, {
+    id: "clvl-mythic",
+    rng: () => 0.99,
+  });
+  assert.equal(mythicCrewEv.options.length, 3);
+  assert.equal(
+    mythicCrewEv.options.every((o) => o.alwaysSelected === true),
+    true,
+    "Crew mythic hand should have 3 alwaysSelected Goody draws",
+  );
+
+  // 5. Overindulge clearTempted + ClassSetup bold fine items + Final Actualization +3 max Stress
+  const overTempted = buildOverindulgeEventBlueprint({ actorName: "Kael", currentStress: 6, wasTempted: true });
+  const overCard = overTempted.options.find((o) => o.id === "brag");
+  assert.ok(overCard?.rewards.some((r) => r.kind === "clearTempted"));
+  const skipCard = overTempted.options.find((o) => o.id === "skip-overindulge");
+  assert.equal(skipCard?.rewards.some((r) => r.kind === "clearTempted"), false);
+
+  const clsSetup = buildClassSetupEventBlueprint({
+    classItemUuid: "Item.cls",
+    classItemName: "Scoundrel",
+    itemNamesByRef: { "Compendium.disjunctus.gear.Item.blaster1": "Heavy Blaster" },
+    kits: [
+      {
+        name: "Brawler",
+        actions: [{ action: "wreck", pips: 2 }],
+        startingItems: [{ item: "Compendium.disjunctus.gear.Item.blaster1", fine: true }],
+      },
+    ],
+    abilityChoices: [],
+  });
+  assert.ok(clsSetup.options[0]?.description.includes("<strong>Heavy Blaster</strong>"));
+  assert.equal(clsSetup.options[0]?.description.includes("Fine Heavy Blaster"), false);
+  assert.equal(clsSetup.options[0]?.description.includes("Compendium."), false);
+
+  const pcAct = {
+    id: "pc-act",
+    uuid: "Actor.pc-act",
+    name: "Kael",
+    type: "character",
+    isOwner: true,
+    items: makeMockItems([]),
+    system: {
+      stress: { value: 3, max: 6 },
+      tempted: true,
+      actualized: false,
+      levelUp: { level: 1, xp: 0, pendingDraws: 0, triggers: [] },
+      pendingEvents: [
+        {
+          id: "ev-act",
+          kind: "ad-hoc",
+          createdAt: 100,
+          title: "Final Actualization",
+          description: "Ascend",
+          options: [
+            {
+              id: "act-1",
+              title: "Actualize",
+              description: "Ascend",
+              rewards: [{ kind: "actualize" }],
+            },
+          ],
+        },
+      ],
+    },
+    async update(payload: Record<string, unknown>) {
+      if ("system.actualized" in payload) this.system.actualized = Boolean(payload["system.actualized"]);
+      if ("system.tempted" in payload) this.system.tempted = Boolean(payload["system.tempted"]);
+      if ("system.stress.max" in payload) this.system.stress.max = Number(payload["system.stress.max"]);
+      if ("system.pendingEvents" in payload) this.system.pendingEvents = payload["system.pendingEvents"] as unknown[];
+      return this;
+    },
+  };
+  await applyEventOption(pcAct as unknown as never, "ev-act", "act-1");
+  assert.equal(pcAct.system.actualized, true);
+  assert.equal(pcAct.system.tempted, false);
+  assert.equal(pcAct.system.stress.max, 9);
 });

@@ -10,7 +10,8 @@
     "build": "npm run build:js && npm run build:css",
     "watch": "node tools/watch.mjs",
     "test": "node tests/run-tests.mjs",
-    "packs:build": "python3 tools/build_compendiums.py"
+    "packs:build": "python3 tools/build_compendiums.py",
+    "release:zip": "npm run build && python3 tools/package_release.py"
   },
   "devDependencies": {
     "esbuild": "^0.24.0",

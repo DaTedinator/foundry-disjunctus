@@ -16,7 +16,11 @@ import {
   toggleZoneTutorUnlocked,
   upsertFactionRelation,
 } from "../logic/relations.js";
-import { toggleEmbeddedUpgradeUnlocked } from "../sheets/sheet-helpers.js";
+import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
+import {
+  improveEmbeddedUpgrade,
+  toggleEmbeddedUpgradeUnlocked,
+} from "../sheets/sheet-helpers.js";
 import {
   getCharacterSystem,
   getCrewSystem,
@@ -37,12 +41,15 @@ import {
   handleDispatchClockEventQuery,
 } from "./events.js";
 import { ENSURE_AUTO_SORT_FOLDER_QUERY, resolveAutoContactFolder } from "./folders.js";
+import { generateAndCreateNpcActor } from "./npc-generator.js";
 
 export const SYNC_FACTION_RELATION_QUERY = `${SYSTEM_ID}.syncFactionRelation` as const;
 export const UPDATE_COHORT_STATUS_QUERY = `${SYSTEM_ID}.updateCohortStatus` as const;
 export const UPDATE_ZONE_STATE_QUERY = `${SYSTEM_ID}.updateZoneState` as const;
 export const TOGGLE_ZONE_UPGRADE_QUERY = `${SYSTEM_ID}.toggleZoneUpgrade` as const;
+export const IMPROVE_ZONE_UPGRADE_QUERY = `${SYSTEM_ID}.improveZoneUpgrade` as const;
 export const TOGGLE_ZONE_TUTOR_QUERY = `${SYSTEM_ID}.toggleZoneTutor` as const;
+export const GENERATE_CONTACT_QUERY = `${SYSTEM_ID}.generateContact` as const;
 export const ADVANCE_CLOCK_QUERY = `${SYSTEM_ID}.advanceClock` as const;
 
 const OWNER_ACTOR_TYPES = ["character", "npc", "faction", "zone", "crew"] as const;
@@ -302,6 +309,36 @@ export async function handleToggleZoneUpgradeQuery(
 }
 
 /**
+ * GM query handler (`IMPROVE_ZONE_UPGRADE_QUERY`): unlocks the next Improvement tier
+ * on an embedded Zone Upgrade owned by a Zone linked to a caller-owned Crew.
+ */
+export async function handleImproveZoneUpgradeQuery(
+  payload: unknown,
+  context?: { user?: UserDocument },
+): Promise<boolean> {
+  if (game.user?.isActiveGM !== true) return false;
+  if (!isRecord(payload)) return false;
+
+  const crewUuid = typeof payload.crewUuid === "string" ? payload.crewUuid.trim() : "";
+  const zoneUuid = typeof payload.zoneUuid === "string" ? payload.zoneUuid.trim() : "";
+  const itemId = typeof payload.itemId === "string" ? payload.itemId.trim() : "";
+  if (!crewUuid || !zoneUuid || !itemId) return false;
+
+  const [crew, zone] = await Promise.all([fromUuid(crewUuid), fromUuid(zoneUuid)]);
+  if (!crew || !zone || !("items" in crew) || !("items" in zone)) return false;
+  if (crew.type !== "crew" || zone.type !== "zone") return false;
+  if (!callerOwnsActor(crew, context?.user)) return false;
+
+  if (!getCrewSystem(crew).zones.some((z) => matchesActorRef(z, zone))) return false;
+
+  const item = zone.items.get(itemId);
+  if (!item || item.type !== "upgrade" || getUpgradeSystem(item).scope !== "zone") return false;
+
+  await improveEmbeddedUpgrade(zone, itemId);
+  return true;
+}
+
+/**
  * GM query handler (`TOGGLE_ZONE_TUTOR_QUERY`): toggles `unlocked` on a Tutor entry
  * stored in `zone.system.tutors` for a Zone linked to a caller-owned Crew.
  */
@@ -418,6 +455,39 @@ export async function handleEnsureAutoSortFolderQuery(
 }
 
 /**
+ * GM query handler (`GENERATE_CONTACT_QUERY`): generates a fresh NPC Contact matching
+ * caller-supplied tags for a Character owned by the caller (used when a player lacks
+ * `ACTOR_CREATE` permission during Class setup) and returns its newly created UUID.
+ */
+export async function handleGenerateContactQuery(
+  payload: unknown,
+  context?: { user?: UserDocument },
+): Promise<string | null> {
+  if (game.user?.isActiveGM !== true) return null;
+  if (!isRecord(payload)) return null;
+
+  const characterUuid = typeof payload.characterUuid === "string" ? payload.characterUuid.trim() : "";
+  const contactTags = Array.isArray(payload.contactTags)
+    ? payload.contactTags.filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+    : [];
+  const rawFolderId = typeof payload.folderId === "string" && payload.folderId.trim() ? payload.folderId.trim() : null;
+  if (!characterUuid) return null;
+
+  const character = await fromUuid(characterUuid);
+  if (!character || !("items" in character) || character.type !== "character") return null;
+  if (!callerOwnsActor(character, context?.user)) return null;
+
+  const folderId = rawFolderId ?? (await resolveAutoContactFolder(character));
+  const created = await generateAndCreateNpcActor({
+    contactTags,
+    isContact: true,
+    folderId,
+    grantObserver: true,
+  });
+  return created?.uuid ?? null;
+}
+
+/**
  * Register all Disjunctus `CONFIG.queries` handlers during Foundry `init`.
  */
 export function registerGmQueries(): void {
@@ -427,11 +497,35 @@ export function registerGmQueries(): void {
   CONFIG.queries[UPDATE_COHORT_STATUS_QUERY] = handleUpdateCohortStatusQuery;
   CONFIG.queries[UPDATE_ZONE_STATE_QUERY] = handleUpdateZoneStateQuery;
   CONFIG.queries[TOGGLE_ZONE_UPGRADE_QUERY] = handleToggleZoneUpgradeQuery;
+  CONFIG.queries[IMPROVE_ZONE_UPGRADE_QUERY] = handleImproveZoneUpgradeQuery;
   CONFIG.queries[TOGGLE_ZONE_TUTOR_QUERY] = handleToggleZoneTutorQuery;
   CONFIG.queries[ADVANCE_CLOCK_QUERY] = handleAdvanceClockQuery;
   CONFIG.queries[ENSURE_AUTO_SORT_FOLDER_QUERY] = handleEnsureAutoSortFolderQuery;
   CONFIG.queries[DISPATCH_CLOCK_EVENT_QUERY] = handleDispatchClockEventQuery;
   CONFIG.queries[DELETE_TRIGGERING_CLOCK_QUERY] = handleDeleteTriggeringClockQuery;
+  CONFIG.queries[GENERATE_CONTACT_QUERY] = handleGenerateContactQuery;
+}
+
+/**
+ * Request generation of a fresh NPC Contact with `contactTags` via active GM when
+ * the current client lacks `ACTOR_CREATE` permission.
+ *
+ * @param characterUuid - Receiving Character Actor UUID.
+ * @param contactTags - Class/request contact tags steering generation.
+ * @param folderId - Optional pre-resolved folder ID.
+ * @returns Created NPC Actor UUID or `null`.
+ */
+export async function requestGenerateContact(
+  characterUuid: string,
+  contactTags: readonly string[],
+  folderId: string | null,
+): Promise<string | null> {
+  const res = await dispatchGmQuery<string | null>(GENERATE_CONTACT_QUERY, {
+    characterUuid,
+    contactTags,
+    folderId,
+  });
+  return typeof res === "string" && res.trim() ? res.trim() : null;
 }
 
 /**
@@ -471,21 +565,45 @@ export async function requestZoneStateUpdate(
   field: "heat" | "known" | "rep" | "pointOfContactUuid",
   value: number | boolean | string,
 ): Promise<boolean> {
+  const prevZoneSys = getZoneSystem(zone);
+  const prevVal = prevZoneSys[field];
+
+  let ok = false;
   if (zone.isOwner) {
     const updates: Record<string, unknown> = { [`system.${field}`]: value };
     if (field === "heat" && typeof value === "number" && value >= ZONE_MAX_HEAT) {
       updates["system.known"] = true;
     }
     await zone.update(updates);
-    return true;
+    ok = true;
+  } else {
+    const res = await dispatchGmQuery<boolean>(UPDATE_ZONE_STATE_QUERY, {
+      crewUuid: crew.uuid,
+      zoneUuid: zone.uuid,
+      field,
+      value,
+    });
+    ok = res === true;
   }
-  const res = await dispatchGmQuery<boolean>(UPDATE_ZONE_STATE_QUERY, {
-    crewUuid: crew.uuid,
-    zoneUuid: zone.uuid,
-    field,
-    value,
-  });
-  return res === true;
+
+  if (ok && prevVal !== value) {
+    if (field === "heat" || field === "rep") {
+      const label = field === "heat" ? "Heat" : "Rep";
+      await recordSheetChange("crew", zone, `${label}: ${prevVal} → ${value}`, `system.${field}`, prevVal, value);
+    } else if (field === "known") {
+      await recordSheetChange(
+        "crew",
+        zone,
+        `Known: ${prevVal ? "Yes" : "No"} → ${value ? "Yes" : "No"}`,
+        "system.known",
+        prevVal,
+        value,
+      );
+    } else if (field === "pointOfContactUuid") {
+      await recordLogNote("crew", zone, `Updated Point of Contact`);
+    }
+  }
+  return ok;
 }
 
 /**
@@ -509,6 +627,26 @@ export async function requestZoneUpgradeUnlocked(
 }
 
 /**
+ * Unlock the next Improvement tier on an embedded Zone Upgrade directly (if owner) or via GM query.
+ */
+export async function requestZoneUpgradeImprove(
+  crew: Actor,
+  zone: Actor,
+  itemId: string,
+): Promise<boolean> {
+  if (zone.isOwner) {
+    await improveEmbeddedUpgrade(zone, itemId);
+    return true;
+  }
+  const res = await dispatchGmQuery<boolean>(IMPROVE_ZONE_UPGRADE_QUERY, {
+    crewUuid: crew.uuid,
+    zoneUuid: zone.uuid,
+    itemId,
+  });
+  return res === true;
+}
+
+/**
  * Toggle a Tutor's `unlocked` state on a Zone directly (if owner) or via GM query.
  */
 export async function requestToggleZoneTutor(
@@ -516,6 +654,7 @@ export async function requestToggleZoneTutor(
   zone: Actor,
   tutorUuid: string,
 ): Promise<boolean> {
+  let ok = false;
   if (zone.isOwner) {
     const res = toggleZoneTutorUnlocked(getZoneSystem(zone).tutors, {
       uuid: tutorUuid,
@@ -523,14 +662,22 @@ export async function requestToggleZoneTutor(
     });
     if (!res.changed) return false;
     await zone.update({ "system.tutors": res.tutors });
-    return true;
+    ok = true;
+  } else {
+    const res = await dispatchGmQuery<boolean>(TOGGLE_ZONE_TUTOR_QUERY, {
+      crewUuid: crew.uuid,
+      zoneUuid: zone.uuid,
+      tutorUuid,
+    });
+    ok = res === true;
   }
-  const res = await dispatchGmQuery<boolean>(TOGGLE_ZONE_TUTOR_QUERY, {
-    crewUuid: crew.uuid,
-    zoneUuid: zone.uuid,
-    tutorUuid,
-  });
-  return res === true;
+
+  if (ok) {
+    const tutorName =
+      game.actors.contents.find((a) => matchesActorRef(tutorUuid, a))?.name ?? "Tutor";
+    await recordLogNote("crew", zone, `Toggled Tutor: ${tutorName}`);
+  }
+  return ok;
 }
 
 /**

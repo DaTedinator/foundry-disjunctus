@@ -1,15 +1,26 @@
 <section class="disjunctus-item-sheet">
   <header class="sheet-header item-header">
-    <img
-      class="item-icon {{#if editable}}clickable{{/if}}"
-      src="{{item.img}}"
-      alt="{{item.name}}"
-      width="48"
-      height="48"
-      {{#if editable}}data-action="editImage" data-edit="img" title="Click to change icon"{{/if}}
-    />
+    {{#if hasCustomImage}}
+      <img
+        class="item-icon {{#if editable}}clickable{{/if}}"
+        src="{{item.img}}"
+        alt="{{item.name}}"
+        width="48"
+        height="48"
+        {{#if editable}}data-action="editImage" data-edit="img" title="Click to change icon"{{/if}}
+      />
+    {{/if}}
     <div class="header-fields">
-      <input type="text" class="borderless-title" name="name" value="{{item.name}}" />
+      {{> disjunctus-inline-edit
+        editable=editable
+        name="name"
+        value=item.name
+        placeholder="Class Name"
+        title="Click to edit Name"
+        containerClass="inline-title-edit"
+        displayClass=titleClass
+        inputClass=titleClass
+      }}
       {{#if (or editable hasAnyNature)}}
         <div class="class-natures-line">
           {{> disjunctus-inline-edit
@@ -131,7 +142,16 @@
     {{else}}
       {{#if activeKitView}}
         <div class="kit-header-row">
-          <input type="text" class="borderless-subtitle kit-name-input" name="kitName" value="{{activeKitView.name}}" placeholder="Kit Name" />
+          {{> disjunctus-inline-edit
+            editable=editable
+            name="kitName"
+            value=activeKitView.name
+            placeholder="Kit Name"
+            title="Click to edit Kit Name"
+            containerClass="inline-subtitle-edit kit-name-edit"
+            displayClass="borderless-subtitle kit-name-input"
+            inputClass="borderless-subtitle kit-name-input"
+          }}
           {{#if editable}}
             <button type="button" class="icon-btn-subtle danger-icon" data-action="deleteClassKit" title="Delete Kit"><i class="fas fa-trash"></i> Delete Kit</button>
           {{/if}}

@@ -152,7 +152,7 @@
   <div class="gear-wealth-container">
     <div class="gear-wealth-layout">
       <section class="gear-section">
-        <header class="section-bar-header">
+        <header class="section-bar-header {{#if isOverLoad}}load-over-capacity{{/if}}">
           <h3 class="section-bar-title">
             Gear — Load: {{derived.carriedLoad}}{{#if maxLoad}} / {{maxLoad}}{{/if}}
           </h3>
@@ -171,7 +171,7 @@
               {{#each skillAndMinorPowers}}
                 <li data-item-id="{{this.id}}">
                   <div class="gear-row">
-                    <span class="gear-name {{#if this.isForcePower}}force-serif{{/if}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.displayName}}</span>
+                    <span class="gear-name {{#if this.isForcePower}}force-serif{{/if}} {{#if this.fine}}item-fine{{/if}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.displayName}}</span>
                     {{#if @root.editable}}
                       <button type="button" class="subtle-x" data-action="deleteItem">×</button>
                     {{/if}}
@@ -184,7 +184,7 @@
 
         <div class="gear-columns cols-2">
           <div class="gear-group">
-            <h4 class="load-tier-header">
+            <h4 class="load-tier-header {{#if isConspicuous}}load-dimmed{{/if}}">
               <label>
                 <input type="checkbox" data-action="selectLoad" data-load="discreet" {{#if isDiscreet}}checked{{/if}} />
                 Discreet
@@ -203,7 +203,7 @@
                     {{else}}
                       <input type="checkbox" data-action="toggleCarried" {{#if this.carried}}checked{{/if}} />
                     {{/if}}
-                    <span class="gear-name {{#if this.isZeroLoad}}zero-load{{/if}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</span>
+                    <span class="gear-name {{#if this.isZeroLoad}}zero-load{{/if}} {{#if this.fine}}item-fine{{/if}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</span>
                     {{#if @root.editable}}
                       <button type="button" class="subtle-x" data-action="deleteItem">×</button>
                     {{/if}}
@@ -214,7 +214,7 @@
           </div>
 
           <div class="gear-group {{#if isDiscreet}}load-dimmed{{/if}}">
-            <h4 class="load-tier-header">
+            <h4 class="load-tier-header {{#if isDiscreet}}load-dimmed{{/if}}">
               <label>
                 <input type="checkbox" data-action="selectLoad" data-load="conspicuous" {{#if isConspicuous}}checked{{/if}} />
                 Conspicuous
@@ -232,7 +232,7 @@
                       <input type="checkbox" data-action="toggleCarried" {{#if this.carried}}checked{{/if}} />
                       <input type="checkbox" data-action="toggleCarried" {{#if this.carried}}checked{{/if}} />
                     </span>
-                    <span class="gear-name" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</span>
+                    <span class="gear-name {{#if this.fine}}item-fine{{/if}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</span>
                     {{#if @root.editable}}
                       <button type="button" class="subtle-x" data-action="deleteItem">×</button>
                     {{/if}}

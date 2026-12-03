@@ -34,14 +34,23 @@
     <div class="contacts-section">
       <header class="sub-header">
         <h3 class="section-bar-label">Contacts</h3>
-        {{#if canCreateContact}}
-          <button type="button" data-action="createLinkedContact">+ New Contact</button>
-        {{/if}}
+        <div class="contacts-header-actions">
+          {{#if (and editable isGM)}}
+            <button type="button" class="gm-generate-contact-btn" data-action="generateContact" title="Generate Random Contact NPC (GM)">
+              <i class="fas fa-wand-magic-sparkles"></i> Generate Contact
+            </button>
+          {{/if}}
+          {{#if canCreateContact}}
+            <button type="button" data-action="createLinkedContact">+ New Contact</button>
+          {{/if}}
+        </div>
       </header>
       <ul class="contacts-list">
         {{#each linkedContacts}}
           <li class="contact-row" data-contact-uuid="{{this.uuid}}">
-            <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+            {{#if this.hasCustomImage}}
+              <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+            {{/if}}
             <div class="contact-identity">
               <a data-action="openContact"><strong>{{this.name}}</strong></a>
               <small class="muted contact-slug" title="{{this.slug}}">{{this.slug}}</small>

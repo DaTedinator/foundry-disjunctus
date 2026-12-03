@@ -365,4 +365,28 @@
   li.folder.droptarget > .folder-header > i {
     text-shadow: none;
   }
+
+  .disjunctus-generate-npc-btn {
+    flex: 1 1 100%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    background: var(--dj-bar-bg);
+    color: var(--dj-accent);
+    border: 1px solid var(--dj-accent);
+    border-radius: 4px;
+    padding: 0.3rem 0.65rem;
+    font-family: var(--dj-font-display);
+    font-size: 0.82rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--dj-btn-hover);
+      box-shadow: 0 0 6px var(--dj-accent-glow);
+    }
+  }
 }

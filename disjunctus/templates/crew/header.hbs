@@ -1,19 +1,31 @@
-{{#if hasPendingEvents}}
-  <button type="button" class="pending-events-banner" data-action="openPendingEvents">
-    <i class="fas fa-bell"></i>
-    <span>Crew has {{pendingEventsCount}} pending event(s) — click to resolve</span>
-  </button>
-{{/if}}
-<header class="sheet-header crew-header">
-  <img
-    class="portrait-2-3 {{#if editable}}clickable{{/if}}"
-    src="{{actor.img}}"
-    alt="{{actor.name}}"
-    {{#if editable}}data-action="editImage" data-edit="img" title="Click to change Crew emblem"{{/if}}
-  />
-  <div class="header-fields crew-identity">
-    <input type="text" class="borderless-title" name="name" value="{{actor.name}}" placeholder="Crew Name" />
-    <div class="crew-reputation-line">
+<div class="crew-header-part">
+  {{#if hasPendingEvents}}
+    <button type="button" class="pending-events-banner" data-action="openPendingEvents">
+      <i class="fas fa-bell"></i>
+      <span>Crew has {{pendingEventsCount}} pending event(s) — click to resolve</span>
+    </button>
+  {{/if}}
+  <header class="sheet-header crew-header">
+    {{#if hasCustomImage}}
+      <img
+        class="portrait-2-3 {{#if editable}}clickable{{/if}}"
+        src="{{actor.img}}"
+        alt="{{actor.name}}"
+        {{#if editable}}data-action="editImage" data-edit="img" title="Click to change Crew emblem"{{/if}}
+      />
+    {{/if}}
+    <div class="header-fields crew-identity">
+      {{> disjunctus-inline-edit
+        editable=editable
+        name="name"
+        value=actor.name
+        placeholder="Crew Name"
+        title="Click to edit Crew Name"
+        containerClass="inline-title-edit"
+        displayClass="borderless-title"
+        inputClass="borderless-title"
+      }}
+      <div class="crew-reputation-line">
       {{#if editable}}
         <span class="inline-click-edit crew-reputation-edit" data-placeholder="A ... Crew">
           <span class="inline-click-display crew-reputation-display {{#unless reputation}}muted{{/unless}}" role="button" tabindex="0" title="Click to edit Crew Reputation">
@@ -79,3 +91,4 @@
     </label>
   </div>
 {{/if}}
+</div>

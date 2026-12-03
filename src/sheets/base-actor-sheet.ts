@@ -1,13 +1,16 @@
 import type { DisjunctusActor } from "../documents/actor.js";
 import { getWorldBooleanSetting } from "../logging/settings.js";
 import { CLOCK_STYLE_CONFIG } from "../logic/clocks.js";
+import { collectDocumentsInFolderTree } from "../logic/folders.js";
 import {
   bindAutoSizeInputs,
   bindGmOfflineSelectGuards,
   bindInlineClickEdits,
   bindInteractiveClockClicks,
   deleteLinkedClockFromTarget,
+  injectHeaderImageControl,
   openLinkedClockFromTarget,
+  resolveDroppedFolder,
   unlinkLinkedClockFromTarget,
 } from "./sheet-helpers.js";
 
@@ -115,6 +118,7 @@ export abstract class BaseDisjunctusActorSheet extends HandlebarsApplicationMixi
     root: HTMLElement,
     options?: CommonSheetEnhancementsOptions,
   ): void {
+    injectHeaderImageControl(this.element, this.actor, this.isEditable);
     bindAutoSizeInputs(root, this.isEditable);
     if (options?.bindInlineEdits !== false) {
       bindInlineClickEdits(root, this.isEditable, options?.formatInlineDisplay);
@@ -129,6 +133,39 @@ export abstract class BaseDisjunctusActorSheet extends HandlebarsApplicationMixi
     if (options?.bindGmOfflineSelects) {
       bindGmOfflineSelectGuards(root);
     }
+  }
+
+  override async _onDrop(event: DragEvent): Promise<unknown> {
+    const data = foundry.applications.ux.TextEditor.getDragEventData(event);
+    if (data?.type === "Folder") {
+      if (!this.isEditable) return null;
+      const folder = await resolveDroppedFolder(data);
+      if (!folder) return null;
+      if (folder.type === "Actor") {
+        const droppedActors = collectDocumentsInFolderTree(
+          folder.id,
+          game.folders.contents,
+          game.actors.contents,
+        );
+        for (const actor of droppedActors) {
+          await this._onDropActor(event, actor);
+        }
+        return droppedActors;
+      }
+      if (folder.type === "Item") {
+        const droppedItems = collectDocumentsInFolderTree(
+          folder.id,
+          game.folders.contents,
+          game.items.contents,
+        );
+        for (const item of droppedItems) {
+          await this._onDropItem(event, item);
+        }
+        return droppedItems;
+      }
+      return null;
+    }
+    return super._onDrop(event);
   }
 
   override _onChangeForm(formConfig: unknown, event: Event): void {

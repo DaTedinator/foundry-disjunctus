@@ -16,14 +16,24 @@
         {{/if}}
       </div>
       <a
-        class="upgrade-title"
+        class="upgrade-title {{#if item.fine}}item-fine{{/if}}"
         data-action="openZoneUpgrade"
         data-zone-uuid="{{zoneUuid}}"
         data-item-id="{{item.id}}"
         {{#if item.summary}}data-tooltip-html="{{item.summary}}"{{/if}}
       >
-        {{#if item.fine}}Fine {{/if}}{{item.name}}{{#if item.selectedOptionLabel}} ({{item.selectedOptionLabel}}){{/if}}
+        {{item.name}}{{#if item.selectedOptionLabel}} ({{item.selectedOptionLabel}}){{/if}}
       </a>
+      {{#if (and editable item.canImprove)}}
+        <button
+          type="button"
+          class="upgrade-improve-btn {{#if gmOffline}}gm-offline{{/if}}"
+          data-action="improveZoneUpgrade"
+          data-zone-uuid="{{zoneUuid}}"
+          data-item-id="{{item.id}}"
+          {{#if gmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Improve: {{item.nextImprovementLabel}}"{{/if}}
+        >Improve</button>
+      {{/if}}
     </div>
     {{#if item.activeEffect}}
       <div class="upgrade-active-effect">{{{item.activeEffect}}}</div>
@@ -49,9 +59,18 @@
           <span class="pip-dot {{#if item.unlocked}}filled{{/if}}"></span>
         {{/if}}
       </div>
-      <a class="upgrade-title" data-action="openItem" {{#if item.summary}}data-tooltip-html="{{item.summary}}"{{/if}}>
-        {{#if item.fine}}Fine {{/if}}{{item.name}}{{#if item.selectedOptionLabel}} ({{item.selectedOptionLabel}}){{/if}}
+      <a class="upgrade-title {{#if item.fine}}item-fine{{/if}}" data-action="openItem" {{#if item.summary}}data-tooltip-html="{{item.summary}}"{{/if}}>
+        {{item.name}}{{#if item.selectedOptionLabel}} ({{item.selectedOptionLabel}}){{/if}}
       </a>
+      {{#if (and editable item.canImprove)}}
+        <button
+          type="button"
+          class="upgrade-improve-btn"
+          data-action="improveEmbeddedUpgrade"
+          data-item-id="{{item.id}}"
+          title="Improve: {{item.nextImprovementLabel}}"
+        >Improve</button>
+      {{/if}}
       {{#if editable}}
         <button type="button" class="subtle-x" data-action="deleteItem" title="{{#if deleteTitle}}{{deleteTitle}}{{else}}Remove{{/if}}">×</button>
       {{/if}}

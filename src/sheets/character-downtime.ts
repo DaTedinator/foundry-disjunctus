@@ -1,7 +1,11 @@
 import { DEFAULT_CREW_XP_PER_LEVEL, DEFAULT_XP_PER_LEVEL } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
 import { createCategorizedClock } from "../documents/clock.js";
-import { triggerCharacterLevelUp, triggerOverindulgeEvent } from "../documents/events.js";
+import {
+  triggerCharacterLevelUp,
+  triggerCrewLevelUp,
+  triggerOverindulgeEvent,
+} from "../documents/events.js";
 import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
 import { getWorldNumberSetting } from "../logging/settings.js";
 import { computeAdvancementXp, computeIndulgeVice } from "../logic/downtime.js";
@@ -199,6 +203,9 @@ export async function handleTrain(
 
   if (actor.type === "character") {
     const event = await triggerCharacterLevelUp(actor, tutorActor);
+    await EventWindow.openForActor(actor, event.id);
+  } else if (actor.type === "crew") {
+    const event = await triggerCrewLevelUp(actor);
     await EventWindow.openForActor(actor, event.id);
   }
 }

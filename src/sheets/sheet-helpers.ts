@@ -5,6 +5,7 @@ import {
   requestAdvanceClock,
   warnGmRequired,
 } from "../documents/gm-queries.js";
+import { recordLogNote } from "../logging/change-log.js";
 import { toClockViewData, type ClockViewData } from "../logic/clocks.js";
 import { escapeHtml, isRichTextEmpty } from "../logic/text.js";
 import {
@@ -497,6 +498,8 @@ export interface UpgradeView {
   readonly activeEffect: string;
   readonly selectedOptionLabel: string;
   readonly unlockedEnhancements: readonly EnhancementEntry[];
+  readonly canImprove: boolean;
+  readonly nextImprovementLabel: string;
 }
 
 /**
@@ -507,6 +510,12 @@ export interface UpgradeView {
  */
 export function buildUpgradeView(item: Item): UpgradeView {
   const sys = getUpgradeSystem(item);
+  const nextTierIdx = sys.improvements.findIndex((t) => !t.unlocked);
+  const nextTier = nextTierIdx >= 0 ? sys.improvements[nextTierIdx] : undefined;
+  const singleOptLabel =
+    nextTier && nextTier.options.length === 1 ? nextTier.options[0]?.label.trim() : "";
+  const nextImprovementLabel =
+    nextTierIdx >= 0 ? singleOptLabel || `Improvement Tier ${nextTierIdx + 1}` : "";
   return {
     id: item.id,
     name: item.name,
@@ -518,6 +527,8 @@ export function buildUpgradeView(item: Item): UpgradeView {
     activeEffect: getActiveUpgradeEffect(sys),
     selectedOptionLabel: getActiveUpgradeLabel(sys),
     unlockedEnhancements: getUnlockedEnhancements(sys.enhancements),
+    canImprove: sys.unlocked && nextTierIdx >= 0,
+    nextImprovementLabel,
   };
 }
 
@@ -537,8 +548,55 @@ export async function toggleEmbeddedUpgradeUnlocked(
   const { unlocked } = getUpgradeSystem(item);
   const nextUnlocked = !unlocked;
   await item.update({ "system.unlocked": nextUnlocked });
+  await recordLogNote(
+    "crew",
+    owner,
+    `${nextUnlocked ? "Unlocked" : "Locked"} Upgrade: ${item.name}`,
+  );
   if (nextUnlocked) {
     await triggerUpgradeOptionsIfNeeded(owner, item);
+  }
+}
+
+/**
+ * Unlock the next un-unlocked Improvement tier on an embedded `upgrade` Item
+ * owned by `owner`, auto-selecting single-option tiers or prompting `EventWindow`
+ * when the tier has multiple choices.
+ *
+ * @param owner - Actor owning the embedded Upgrade Item.
+ * @param itemId - Embedded Upgrade Item ID.
+ */
+export async function improveEmbeddedUpgrade(
+  owner: Actor,
+  itemId: string,
+): Promise<void> {
+  if (!owner.isOwner || !itemId) return;
+  const item = owner.items.get(itemId);
+  if (!item || item.type !== "upgrade") return;
+  const sys = getUpgradeSystem(item);
+  if (!sys.unlocked) return;
+  const nextTierIdx = sys.improvements.findIndex((t) => !t.unlocked);
+  if (nextTierIdx < 0) return;
+
+  const nextImprovements = sys.improvements.map((tier, idx) =>
+    idx === nextTierIdx
+      ? {
+          ...tier,
+          unlocked: true,
+          ...(tier.options.length === 1 && tier.selectedOption < 0 ? { selectedOption: 0 } : {}),
+        }
+      : tier,
+  );
+  await item.update({ "system.improvements": nextImprovements });
+  await recordLogNote(
+    "crew",
+    owner,
+    `Improved Upgrade: ${item.name} (Tier ${nextTierIdx + 1})`,
+  );
+
+  const unlockedTier = sys.improvements[nextTierIdx];
+  if (unlockedTier && unlockedTier.options.length >= 2 && unlockedTier.selectedOption < 0) {
+    await triggerUpgradeOptionsIfNeeded(owner, item, nextTierIdx);
   }
 }
 
@@ -584,4 +642,96 @@ export async function enrichRichTextField(
     enriched: hasContent ? enrichedRaw : "",
     hasContent,
   };
+}
+
+/**
+ * Inject a compact image-picker control button into the sheet's `.window-header`
+ * (next to Foundry's UUID/config buttons) so documents with hidden default portraits
+ * remain 1-click editable.
+ *
+ * @param root - Rendered ApplicationV2 element or inner content container.
+ * @param doc - Target `Actor` or `Item` document whose `img` field will be updated.
+ * @param isEditable - Whether the current user can edit the document.
+ */
+export function injectHeaderImageControl(
+  root: HTMLElement | null | undefined,
+  doc: Actor | Item,
+  isEditable: boolean,
+): void {
+  if (!root || typeof root.querySelector !== "function") return;
+  const header =
+    root.querySelector<HTMLElement>(".window-header") ??
+    root.closest?.<HTMLElement>(".application")?.querySelector<HTMLElement>(".window-header") ??
+    null;
+  if (!header) return;
+
+  const existing = header.querySelector<HTMLButtonElement>(".disjunctus-header-image-btn");
+  if (!isEditable) {
+    existing?.remove();
+    return;
+  }
+  if (existing) return;
+
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "header-control icon fa-solid fa-image disjunctus-header-image-btn";
+  btn.title = "Set Image";
+  btn.setAttribute("data-tooltip", "Set Image");
+  btn.setAttribute("aria-label", "Set Image");
+  btn.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const Picker =
+      foundry.applications.apps.FilePicker.implementation ?? foundry.applications.apps.FilePicker;
+    const fp = new Picker({
+      type: "image",
+      current: doc.img,
+      callback: async (path: string) => {
+        if (path && path !== doc.img) {
+          await doc.update({ img: path });
+        }
+      },
+    });
+    void fp.browse();
+  });
+
+  const copyUuidBtn = header.querySelector<HTMLElement>('[data-action="copyUuid"]');
+  const closeBtn = header.querySelector<HTMLElement>('[data-action="close"]');
+  if (copyUuidBtn?.nextSibling) {
+    header.insertBefore(btn, copyUuidBtn.nextSibling);
+  } else if (closeBtn) {
+    header.insertBefore(btn, closeBtn);
+  } else {
+    header.appendChild(btn);
+  }
+}
+
+/**
+ * Resolve a Foundry `Folder` document from `TextEditor.getDragEventData` drag payload
+ * (supporting both `uuid` and `id` formats).
+ *
+ * @param data - Parsed drag payload where `data.type === "Folder"`.
+ * @returns Matched `Folder` instance, or `null` if unavailable.
+ */
+export async function resolveDroppedFolder(
+  data: Record<string, unknown>,
+): Promise<Folder | null> {
+  const rawUuid = typeof data.uuid === "string" ? data.uuid.trim() : "";
+  const rawId =
+    typeof data.id === "string" && data.id.trim()
+      ? data.id.trim()
+      : rawUuid.split(".").pop()?.trim() ?? "";
+
+  const localMatch = game.folders.contents.find(
+    (f) => (rawId && f.id === rawId) || (rawUuid && f.uuid === rawUuid),
+  );
+  if (localMatch) return localMatch;
+
+  if (rawUuid) {
+    const resolved = await fromUuid(rawUuid);
+    if (resolved && "type" in resolved && (resolved.type === "Actor" || resolved.type === "Item")) {
+      return resolved as unknown as Folder;
+    }
+  }
+  return null;
 }

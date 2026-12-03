@@ -6,7 +6,7 @@ import { describeEventReward } from "../logic/events.js";
 import { transformClockSubmitData } from "../logic/sheet-submit.js";
 import { getCharacterSystem, getClockSystem, getCrewSystem } from "../types/system.js";
 import { openEventBuilderDialog } from "./event-dialogs.js";
-import { enrichRichTextField } from "./sheet-helpers.js";
+import { bindInlineClickEdits, enrichRichTextField } from "./sheet-helpers.js";
 
 const { HandlebarsApplicationMixin } = foundry.applications.api;
 const { ActorSheetV2 } = foundry.applications.sheets;
@@ -104,6 +104,7 @@ export class ClockSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     options: Record<string, unknown>,
   ): Promise<void> {
     await super._onRender(context, options);
+    bindInlineClickEdits(this.element, this.isEditable);
     if (!this.isEditable) return;
 
     const visuals = this.element.querySelector<HTMLElement>(".clock-visuals");
@@ -151,7 +152,6 @@ export class ClockSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       submitLabel: "Save Event",
       initialBlueprint: current,
       targetActor,
-      showDeleteClockOption: true,
     });
     if (!blueprint) return;
     await this.actor.update({

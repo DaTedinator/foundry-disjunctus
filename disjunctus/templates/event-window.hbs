@@ -32,14 +32,27 @@
             {{#if hasDecider}}
               Decider: <strong>{{deciderName}}</strong>
             {{else}}
-              Crew Decision — No decider rolled yet
+              Crew Decision — No decider chosen yet
             {{/if}}
           </span>
           {{#if canAct}}
-            <button type="button" class="event-decider-btn" data-action="rollDecider">
-              <i class="fas fa-dice"></i>
-              <span>{{#if hasDecider}}Re-roll Who Chooses{{else}}Roll Who Chooses{{/if}}</span>
-            </button>
+            <div class="event-decider-controls">
+              {{#if (and isGM crewMembers.length)}}
+                <select class="event-decider-select" aria-label="Choose Crew Member Decider">
+                  {{#each crewMembers}}
+                    <option value="{{this.uuid}}" {{#if this.selected}}selected{{/if}}>{{this.name}}</option>
+                  {{/each}}
+                </select>
+                <button type="button" class="event-decider-btn" data-action="assignDecider" title="GM: Set Decider">
+                  <i class="fas fa-user-check"></i>
+                  <span>Pick</span>
+                </button>
+              {{/if}}
+              <button type="button" class="event-decider-btn" data-action="rollDecider">
+                <i class="fas fa-dice"></i>
+                <span>{{#if hasDecider}}Re-roll{{else}}Roll{{/if}}</span>
+              </button>
+            </div>
           {{/if}}
         </div>
       {{/if}}
@@ -62,14 +75,12 @@
 
       <div class="event-cards-grid {{layoutClass}} {{#if isSingleGrant}}single-option{{/if}}">
         {{#each options}}
-          <article class="event-card {{this.toneClass}} {{#if this.isRare}}event-card--rare{{/if}} {{#if this.isMythic}}event-card--mythic{{/if}} {{#if this.disabled}}event-card--disabled{{/if}}">
+          <article class="event-card {{this.toneClass}} {{#if this.alwaysSelected}}event-card--always-selected{{/if}} {{#if this.isSelected}}event-card--selected{{/if}} {{#if this.isRare}}event-card--rare{{/if}} {{#if this.isMythic}}event-card--mythic{{/if}} {{#if this.disabled}}event-card--disabled{{/if}}" data-option-id="{{this.id}}">
+            {{#if this.badge}}
+              <div class="event-card-badge">{{this.badge}}</div>
+            {{/if}}
             <header class="event-card-head">
-              <div class="event-card-head-top">
-                <h3 class="event-card-title">{{this.title}}</h3>
-                {{#if this.badge}}
-                  <span class="event-card-badge">{{this.badge}}</span>
-                {{/if}}
-              </div>
+              <h3 class="event-card-title">{{this.title}}</h3>
               {{#if this.subtitle}}
                 <span class="event-card-subtitle">{{this.subtitle}}</span>
               {{/if}}
@@ -147,10 +158,25 @@
             </div>
 
             <footer class="event-card-footer">
-              {{#if this.disabled}}
+              {{#if this.alwaysSelected}}
+                <span class="event-always-included-pill">
+                  <i class="fas fa-circle-check"></i>
+                  <span>Always Included</span>
+                </span>
+              {{else if this.disabled}}
                 <span class="event-disabled-note">{{this.disabledReason}}</span>
-              {{else}}
-                {{#if @root.canAct}}
+              {{else if @root.canAct}}
+                {{#if @root.isMultiSelect}}
+                  <button
+                    type="button"
+                    class="event-choose-btn event-select-toggle-btn {{#if this.isSelected}}selected{{/if}}"
+                    data-action="toggleOptionSelection"
+                    data-option-id="{{this.id}}"
+                    aria-pressed="{{#if this.isSelected}}true{{else}}false{{/if}}"
+                  >
+                    {{#if this.isSelected}}<i class="fas fa-check"></i> Selected{{else}}Select{{/if}}
+                  </button>
+                {{else}}
                   <button
                     type="button"
                     class="event-choose-btn"
@@ -164,9 +190,28 @@
         {{/each}}
       </div>
 
-      {{#if canDismiss}}
+      {{#if (or canDismiss (and canAct (or isMultiSelect acceptAlwaysOnly)))}}
         <footer class="event-window-footer">
-          <button type="button" class="event-dismiss-btn" data-action="dismissEvent">Dismiss Event</button>
+          {{#if (and canAct isMultiSelect)}}
+            <div class="event-multi-confirm-group">
+              <span class="event-multi-count">Selected {{selectedCount}} / {{effectivePickCount}}</span>
+              <button
+                type="button"
+                class="event-confirm-multi-btn"
+                data-action="confirmMultiSelection"
+                {{#unless canConfirmMulti}}disabled{{/unless}}
+              >Confirm Selection</button>
+            </div>
+          {{else if (and canAct acceptAlwaysOnly)}}
+            <button
+              type="button"
+              class="event-confirm-multi-btn"
+              data-action="confirmMultiSelection"
+            >Accept</button>
+          {{/if}}
+          {{#if canDismiss}}
+            <button type="button" class="event-dismiss-btn" data-action="dismissEvent">Dismiss Event</button>
+          {{/if}}
         </footer>
       {{/if}}
     {{/if}}

@@ -12,7 +12,9 @@ import {
   setSymmetricFactionRelation,
   unlinkNpcFromFaction,
 } from "../documents/relationships.js";
+import { recordLogNote } from "../logging/change-log.js";
 import { clampRelationStatus, formatRelationStatus } from "../logic/relations.js";
+import { isDefaultDocumentImage } from "../logic/text.js";
 import { getFactionSystem, getNpcSystem } from "../types/system.js";
 import { BaseDisjunctusActorSheet } from "./base-actor-sheet.js";
 import { enrichRichTextField, resolveLinkedClocks } from "./sheet-helpers.js";
@@ -21,6 +23,7 @@ interface FactionMemberView {
   readonly uuid: string;
   readonly name: string;
   readonly img: string;
+  readonly hasCustomImage: boolean;
   readonly slug: string;
   readonly factionRole: string;
   readonly canEditNpc: boolean;
@@ -30,6 +33,7 @@ interface FactionRelationView {
   readonly uuid: string;
   readonly name: string;
   readonly img: string;
+  readonly hasCustomImage: boolean;
   readonly typeLabel: string;
   readonly status: number;
   readonly statusLabel: string;
@@ -112,6 +116,7 @@ export class FactionSheet extends BaseDisjunctusActorSheet {
         uuid: a.uuid,
         name: a.name,
         img: a.img,
+        hasCustomImage: !isDefaultDocumentImage(a.img),
         tier: getFactionSystem(a).tier,
         canEditChild: this.isEditable && a.isOwner,
       }));
@@ -124,6 +129,7 @@ export class FactionSheet extends BaseDisjunctusActorSheet {
           uuid: a.uuid,
           name: a.name,
           img: a.img,
+          hasCustomImage: !isDefaultDocumentImage(a.img),
           slug: npcSys.slug,
           factionRole: npcSys.factionRole,
           canEditNpc: this.isEditable && a.isOwner,
@@ -142,6 +148,7 @@ export class FactionSheet extends BaseDisjunctusActorSheet {
         uuid: partner.uuid,
         name: partner.name,
         img: partner.img,
+        hasCustomImage: !isDefaultDocumentImage(partner.img),
         typeLabel: partner.type === "crew" ? "Crew" : "Faction",
         status,
         statusLabel: formatRelationStatus(status),
@@ -170,6 +177,7 @@ export class FactionSheet extends BaseDisjunctusActorSheet {
       relations,
       linkedClocks,
       ...this.prepareClockStyleContext(),
+      hasCustomImage: !isDefaultDocumentImage(this.actor.img),
       editable: this.isEditable,
     };
   }
@@ -270,6 +278,13 @@ export class FactionSheet extends BaseDisjunctusActorSheet {
     const partner = await fromUuid(uuid);
     if (partner && "items" in partner) {
       await setSymmetricFactionRelation(this.actor, partner, next);
+      if (partner.type === "crew") {
+        await recordLogNote(
+          "crewFactionStatus",
+          partner,
+          `Status with ${this.actor.name}: ${formatRelationStatus(current)} → ${formatRelationStatus(next)}`,
+        );
+      }
     }
   }
 
@@ -282,7 +297,15 @@ export class FactionSheet extends BaseDisjunctusActorSheet {
     const uuid =
       target.closest<HTMLElement>("[data-actor-uuid]")?.dataset.actorUuid ?? target.dataset.uuid;
     if (!uuid) return;
+    const partner = await fromUuid(uuid);
     await removeSymmetricFactionRelation(this.actor, uuid);
+    if (partner && "items" in partner && partner.type === "crew") {
+      await recordLogNote(
+        "crewFactionStatus",
+        partner,
+        `Removed faction relation with ${this.actor.name}`,
+      );
+    }
   }
 
   async _onCreateFactionClock(): Promise<void> {

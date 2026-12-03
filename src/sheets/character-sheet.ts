@@ -12,6 +12,7 @@ import {
 import { createCategorizedClock } from "../documents/clock.js";
 import { pushPendingEventToActor, triggerBreakTemptationEvent } from "../documents/events.js";
 import { resolveAutoContactFolder } from "../documents/folders.js";
+import { openGenerateNpcDialog } from "../documents/npc-generator.js";
 import { recordSheetChange } from "../logging/change-log.js";
 import {
   getWorldBooleanSetting,
@@ -21,8 +22,10 @@ import {
 import { transformCharacterSubmitData } from "../logic/sheet-submit.js";
 import { collectAvailableTutorUuids } from "../logic/relations.js";
 import { getUnlockedEnhancements } from "../logic/upgrades.js";
+import { isDefaultDocumentImage } from "../logic/text.js";
 import { promptDarkSideCheck } from "../rolls/dark-side-check.js";
 import { openRollDialog } from "../rolls/roll-dialog.js";
+import { openUseTheForceDialog } from "../rolls/use-force-dialog.js";
 import {
   getAbilitySystem,
   getCharacterSystem,
@@ -81,6 +84,7 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       rollFortune: CharacterSheet.prototype._onRollFortune,
       flashback: CharacterSheet.prototype._onFlashback,
       darkSideCheck: CharacterSheet.prototype._onDarkSideCheck,
+      useTheForce: CharacterSheet.prototype._onUseTheForce,
       editAttribute: CharacterSheet.prototype._onEditAttribute,
       setPip: CharacterSheet.prototype._onSetPip,
       setForcePip: CharacterSheet.prototype._onSetForcePip,
@@ -108,10 +112,12 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       reTenet: CharacterSheet.prototype._onReTenet,
       editTenet: CharacterSheet.prototype._onEditTenet,
       createLinkedContact: CharacterSheet.prototype._onCreateLinkedContact,
+      generateContact: CharacterSheet.prototype._onGenerateContact,
       cycleContactStanding: CharacterSheet.prototype._onCycleContactStanding,
       openContact: CharacterSheet.prototype._onOpenContact,
       unlinkContact: CharacterSheet.prototype._onUnlinkContact,
       indulgeVice: CharacterSheet.prototype._onIndulgeVice,
+      toggleDowntimeSpendCoin: CharacterSheet.prototype._onToggleDowntimeSpendCoin,
       resetDowntime: CharacterSheet.prototype._onResetDowntime,
       acquire: CharacterSheet.prototype._onAcquire,
       workForCoin: CharacterSheet.prototype._onWorkForCoin,
@@ -251,17 +257,12 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       .filter((i) => i.type === "skill")
       .map((item) => {
         const sSys = getSkillSystem(item);
-        const isFine = sSys.fine;
-        const displayName =
-          isFine && !item.name.toLowerCase().startsWith("fine ")
-            ? `Fine ${item.name}`
-            : item.name;
         return {
           id: item.id,
           name: item.name,
-          displayName,
+          displayName: item.name,
           isForcePower: sSys.forceSkill,
-          fine: isFine,
+          fine: sSys.fine,
           summary: sSys.summary,
         };
       });
@@ -275,6 +276,7 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
           name: item.name,
           load: gSys.load,
           carried: gSys.carried,
+          fine: gSys.fine,
           isZeroLoad: gSys.load === 0,
           summary: gSys.summary,
         };
@@ -309,6 +311,7 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
           uuid: doc.uuid,
           name: doc.name,
           img: doc.img,
+          hasCustomImage: !isDefaultDocumentImage(doc.img),
           slug: getNpcSystem(doc).slug,
           standing: entry.standing,
           standingSymbol: symbol,
@@ -449,6 +452,8 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       discreetMax,
       conspicuousMax,
       maxLoad,
+      isOverLoad: maxLoad !== null && (derived?.carriedLoad ?? 0) > maxLoad,
+      namePlaceholder: sys.useAliasAsName ? "Alias" : "Character Name",
       headerCompact,
       skillAndMinorPowers,
       discreetGear: nonSkillGear.filter((g) => g.load <= 1),
@@ -494,6 +499,7 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       gmClockTemplate,
       gmContactTemplate,
       ...this.prepareClockStyleContext(),
+      hasCustomImage: !isDefaultDocumentImage(actor.img),
       editable: this.isEditable,
       isUnlinkedToken: actor.isToken === true && actor.token?.actorLink === false,
     };
@@ -601,6 +607,10 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
 
   async _onDarkSideCheck(): Promise<void> {
     await promptDarkSideCheck(this.disjunctusActor);
+  }
+
+  async _onUseTheForce(): Promise<void> {
+    await openUseTheForceDialog(this.disjunctusActor);
   }
 
   async _onEditAttribute(_event: Event, target: HTMLElement): Promise<void> {
@@ -870,6 +880,14 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
     }
   }
 
+  async _onGenerateContact(): Promise<void> {
+    if (!this.isEditable || game.user?.isGM !== true) return;
+    await openGenerateNpcDialog({
+      linkToCharacter: this.disjunctusActor,
+      defaultIsContact: true,
+    });
+  }
+
   async _onCycleContactStanding(_event: Event, target: HTMLElement): Promise<void> {
     const uuid = target.closest<HTMLElement>("[data-contact-uuid]")?.dataset.contactUuid;
     const rawCurrent = Number(target.dataset.standing ?? 0);
@@ -893,6 +911,12 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
 
   async _onIndulgeVice(): Promise<void> {
     await handleIndulgeVice(this.disjunctusActor);
+  }
+
+  async _onToggleDowntimeSpendCoin(): Promise<void> {
+    if (!this.isEditable) return;
+    const current = getCharacterSystem(this.actor).downtime.spendCoin;
+    await this.actor.update({ "system.downtime.spendCoin": !current });
   }
 
   async _onResetDowntime(): Promise<void> {

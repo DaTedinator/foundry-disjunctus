@@ -1,0 +1,31 @@
+This list is NOT comprehensive, it's just my personal tracking of stuff I'm noticing. Do not implement/address these issues until specifically instructed.
+
+- [x] Class event - item is a weird tag instead of the actual item name
+- [x] Hide generic portraits from everywhere, not just their main sheet
+- [x] Checking the fine box on an item makes it bold, it doesn't add "fine" to the name
+- [x] Checking Discreet or Conspicuous should also gray out the other's header, just like Discreen grays out Conspicuous items
+- [x] Turn the Load header red (the bar, not the text) if load is over capacity
+- [x] Roll dialogue tabs need to be a smidge wider, they're wrapping the text right now
+- [x] Remove the #d6kh text from roll messages
+- [x] We should do a full chat log review - what gets logged, what doesn't? What *should* get logged and what shouldn't?
+- [x] Change action text to the Force font if the action has at least 1 force pip and force pips were used. Maybe change the color too? A highlight around the card, maybe?
+- [x] Trauma dialog, the Xs need to be inline
+- [x] Clock titles to edit-inline? Fuckin' all editable text to edit-inline? They at least need to wrap or summat
+- [x] Move the "clock disappears when complete" out of the events field and into the clock settings
+- [x] Default Supply and Project clocks to disappearing when filled.
+- [x] NPC generator needs to generate slugs, too
+- [x] Increase max stress on full actualization
+- [x] Typo in [x] Studies: abilitys to abilities
+- [x] Exclude general from [Category] Studies
+- [x] Option event closed crew sheet; it shouldn't
+- [x] Let the GM choose to decide who picks, as an option instead of voting or picking randomly
+- [x] Need to fix tutor ability draw name - [Category] Lessons instead of [Ability] Lessons
+- [x] New enhancements that need to be discussed with GM should still create a new placeholder enhancement in the ability - call it "New Enhancement", with the description "Effect TBD"
+- [x] Getting a harm should clear the Healing clock
+- [x] Crits on threat rolls (including desperate rolls) should include a buttton to gain 1 edge
+- [x] I want a "use the Force" button in the header that pops up a dialog with one tab like a push roll, and one tab that's just "Spend 1 edge"
+  - [x] With this many buttons, let's split it into two columns for Force-Sensitive characters
+- [x] When an upgrade (not an ability!) that has potential improvements is active (its box is checked), include a button somewhere to improve it
+- [x] Crew sheet advancement +s should be inline
+- [x] Crew level ups need to be implemented
+- [x] Overindulging should clear Tempted

@@ -291,6 +291,7 @@ declare class Actor {
   isToken?: boolean;
   token?: TokenDocument | null;
   prototypeToken?: { actorLink?: boolean };
+  flags?: Record<string, unknown>;
   system: Record<string, unknown>;
   items: {
     contents: Item[];
@@ -337,6 +338,7 @@ declare class Item {
 
 declare class Folder {
   id: string;
+  readonly uuid?: string;
   name: string;
   type: "Actor" | "Item";
   folder: Folder | null;
@@ -478,6 +480,8 @@ declare const game: {
     deleteEverything: () => Promise<void>;
     syncLinkedTokens?: () => Promise<number>;
     openGmPendingEvents?: () => unknown;
+    generateNpc?: (options?: Record<string, unknown>) => Promise<Actor | null>;
+    openGenerateNpcDialog?: (options?: Record<string, unknown>) => Promise<Actor | null>;
   };
 };
 

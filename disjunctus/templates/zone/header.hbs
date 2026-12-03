@@ -1,12 +1,23 @@
 <header class="sheet-header zone-header">
-  <img
-    class="portrait-2-3 {{#if editable}}clickable{{/if}}"
-    src="{{actor.img}}"
-    alt="{{actor.name}}"
-    {{#if editable}}data-action="editImage" data-edit="img" title="Click to change Zone image"{{/if}}
-  />
+  {{#if hasCustomImage}}
+    <img
+      class="portrait-2-3 {{#if editable}}clickable{{/if}}"
+      src="{{actor.img}}"
+      alt="{{actor.name}}"
+      {{#if editable}}data-action="editImage" data-edit="img" title="Click to change Zone image"{{/if}}
+    />
+  {{/if}}
   <div class="header-fields">
-    <input type="text" class="borderless-title" name="name" value="{{actor.name}}" placeholder="Zone Name" />
+    {{> disjunctus-inline-edit
+      editable=editable
+      name="name"
+      value=actor.name
+      placeholder="Zone Name"
+      title="Click to edit Zone Name"
+      containerClass="inline-title-edit"
+      displayClass="borderless-title"
+      inputClass="borderless-title"
+    }}
     {{> disjunctus-inline-edit
       editable=editable
       name="system.location"

@@ -1,3 +1,4 @@
+import { openGenerateNpcDialog } from "../documents/npc-generator.js";
 import { ClocksSidebarTab } from "./clocks-tab.js";
 import { createNativeDirectoryTab } from "./tabbed-directory.js";
 
@@ -30,6 +31,17 @@ const PeopleTab = createNativeDirectoryTab({
     //{ key: "all", label: "All", allowedTypes: ["character", "npc"], matches: () => true },
     { key: "pcs", label: "PCs", allowedTypes: ["character"], matches: (doc) => doc.type === "character" },
     { key: "npcs", label: "NPCs", allowedTypes: ["npc"], matches: (doc) => doc.type === "npc" },
+  ],
+  headerActions: [
+    {
+      id: "generate-npc",
+      label: "Generate NPC",
+      icon: "fa-solid fa-wand-magic-sparkles",
+      tooltip: "Generate Star Wars NPC & Portrait Prompt (GM)",
+      cssClass: "disjunctus-generate-npc-btn",
+      gmOnly: true,
+      onClick: () => openGenerateNpcDialog({ defaultIsContact: false }),
+    },
   ],
 });
 

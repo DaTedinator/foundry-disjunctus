@@ -1,13 +1,17 @@
+import { matchesActorRef } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
 import {
-  applyEventOption,
+  applyEventOptions,
+  assignCrewEventDecider,
   dismissPendingEvent,
   rollCrewEventDecider,
+  type EventOptionSelection,
 } from "../documents/events.js";
 import { getGmPendingEvents } from "../logging/settings.js";
 import {
   describeEventReward,
   type EventInputField,
+  type EventOption,
   type PendingEvent,
 } from "../logic/events.js";
 import { escapeHtml } from "../logic/text.js";
@@ -54,6 +58,8 @@ interface EventOptionView {
   readonly badge: string;
   readonly isRare: boolean;
   readonly isMythic: boolean;
+  readonly alwaysSelected: boolean;
+  readonly isSelected: boolean;
   readonly toneClass: string;
   readonly buttonLabel: string;
   readonly bonusItems: readonly string[];
@@ -144,6 +150,7 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
   static readonly #openWindows = new Map<string, EventWindow>();
 
   readonly #target: EventWindowTarget;
+  readonly #selectedOptionIds = new Map<string, Set<string>>();
   #selectedEventId: string;
 
   static DEFAULT_OPTIONS: foundry.applications.api.ApplicationConfiguration = {
@@ -153,7 +160,10 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
     actions: {
       selectEventTab: EventWindow.prototype._onSelectEventTab,
       rollDecider: EventWindow.prototype._onRollDecider,
+      assignDecider: EventWindow.prototype._onAssignDecider,
       selectOption: EventWindow.prototype._onSelectOption,
+      toggleOptionSelection: EventWindow.prototype._onToggleOptionSelection,
+      confirmMultiSelection: EventWindow.prototype._onConfirmMultiSelection,
       dismissEvent: EventWindow.prototype._onDismissEvent,
     },
   };
@@ -260,10 +270,28 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
       this.#selectedEventId = activeEvent.id;
     }
 
+    const isGM = game.user?.isGM === true;
     const isGmTarget = this.#target === "gm";
     const isCrewEvent = !isGmTarget && this.#target.type === "crew";
-    const canAct = isGmTarget ? game.user?.isGM === true : this.#target.isOwner === true;
-    const canDismiss = game.user?.isGM === true || (canAct && activeEvent?.dismissible !== false);
+    const crewRefTarget = isCrewEvent ? (this.#target as DisjunctusActor) : null;
+    const crewMembers =
+      crewRefTarget && typeof game !== "undefined" && Array.isArray(game.actors?.contents)
+        ? game.actors.contents
+            .filter(
+              (a) =>
+                a.type === "character" &&
+                matchesActorRef(getCharacterSystem(a).crewUuid, crewRefTarget),
+            )
+            .map((a) => ({
+              uuid: a.uuid,
+              name: a.name,
+              selected: activeEvent?.deciderActorUuid
+                ? matchesActorRef(activeEvent.deciderActorUuid, a)
+                : false,
+            }))
+        : [];
+    const canAct = isGmTarget ? isGM : this.#target.isOwner === true;
+    const canDismiss = isGM || (canAct && activeEvent?.dismissible !== false);
 
     const eventTabs = events.map((ev) => ({
       id: ev.id,
@@ -291,11 +319,48 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
       }),
     );
 
-    const rawOptions = activeEvent?.options ?? [];
-    const isSingleGrant = rawOptions.length === 1 && !rawOptions[0]?.disabled;
+    const rawList = activeEvent?.options ?? [];
+    const hasNativeAlwaysSelected = rawList.some((o) => o.alwaysSelected === true);
+    const synthesizedBonusOption: EventOption | null =
+      activeEvent && !hasNativeAlwaysSelected && (activeEvent.bonusGrants?.length ?? 0) > 0
+        ? {
+            id: "__bonus_grant__",
+            title: "Bonus Grant",
+            subtitle: "Included automatically",
+            badge: "Always Included",
+            alwaysSelected: true,
+            description: bonusGrants
+              .map((b) =>
+                b.detailHtml
+                  ? `<p><strong>${escapeHtml(b.label)}</strong></p>${b.detailHtml}`
+                  : `<p><strong>${escapeHtml(b.label)}</strong></p>`,
+              )
+              .join(""),
+            rewards: [],
+          }
+        : null;
+
+    const orderedRawOptions: EventOption[] = [
+      ...(synthesizedBonusOption ? [synthesizedBonusOption] : []),
+      ...rawList.filter((o) => o.alwaysSelected === true),
+      ...rawList.filter((o) => o.alwaysSelected !== true),
+    ];
+
+    const selectableEnabled = orderedRawOptions.filter((o) => !o.alwaysSelected && !o.disabled);
+    const effectivePickCount =
+      activeEvent && selectableEnabled.length > 0
+        ? Math.min(Math.max(1, activeEvent.pickCount ?? 1), selectableEnabled.length)
+        : 0;
+    const isMultiSelect = effectivePickCount > 1;
+    const activeSelections = activeEvent
+      ? (this.#selectedOptionIds.get(activeEvent.id) ?? new Set<string>())
+      : new Set<string>();
+    const hasAlwaysSelected = orderedRawOptions.some((o) => o.alwaysSelected === true && !o.disabled);
+    const isSingleGrant =
+      orderedRawOptions.length === 1 && !orderedRawOptions[0]?.disabled;
 
     const options: EventOptionView[] = await Promise.all(
-      rawOptions.map(async (opt) => {
+      orderedRawOptions.map(async (opt) => {
         const inputFields: EventInputField[] = [...(opt.inputs ?? [])];
         const bonusSet = new Set(opt.bonusItems ?? []);
         const rewardSummaries: string[] = [];
@@ -318,6 +383,7 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
           if (
             reward.kind === "addAbility" ||
             reward.kind === "unlockEnhancement" ||
+            reward.kind === "chooseAbilityEnhancement" ||
             reward.kind === "addSkill" ||
             reward.kind === "noop" ||
             reward.kind === "takeTrauma" ||
@@ -339,15 +405,19 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
             : opt.tone === "danger"
               ? "event-card--danger"
               : "";
+        const alwaysSelected = opt.alwaysSelected === true;
+        const isSelected = alwaysSelected || (isMultiSelect && activeSelections.has(opt.id));
 
         return {
           id: opt.id,
           title: opt.title,
           subtitle: opt.subtitle ?? "",
           descriptionHtml: await formatEventHtml(opt.description, relativeActor),
-          badge: opt.badge ?? "",
+          badge: opt.badge ?? (alwaysSelected ? "Always Included" : ""),
           isRare: opt.highlightRarity === "rare",
           isMythic: opt.highlightRarity === "mythic",
+          alwaysSelected,
+          isSelected,
           toneClass,
           buttonLabel: opt.buttonLabel || (isSingleGrant ? "Accept" : "Choose"),
           bonusItems: opt.bonusItems ?? [],
@@ -361,11 +431,15 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
 
     const tone = activeEvent?.tone ?? "reward";
     const layout = activeEvent?.layout ?? "cards";
+    const selectedCount = selectableEnabled.filter((o) => activeSelections.has(o.id)).length;
+    const acceptAlwaysOnly = selectableEnabled.length === 0 && hasAlwaysSelected;
 
     return {
       targetName: isGmTarget ? "GM Event Inbox" : this.#target.name,
+      isGM,
       isGmTarget,
       isCrewEvent,
+      crewMembers,
       canAct,
       canDismiss,
       hasEvents: events.length > 0,
@@ -375,10 +449,15 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
       activeEventDescriptionHtml,
       toneClass: `event-tone-${tone}`,
       layoutClass: `event-layout-${layout}`,
-      hasBonusGrants: bonusGrants.length > 0,
+      hasBonusGrants: false,
       bonusGrants,
       options,
       isSingleGrant,
+      isMultiSelect,
+      effectivePickCount,
+      selectedCount,
+      canConfirmMulti: selectedCount === effectivePickCount,
+      acceptAlwaysOnly,
       hasDecider: Boolean(activeEvent?.deciderName),
       deciderName: activeEvent?.deciderName ?? "",
     };
@@ -418,53 +497,147 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
     await this.render();
   }
 
+  async _onAssignDecider(): Promise<void> {
+    if (game.user?.isGM !== true) return;
+    if (this.#target === "gm" || this.#target.type !== "crew") return;
+    const activeEvent = this.#readEvents().find((e) => e.id === this.#selectedEventId);
+    if (!activeEvent) return;
+    const select = this.element?.querySelector<HTMLSelectElement>(".event-decider-select");
+    const chosenUuid = select?.value.trim() ?? "";
+    if (!chosenUuid) return;
+    const actor = game.actors.contents.find((a) => a.uuid === chosenUuid);
+    if (!actor) return;
+    await assignCrewEventDecider(this.#target, activeEvent.id, {
+      actorUuid: actor.uuid,
+      name: actor.name,
+    });
+    await this.render();
+  }
+
+  #readCardInputValues(card: HTMLElement | null): Record<string, string> | null {
+    const inputValues: Record<string, string> = {};
+    if (!card) return inputValues;
+
+    for (const wrap of Array.from(card.querySelectorAll<HTMLElement>(".event-combobox-wrap"))) {
+      const name = wrap.dataset.inputName ?? "";
+      if (!name) continue;
+      const sel = wrap.querySelector<HTMLSelectElement>(".event-combobox-select");
+      const custom = wrap.querySelector<HTMLInputElement>(".event-combobox-custom");
+      const val =
+        sel?.value === "__custom__" ? (custom?.value.trim() ?? "") : (sel?.value.trim() ?? "");
+      if (!val) {
+        ui.notifications.warn("Please enter or choose a value before confirming.");
+        return null;
+      }
+      inputValues[name] = val;
+    }
+
+    for (const el of Array.from(
+      card.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+        "[data-card-input-name]",
+      ),
+    )) {
+      const name = el.dataset.cardInputName ?? "";
+      if (!name) continue;
+      const val = el.value.trim();
+      if (el.dataset.required === "true" && !val) {
+        ui.notifications.warn("Please fill in the required field before confirming.");
+        return null;
+      }
+      inputValues[name] = val;
+    }
+    return inputValues;
+  }
+
+  #collectAlwaysSelectedSelections(activeEvent: PendingEvent): EventOptionSelection[] | null {
+    const out: EventOptionSelection[] = [];
+    for (const opt of activeEvent.options) {
+      if (!opt.alwaysSelected || opt.disabled) continue;
+      const card =
+        this.element?.querySelector<HTMLElement>(`.event-card[data-option-id="${opt.id}"]`) ??
+        null;
+      const inputs = this.#readCardInputValues(card);
+      if (!inputs) return null;
+      out.push({ optionId: opt.id, inputValues: inputs });
+    }
+    return out;
+  }
+
   async _onSelectOption(_event: Event, target: HTMLElement): Promise<void> {
     const optionId = target.dataset.optionId ?? "";
     const activeEvent = this.#readEvents().find((e) => e.id === this.#selectedEventId);
     if (!optionId || !activeEvent) return;
 
     const card = target.closest<HTMLElement>(".event-card");
-    const inputValues: Record<string, string> = {};
+    const inputValues = this.#readCardInputValues(card);
+    if (!inputValues) return;
 
-    if (card) {
-      for (const wrap of Array.from(card.querySelectorAll<HTMLElement>(".event-combobox-wrap"))) {
-        const name = wrap.dataset.inputName ?? "";
-        if (!name) continue;
-        const sel = wrap.querySelector<HTMLSelectElement>(".event-combobox-select");
-        const custom = wrap.querySelector<HTMLInputElement>(".event-combobox-custom");
-        const val =
-          sel?.value === "__custom__" ? (custom?.value.trim() ?? "") : (sel?.value.trim() ?? "");
-        if (!val) {
-          ui.notifications.warn("Please enter or choose a value before confirming.");
-          return;
-        }
-        inputValues[name] = val;
-      }
+    const alwaysSelections = this.#collectAlwaysSelectedSelections(activeEvent);
+    if (!alwaysSelections) return;
 
-      for (const el of Array.from(
-        card.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
-          "[data-card-input-name]",
-        ),
-      )) {
-        const name = el.dataset.cardInputName ?? "";
-        if (!name) continue;
-        const val = el.value.trim();
-        if (el.dataset.required === "true" && !val) {
-          ui.notifications.warn("Please fill in the required field before confirming.");
-          return;
-        }
-        inputValues[name] = val;
-      }
-    }
-
-    const applied = await applyEventOption(
-      this.#target,
-      activeEvent.id,
-      optionId,
-      inputValues,
-    );
+    const applied = await applyEventOptions(this.#target, activeEvent.id, [
+      ...alwaysSelections,
+      { optionId, inputValues },
+    ]);
     if (!applied) return;
 
+    this.#selectedOptionIds.delete(activeEvent.id);
+    const remaining = this.#readEvents();
+    if (remaining.length === 0) {
+      await this.close();
+      return;
+    }
+    this.#selectedEventId = remaining[0]!.id;
+    await this.render();
+  }
+
+  async _onToggleOptionSelection(_event: Event, target: HTMLElement): Promise<void> {
+    const optionId = target.dataset.optionId ?? "";
+    const activeEvent = this.#readEvents().find((e) => e.id === this.#selectedEventId);
+    if (!optionId || !activeEvent) return;
+
+    const selectableEnabled = activeEvent.options.filter((o) => !o.alwaysSelected && !o.disabled);
+    const maxPicks = Math.min(Math.max(1, activeEvent.pickCount ?? 1), selectableEnabled.length);
+    const currentSet = new Set(this.#selectedOptionIds.get(activeEvent.id) ?? []);
+
+    if (currentSet.has(optionId)) {
+      currentSet.delete(optionId);
+    } else {
+      if (currentSet.size >= maxPicks) {
+        ui.notifications.info(`You can choose at most ${maxPicks} option(s). Unselect one first.`);
+        return;
+      }
+      currentSet.add(optionId);
+    }
+
+    this.#selectedOptionIds.set(activeEvent.id, currentSet);
+    await this.render();
+  }
+
+  async _onConfirmMultiSelection(): Promise<void> {
+    const activeEvent = this.#readEvents().find((e) => e.id === this.#selectedEventId);
+    if (!activeEvent) return;
+
+    const alwaysSelections = this.#collectAlwaysSelectedSelections(activeEvent);
+    if (!alwaysSelections) return;
+
+    const chosenIds = Array.from(this.#selectedOptionIds.get(activeEvent.id) ?? []);
+    const chosenSelections: EventOptionSelection[] = [];
+    for (const id of chosenIds) {
+      const card =
+        this.element?.querySelector<HTMLElement>(`.event-card[data-option-id="${id}"]`) ?? null;
+      const inputs = this.#readCardInputValues(card);
+      if (!inputs) return;
+      chosenSelections.push({ optionId: id, inputValues: inputs });
+    }
+
+    const applied = await applyEventOptions(this.#target, activeEvent.id, [
+      ...alwaysSelections,
+      ...chosenSelections,
+    ]);
+    if (!applied) return;
+
+    this.#selectedOptionIds.delete(activeEvent.id);
     const remaining = this.#readEvents();
     if (remaining.length === 0) {
       await this.close();
@@ -477,6 +650,7 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
   async _onDismissEvent(): Promise<void> {
     const activeEvent = this.#readEvents().find((e) => e.id === this.#selectedEventId);
     if (!activeEvent) return;
+    this.#selectedOptionIds.delete(activeEvent.id);
     await dismissPendingEvent(this.#target, activeEvent.id);
     const remaining = this.#readEvents();
     if (remaining.length === 0) {

@@ -40,6 +40,23 @@ FORCE_POWER_ICON = "icons/svg/aura.svg"
 VALID_SHIP_UPGRADE_TYPES = {"upgrade", "system", "weapon", "room"}
 VALID_ZONE_UPGRADE_TYPES = {"base", "vehicle", "general"}
 VALID_FACTION_CATEGORIES = {"inquisitors", "isb", "criminal", "other"}
+VALID_ACTIONS = {
+    "doctor",
+    "investigate",
+    "network",
+    "repair",
+    "slice",
+    "hunt",
+    "pilot",
+    "prowl",
+    "skirmish",
+    "wreck",
+    "clash",
+    "conceal",
+    "persuade",
+    "provoke",
+    "rush",
+}
 
 
 @dataclass(frozen=True)
@@ -1039,6 +1056,7 @@ def compile_vault(vault_dir: Path, out_file: Path, include_contacts: bool = Fals
                         "isCohort": False,
                         "isTutor": False,
                         "tutorAbilities": [],
+                        "tutorActions": [],
                         "description": markdown_to_html(
                             clean_text(note.frontmatter.get("description")) or note.body
                         ),
@@ -1063,6 +1081,16 @@ def compile_vault(vault_dir: Path, out_file: Path, include_contacts: bool = Fals
                 continue
             known_tutor_names.add(note.name.lower())
             raw_tutor_abilities = clean_string_list(note.frontmatter.get("tutor_abilities"))
+            raw_tutor_actions = clean_string_list(note.frontmatter.get("tutor_actions"))
+            normalized_tutor_actions: list[str] = []
+            for act in raw_tutor_actions:
+                act_key = strip_wikilink(act).strip().lower()
+                if not act_key:
+                    continue
+                if act_key not in VALID_ACTIONS:
+                    LOGGER.warning("Unrecognized tutor_action %r in %s.", act, path)
+                if act_key not in normalized_tutor_actions:
+                    normalized_tutor_actions.append(act_key)
             tutors.append(
                 build_foundry_document(
                     name=note.name,
@@ -1079,6 +1107,7 @@ def compile_vault(vault_dir: Path, out_file: Path, include_contacts: bool = Fals
                         "isCohort": False,
                         "isTutor": True,
                         "tutorAbilities": normalize_links(raw_tutor_abilities, known_names, str(path)),
+                        "tutorActions": normalized_tutor_actions,
                         "description": markdown_to_html(
                             clean_text(note.frontmatter.get("description")) or note.body
                         ),

@@ -8,7 +8,7 @@ import type { EventBlueprint } from "../logic/events.js";
 import { resolveFolderSegments } from "../logic/folders.js";
 import { getClockSystem } from "../types/system.js";
 import type { DisjunctusActor } from "./actor.js";
-import { handleClockCompleted } from "./events.js";
+import { cleanupTriggeringClock, handleClockCompleted } from "./events.js";
 import { ensureAutoSortFolderForActor } from "./folders.js";
 
 /**
@@ -26,13 +26,13 @@ export async function advanceWorldClock(
 ): Promise<void> {
   if (clockActor.type !== "clock") return;
 
-  const { value, max, count, completionEvent, completionTriggered } = getClockSystem(clockActor);
+  const { value, max, count, completionEvent, completionTriggered, deleteOnComplete } = getClockSystem(clockActor);
   const totalMax = getTotalClockCapacity(max, count);
   const nextValue = advanceClockValue({ value, max, count }, delta);
   const updates: Record<string, unknown> = { "system.value": nextValue };
 
-  const shouldTrigger =
-    value < totalMax && nextValue >= totalMax && !completionTriggered && completionEvent !== null;
+  const transitionedToFull = value < totalMax && nextValue >= totalMax;
+  const shouldTrigger = transitionedToFull && !completionTriggered && completionEvent !== null;
   if (nextValue < totalMax && completionTriggered) {
     updates["system.completionTriggered"] = false;
   } else if (shouldTrigger) {
@@ -43,6 +43,8 @@ export async function advanceWorldClock(
 
   if (shouldTrigger) {
     await handleClockCompleted(clockActor, triggeringUserId ?? game.user?.id);
+  } else if (transitionedToFull && completionEvent === null && deleteOnComplete) {
+    await cleanupTriggeringClock(clockActor.uuid, null);
   }
 }
 
@@ -98,6 +100,7 @@ export async function createCategorizedClock(
   options?: {
     readonly max?: number;
     readonly completionEvent?: EventBlueprint | null;
+    readonly deleteOnComplete?: boolean;
   },
 ): Promise<Actor | undefined> {
   if (game.user?.isGM !== true && getWorldBooleanSetting("restrictPlayerClocks")) {
@@ -139,6 +142,7 @@ export async function createCategorizedClock(
       description: "",
       completionEvent: options?.completionEvent ?? null,
       completionTriggered: false,
+      deleteOnComplete: options?.deleteOnComplete ?? (category === "supply" || category === "project"),
     },
   });
 

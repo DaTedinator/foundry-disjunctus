@@ -1,15 +1,26 @@
 <section class="disjunctus-item-sheet">
   <header class="sheet-header item-header">
-    <img
-      class="item-icon {{#if editable}}clickable{{/if}}"
-      src="{{item.img}}"
-      alt="{{item.name}}"
-      width="48"
-      height="48"
-      {{#if editable}}data-action="editImage" data-edit="img" title="Click to change icon"{{/if}}
-    />
+    {{#if hasCustomImage}}
+      <img
+        class="item-icon {{#if editable}}clickable{{/if}}"
+        src="{{item.img}}"
+        alt="{{item.name}}"
+        width="48"
+        height="48"
+        {{#if editable}}data-action="editImage" data-edit="img" title="Click to change icon"{{/if}}
+      />
+    {{/if}}
     <div class="header-fields">
-      <input type="text" class="borderless-title" name="name" value="{{item.name}}" />
+      {{> disjunctus-inline-edit
+        editable=editable
+        name="name"
+        value=item.name
+        placeholder="Heritage Name"
+        title="Click to edit Name"
+        containerClass="inline-title-edit"
+        displayClass=titleClass
+        inputClass=titleClass
+      }}
     </div>
     <span class="item-type-corner">{{prettyType}}</span>
   </header>

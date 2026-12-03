@@ -377,9 +377,14 @@ export function buildOverindulgeEventBlueprint(params: {
     subtitle: choice.subtitle,
     badge: "Overindulgence",
     tone: "default",
-    description: choice.desc,
+    description: params.wasTempted
+      ? `${choice.desc} Also clears Tempted.`
+      : choice.desc,
     inputs: detailInput(`Details for ${choice.title}...`),
-    rewards: [{ kind: "customText", text: `Overindulged: ${choice.title}` }],
+    rewards: [
+      { kind: "customText", text: `Overindulged: ${choice.title}` },
+      ...(params.wasTempted ? ([{ kind: "clearTempted" }] as const) : []),
+    ],
   }));
 
   const skipCard: EventOption = {
@@ -469,10 +474,19 @@ export function buildUpgradeOptionsEventBlueprint(params: {
   };
 }
 
-function summarizeStartingItemsList(items: readonly StartingItemEntry[]): string {
+function summarizeStartingItemsListHtml(
+  items: readonly StartingItemEntry[],
+  itemNamesByRef?: Readonly<Record<string, string>>,
+): string {
   if (items.length === 0) return "";
   return items
-    .map((entry) => (entry.fine ? `Fine ${entry.item}` : entry.item))
+    .map((entry) => {
+      const ref = entry.item.trim();
+      const displayName = itemNamesByRef?.[ref]?.trim() || ref;
+      if (!displayName) return "";
+      const escaped = escapeHtml(displayName);
+      return entry.fine ? `<strong>${escaped}</strong>` : escaped;
+    })
     .filter(Boolean)
     .join(", ");
 }
@@ -481,13 +495,14 @@ function summarizeStartingItemsList(items: readonly StartingItemEntry[]): string
  * Build an `EventBlueprint` allowing a player to finish Class setup (pick a starting Kit and
  * optional starting Ability) inside `EventWindow`.
  *
- * @param params - Dropped Class UUID/name, kit definitions, and resolved starting Ability choices.
+ * @param params - Dropped Class UUID/name, kit definitions, resolved item names by ref, and starting Ability choices.
  * @returns Normalized `EventBlueprint`.
  */
 export function buildClassSetupEventBlueprint(params: {
   readonly classItemUuid: string;
   readonly classItemName: string;
   readonly kits: readonly ClassKitEntry[];
+  readonly itemNamesByRef?: Readonly<Record<string, string>>;
   readonly abilityChoices: ReadonlyArray<{
     readonly ref: string;
     readonly name: string;
@@ -529,10 +544,13 @@ export function buildClassSetupEventBlueprint(params: {
           const actLine = kit.actions
             .map((a) => `${capitalizeLabel(a.action)} +${a.pips}`)
             .join(", ");
-          const itemsLine = summarizeStartingItemsList(kit.startingItems);
+          const itemsLineHtml = summarizeStartingItemsListHtml(
+            kit.startingItems,
+            params.itemNamesByRef,
+          );
           const descParts = [
             actLine ? `<p><strong>Actions:</strong> ${escapeHtml(actLine)}</p>` : "",
-            itemsLine ? `<p><strong>Items:</strong> ${escapeHtml(itemsLine)}</p>` : "",
+            itemsLineHtml ? `<p><strong>Items:</strong> ${itemsLineHtml}</p>` : "",
             abilityPreviewsHtml,
           ]
             .filter(Boolean)

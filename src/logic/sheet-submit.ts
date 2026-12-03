@@ -130,6 +130,10 @@ export function transformClockSubmitData(
     sys.value = nextVal;
   }
 
+  if ("deleteOnComplete" in sys) {
+    sys.deleteOnComplete = sys.deleteOnComplete === true;
+  }
+
   result.system = sys;
   return result;
 }
@@ -349,6 +353,7 @@ export function transformCrewSubmitData(submitData: Record<string, unknown>): Re
       ? Math.max(CREW_MIN_INFAMY_MOD, Math.min(CREW_MAX_INFAMY_MOD, Math.trunc(parsed)))
       : 0;
   }
+
   result.system = sys;
   return result;
 }

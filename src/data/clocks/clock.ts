@@ -43,6 +43,7 @@ export class ClockData extends foundry.abstract.TypeDataModel {
       }),
       completionEvent: new fields.ObjectField({ required: false, nullable: true, initial: null }),
       completionTriggered: new fields.BooleanField({ required: true, initial: false }),
+      deleteOnComplete: new fields.BooleanField({ required: true, initial: false }),
     };
   }
 
@@ -52,6 +53,14 @@ export class ClockData extends foundry.abstract.TypeDataModel {
     }
     if ("category" in source) {
       source.category = normalizeClockCategory(source.category);
+    }
+    if (
+      source.deleteOnComplete === undefined &&
+      typeof source.completionEvent === "object" &&
+      source.completionEvent !== null &&
+      (source.completionEvent as { deleteSourceClock?: unknown }).deleteSourceClock === true
+    ) {
+      source.deleteOnComplete = true;
     }
     return super.migrateData(source);
   }

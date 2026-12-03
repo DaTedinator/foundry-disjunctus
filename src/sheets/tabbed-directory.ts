@@ -1,3 +1,4 @@
+import { isDefaultDocumentImage } from "../logic/text.js";
 import { getDisjunctusFolderFlags } from "../types/system.js";
 import { getDirectoryEntryMeta } from "./directory-meta.js";
 
@@ -10,12 +11,23 @@ export interface SubtabDefinition {
   readonly matches: (doc: Actor | Item) => boolean;
 }
 
+export interface DirectoryHeaderAction {
+  readonly id: string;
+  readonly label: string;
+  readonly icon: string;
+  readonly tooltip?: string;
+  readonly cssClass?: string;
+  readonly gmOnly?: boolean;
+  readonly onClick: () => unknown;
+}
+
 export interface TabbedDirectoryConfig {
   readonly tabName: string;
   readonly documentType: "Actor" | "Item";
   readonly allowedCreateTypes: readonly string[];
   readonly baseFilter: (doc: Actor | Item) => boolean;
   readonly getSubtabs: (docs: ReadonlyArray<Actor | Item>) => SubtabDefinition[];
+  readonly headerActions?: readonly DirectoryHeaderAction[];
 }
 
 export interface DirectoryCreateContext {
@@ -202,6 +214,34 @@ export function applyDirectoryTabFilter(
     header.appendChild(nav);
   }
 
+  // 1b. Inject custom header action buttons (e.g. GM-only "Generate NPC" on People)
+  if (header && config.headerActions && config.headerActions.length > 0) {
+    const actionsRow =
+      header.querySelector<HTMLElement>(".header-actions") ?? header;
+    const isGM = game.user?.isGM === true;
+    for (const act of config.headerActions) {
+      const existing = header.querySelector<HTMLElement>(
+        `[data-dj-header-action="${act.id}"]`,
+      );
+      if (act.gmOnly && !isGM) {
+        existing?.remove();
+        continue;
+      }
+      if (existing) continue;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = act.cssClass ?? "disjunctus-dir-action-btn";
+      btn.dataset.djHeaderAction = act.id;
+      btn.title = act.tooltip ?? act.label;
+      btn.innerHTML = `<i class="${act.icon}"></i> <span>${act.label}</span>`;
+      btn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        void act.onClick();
+      });
+      actionsRow.appendChild(btn);
+    }
+  }
+
   // 2. Filter entries and attach subtle right-aligned metadata
   const entryEls = root.querySelectorAll<HTMLElement>("li[data-entry-id]");
   entryEls.forEach((li) => {
@@ -215,6 +255,9 @@ export function applyDirectoryTabFilter(
 
     if (config.documentType === "Actor" && (doc.type === "character" || doc.type === "npc")) {
       li.classList.add("disjunctus-character-entry");
+    }
+    if (isDefaultDocumentImage(doc.img)) {
+      li.classList.add("disjunctus-no-thumb");
     }
 
     const meta = getDirectoryEntryMeta(doc);

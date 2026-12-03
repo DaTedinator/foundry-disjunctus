@@ -1,15 +1,19 @@
-# Private campaign/vault source & generated vault bundle
+# Private campaign/vault markdown source (compiled vault-data.json is tracked for releases)
 obsidian_vault
-disjunctus/data/vault-data.json
+npc_generator/
 
 # Archived planning notes
 archive/
 
-# Dependencies & caches
+# Dependencies, build caches & release output
 node_modules/
 tools/__pycache__/
 tests/.tmp-*
+release/
 
 # Compiled JS & CSS bundles (rebuilt via npm run build)
 disjunctus/dist/
 disjunctus/styles/disjunctus.css
+
+# These are just for reference
+ref_images/

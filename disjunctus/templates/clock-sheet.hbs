@@ -1,6 +1,15 @@
 <section class="disjunctus-clock-sheet">
   <header class="sheet-header clock-sheet-header">
-    <input type="text" class="borderless-title" name="name" value="{{actor.name}}" placeholder="Clock Name" />
+    {{> disjunctus-inline-edit
+      editable=editable
+      name="name"
+      value=actor.name
+      placeholder="Clock Name"
+      title="Click to edit Clock Name"
+      containerClass="inline-title-edit"
+      displayClass="borderless-title"
+      inputClass="borderless-title"
+    }}
     <span class="clock-counter">{{system.value}} / {{totalMax}}</span>
     {{#if editable}}
       <button type="button" class="icon-btn-subtle" data-action="toggleSetup" title="Toggle Setup">
@@ -54,6 +63,10 @@
             <option value="clock" {{#if (eq system.type "clock")}}selected{{/if}}>Clock</option>
             <option value="track" {{#if (eq system.type "track")}}selected{{/if}}>Track</option>
           </select>
+        </label>
+        <label class="clock-setup-check">
+          <input type="checkbox" name="system.deleteOnComplete" {{#if system.deleteOnComplete}}checked{{/if}} />
+          <span>Delete clock when filled</span>
         </label>
         {{#if isGM}}
           <div class="clock-completion-panel">

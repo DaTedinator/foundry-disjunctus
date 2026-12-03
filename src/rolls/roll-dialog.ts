@@ -14,7 +14,7 @@ const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
 export type RollTab = "threat" | "push" | "fortune";
 
-interface RollStatOption {
+export interface RollStatOption {
   readonly value: string;
   readonly label: string;
   readonly group: "action" | "attribute" | "lifestyle";
@@ -28,6 +28,134 @@ const OUTCOME_LABELS: Record<RollOutcome, string> = {
   partial: "Partial Success",
   failure: "Failure / Consequence",
 };
+
+/**
+ * Build the selectable Stat / Action / Lifestyle options list for `actor`.
+ *
+ * @param actor - Character Actor preparing a Roll dialog.
+ * @returns Ordered list of `RollStatOption` entries.
+ */
+export function buildActorRollStatOptions(actor: DisjunctusActor): RollStatOption[] {
+  const options: RollStatOption[] = [];
+  const sys = getCharacterSystem(actor);
+
+  for (const attrKey of ATTRIBUTE_KEYS) {
+    const displayName = actor.derived?.attributes[attrKey]?.displayName ?? attrKey;
+    const rating = actor.derived?.attributes[attrKey]?.rating ?? 0;
+    options.push({
+      value: `attr:${attrKey}`,
+      label: `${displayName} (${rating}d)`,
+      group: "attribute",
+      normalPips: rating,
+      forcePips: 0,
+    });
+  }
+
+  const isForceSensitive = sys.forceSensitive;
+  for (const attrKey of ATTRIBUTE_KEYS) {
+    const actions = sys.attributes[attrKey].actions;
+    for (const [actionKey, state] of Object.entries(actions)) {
+      const pips = state.pips;
+      const forcePips = isForceSensitive ? state.forcePips : 0;
+      const label = actionKey.charAt(0).toUpperCase() + actionKey.slice(1);
+      options.push({
+        value: `action:${attrKey}:${actionKey}`,
+        label: `${label} (${pips}d${forcePips > 0 ? ` + ${forcePips}F` : ""})`,
+        group: "action",
+        normalPips: pips,
+        forcePips,
+      });
+    }
+  }
+
+  const lifestyle = actor.derived?.lifestyle ?? 0;
+  options.push({
+    value: "lifestyle",
+    label: `Lifestyle (${lifestyle}d)`,
+    group: "lifestyle",
+    normalPips: lifestyle,
+    forcePips: 0,
+  });
+
+  return options;
+}
+
+/**
+ * Evaluate a Foundry `Roll` formula and format its categorized dice groups HTML.
+ *
+ * @param formula - Foundry dice formula (e.g., `"3d6kh"`).
+ * @param desperate - Whether 4–5 dice group under Consequence/Failure for Desperate Threat rolls.
+ * @returns Raw die results and grouped dice HTML string.
+ */
+export async function evaluateAndFormatRollDice(
+  formula: string,
+  desperate = false,
+): Promise<{
+  readonly dieResults: number[];
+  readonly diceGroupsHtml: string;
+}> {
+  const roll = await new Roll(formula).evaluate();
+  const dieResults = (roll.terms[0]?.results ?? []).map((r) => r.result);
+  const groups = groupDieResults(dieResults, desperate);
+  const diceGroupsHtml = `<div class="disjunctus-dice-groups">${groups
+    .map(
+      (g) => `
+          <div class="disjunctus-dice-group">
+            <div class="disjunctus-dice-heading">${escapeHtml(g.heading)}</div>
+            <div class="disjunctus-dice-row">
+              ${g.dice.map((d) => `<span class="disjunctus-die die-${g.tier}">${d}</span>`).join(" ")}
+            </div>
+          </div>`,
+    )
+    .join("")}</div>`;
+  return { dieResults, diceGroupsHtml };
+}
+
+/**
+ * Roll a Push Roll for `actor` on `opt` with `extraDice` and post the ChatMessage card.
+ *
+ * @param actor - Character Actor pushing a stat/action.
+ * @param opt - Selected stat/action/lifestyle option.
+ * @param extraDice - Bonus/penalty dice (`-5..+5`).
+ * @param useTheForce - When `true`, styles the card with the Force highlight/font and labels it Use the Force.
+ */
+export async function executeAndPostPushRoll(
+  actor: DisjunctusActor,
+  opt: RollStatOption,
+  extraDice: number,
+  useTheForce = false,
+): Promise<void> {
+  const baseDice = opt.normalPips;
+  const pool = computeThreatDicePool(baseDice, 0, true, extraDice, 0);
+  const { dieResults, diceGroupsHtml } = await evaluateAndFormatRollDice(pool.formula, false);
+  const { outcome, stressCost } = evaluatePushRoll(dieResults, pool.isZeroDice);
+
+  const applyButtonHtml =
+    stressCost > 0
+      ? `<div class="disjunctus-chat-actions">
+             <button type="button" class="disjunctus-chat-btn" data-action="apply-push-stress" data-actor-uuid="${actor.uuid}" data-stress="${stressCost}">
+               Apply ${stressCost} Stress
+             </button>
+           </div>`
+      : "";
+
+  const cardClass = useTheForce ? "disjunctus-chat-card is-force-roll" : "disjunctus-chat-card";
+  const headingHtml = useTheForce
+    ? `<h3><span class="force-serif force-roll-action">Use the Force</span> — Push Roll: <span class="force-serif force-roll-action">${escapeHtml(opt.label)}</span></h3>`
+    : `<h3>Push Roll: ${escapeHtml(opt.label)}</h3>`;
+
+  await ChatMessage.create({
+    speaker: ChatMessage.getSpeaker({ actor }),
+    content: `
+        <div class="${cardClass}">
+          ${headingHtml}
+          ${diceGroupsHtml}
+          <p class="disjunctus-outcome outcome-${outcome}"><strong>${outcome.toUpperCase()}</strong> — Take <strong>${stressCost} Stress</strong></p>
+          ${applyButtonHtml}
+        </div>
+      `,
+  });
+}
 
 /**
  * Unified tabbed Roll Dialog supporting Threat Rolls, Push Rolls, and Fortune Rolls
@@ -46,7 +174,7 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
 
   static DEFAULT_OPTIONS = {
     classes: ["disjunctus", "roll-dialog"],
-    position: { width: 460, height: "auto" as const },
+    position: { width: 520, height: "auto" as const },
     window: { title: "Disjunctus — Roll", resizable: true },
     actions: {
       switchTab: DisjunctusRollDialog.prototype._onSwitchTab,
@@ -69,48 +197,7 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
   }
 
   #buildStatOptions(): RollStatOption[] {
-    const options: RollStatOption[] = [];
-    const sys = getCharacterSystem(this.#actor);
-
-    for (const attrKey of ATTRIBUTE_KEYS) {
-      const displayName = this.#actor.derived?.attributes[attrKey]?.displayName ?? attrKey;
-      const rating = this.#actor.derived?.attributes[attrKey]?.rating ?? 0;
-      options.push({
-        value: `attr:${attrKey}`,
-        label: `${displayName} (${rating}d)`,
-        group: "attribute",
-        normalPips: rating,
-        forcePips: 0,
-      });
-    }
-
-    const isForceSensitive = sys.forceSensitive;
-    for (const attrKey of ATTRIBUTE_KEYS) {
-      const actions = sys.attributes[attrKey].actions;
-      for (const [actionKey, state] of Object.entries(actions)) {
-        const pips = state.pips;
-        const forcePips = isForceSensitive ? state.forcePips : 0;
-        const label = actionKey.charAt(0).toUpperCase() + actionKey.slice(1);
-        options.push({
-          value: `action:${attrKey}:${actionKey}`,
-          label: `${label} (${pips}d${forcePips > 0 ? ` + ${forcePips}F` : ""})`,
-          group: "action",
-          normalPips: pips,
-          forcePips,
-        });
-      }
-    }
-
-    const lifestyle = this.#actor.derived?.lifestyle ?? 0;
-    options.push({
-      value: "lifestyle",
-      label: `Lifestyle (${lifestyle}d)`,
-      group: "lifestyle",
-      normalPips: lifestyle,
-      forcePips: 0,
-    });
-
-    return options;
+    return buildActorRollStatOptions(this.#actor);
   }
 
   override async _prepareContext(_options: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -253,24 +340,10 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
     formula: string,
     desperate = false,
   ): Promise<{
-    dieResults: number[];
-    diceGroupsHtml: string;
+    readonly dieResults: number[];
+    readonly diceGroupsHtml: string;
   }> {
-    const roll = await new Roll(formula).evaluate();
-    const dieResults = (roll.terms[0]?.results ?? []).map((r) => r.result);
-    const groups = groupDieResults(dieResults, desperate);
-    const diceGroupsHtml = `<div class="disjunctus-dice-groups">${groups
-      .map(
-        (g) => `
-          <div class="disjunctus-dice-group">
-            <div class="disjunctus-dice-heading">${escapeHtml(g.heading)}</div>
-            <div class="disjunctus-dice-row">
-              ${g.dice.map((d) => `<span class="disjunctus-die die-${g.tier}">${d}</span>`).join(" ")}
-            </div>
-          </div>`,
-      )
-      .join("")}</div>`;
-    return { dieResults, diceGroupsHtml };
+    return evaluateAndFormatRollDice(formula, desperate);
   }
 
   async #runThreatRoll(opt: RollStatOption): Promise<boolean> {
@@ -312,12 +385,22 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
     let outcomeHtml = "";
     if (this.#extraThreats === 0) {
       const outcome = evaluateSingleThreatOutcome(dieResults, this.#desperate, pool.isZeroDice);
-      outcomeHtml = `<p class="disjunctus-outcome outcome-${outcome}"><strong>${OUTCOME_LABELS[outcome]}</strong> (${pool.formula})</p>`;
+      outcomeHtml = `<p class="disjunctus-outcome outcome-${outcome}"><strong>${OUTCOME_LABELS[outcome]}</strong></p>`;
     } else {
-      outcomeHtml = `<p class="disjunctus-note">Multi-threat roll (${pool.formula}) — assign dice to threats above.</p>`;
+      outcomeHtml = `<p class="disjunctus-note">Multi-threat roll — assign dice to threats above.</p>`;
     }
 
+    const isCrit = !pool.isZeroDice && dieResults.filter((d) => d === 6).length >= 2;
+    const usedForce = pool.effectiveForcePips > 0;
+
     const actionButtons: string[] = [];
+    if (isCrit) {
+      actionButtons.push(
+        `<button type="button" class="disjunctus-chat-btn" data-action="grant-crit-edge" data-actor-uuid="${this.#actor.uuid}">
+           Gain +1 Edge (Crit)
+         </button>`,
+      );
+    }
     if (this.#desperate) {
       actionButtons.push(
         `<button type="button" class="disjunctus-chat-btn" data-action="grant-desperate-xp" data-actor-uuid="${this.#actor.uuid}">
@@ -325,7 +408,7 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
          </button>`,
       );
     }
-    if (tempted && pool.effectiveForcePips > 0) {
+    if (tempted && usedForce) {
       actionButtons.push(
         `<button type="button" class="disjunctus-chat-btn" data-action="exit-temptation-trauma" data-actor-uuid="${this.#actor.uuid}">
            Exit Temptation &amp; Add Trauma
@@ -337,12 +420,21 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
         ? `<div class="disjunctus-chat-actions">${actionButtons.join("")}</div>`
         : "";
 
+    const msgFlags: Record<string, unknown> = {};
+    if (this.#desperate) msgFlags.desperateXpClaimed = false;
+    if (isCrit) msgFlags.critEdgeClaimed = false;
+
+    const cardClass = usedForce ? "disjunctus-chat-card is-force-roll" : "disjunctus-chat-card";
+    const statLabelHtml = usedForce
+      ? `<span class="force-serif force-roll-action">${escapeHtml(opt.label)}</span>`
+      : escapeHtml(opt.label);
+
     await ChatMessage.create({
       speaker: ChatMessage.getSpeaker({ actor: this.#actor }),
-      ...(this.#desperate ? { flags: { [SYSTEM_ID]: { desperateXpClaimed: false } } } : {}),
+      ...(Object.keys(msgFlags).length > 0 ? { flags: { [SYSTEM_ID]: msgFlags } } : {}),
       content: `
-        <div class="disjunctus-chat-card">
-          <h3>Threat Roll: ${escapeHtml(opt.label)}</h3>
+        <div class="${cardClass}">
+          <h3>Threat Roll: ${statLabelHtml}</h3>
           ${threatsHtml}
           ${diceGroupsHtml}
           ${outcomeHtml}
@@ -355,31 +447,7 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
   }
 
   async #runPushRoll(opt: RollStatOption): Promise<void> {
-    const baseDice = opt.normalPips;
-    const pool = computeThreatDicePool(baseDice, 0, true, this.#extraDice, 0);
-    const { dieResults, diceGroupsHtml } = await this.#evaluateAndFormatDice(pool.formula, false);
-    const { outcome, stressCost } = evaluatePushRoll(dieResults, pool.isZeroDice);
-
-    const applyButtonHtml =
-      stressCost > 0
-        ? `<div class="disjunctus-chat-actions">
-             <button type="button" class="disjunctus-chat-btn" data-action="apply-push-stress" data-actor-uuid="${this.#actor.uuid}" data-stress="${stressCost}">
-               Apply ${stressCost} Stress
-             </button>
-           </div>`
-        : "";
-
-    await ChatMessage.create({
-      speaker: ChatMessage.getSpeaker({ actor: this.#actor }),
-      content: `
-        <div class="disjunctus-chat-card">
-          <h3>Push Roll: ${escapeHtml(opt.label)}</h3>
-          ${diceGroupsHtml}
-          <p class="disjunctus-outcome outcome-${outcome}"><strong>${outcome.toUpperCase()}</strong> — Take <strong>${stressCost} Stress</strong></p>
-          ${applyButtonHtml}
-        </div>
-      `,
-    });
+    await executeAndPostPushRoll(this.#actor, opt, this.#extraDice, false);
   }
 
   async #runFortuneRoll(): Promise<void> {
@@ -391,7 +459,7 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
       speaker: ChatMessage.getSpeaker({ actor: this.#actor }),
       content: `
         <div class="disjunctus-chat-card">
-          <h3>Fortune Roll (${pool.formula})</h3>
+          <h3>Fortune Roll</h3>
           ${diceGroupsHtml}
           <p class="disjunctus-outcome outcome-${outcome}"><strong>${OUTCOME_LABELS[outcome]}</strong></p>
         </div>

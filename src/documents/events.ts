@@ -1,12 +1,13 @@
 import {
+  ACTUALIZED_STRESS_BONUS,
   ATTRIBUTE_ACTIONS,
   ATTRIBUTE_KEYS,
   SYSTEM_ID,
   matchesActorRef,
   type AttributeKey,
 } from "../data/constants.js";
-import { recordLogNote } from "../logging/change-log.js";
-import { getGmPendingEvents, setGmPendingEvents } from "../logging/settings.js";
+import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
+import { getGmPendingEvents, setGmPendingEvents, type LogCategory } from "../logging/settings.js";
 import { getTotalClockCapacity } from "../logic/clocks.js";
 import {
   buildBreakTemptationEventBlueprint,
@@ -33,10 +34,13 @@ import {
   type PendingEvent,
   type PendingEventKind,
 } from "../logic/events.js";
-import { capitalizeLabel } from "../logic/text.js";
+import { capitalizeLabel, escapeHtml } from "../logic/text.js";
 import {
   generateCategoryDrawEvent,
+  generateCrewLevelUpEvent,
   generateLevelUpEvent,
+  type CrewLevelUpEngineInput,
+  type CrewUpgradeCandidate,
   type LevelUpAbilitySnapshot,
   type LevelUpEngineInput,
   type LevelUpOwnedItemSnapshot,
@@ -57,6 +61,7 @@ import {
   getNpcSystem,
   getSkillSystem,
   getUpgradeSystem,
+  getZoneSystem,
 } from "../types/system.js";
 import type { DisjunctusActor } from "./actor.js";
 import { createCategorizedClock } from "./clock.js";
@@ -167,7 +172,11 @@ export function collectLevelUpEngineInput(
   const tutorSys = tutorActor ? getNpcSystem(tutorActor) : null;
   const tutor =
     tutorActor && tutorSys?.isTutor
-      ? { name: tutorActor.name, abilityRefs: tutorSys.tutorAbilities }
+      ? {
+          name: tutorActor.name,
+          abilityRefs: tutorSys.tutorAbilities,
+          actions: tutorSys.tutorActions,
+        }
       : null;
 
   // Treat active incomplete Project clocks as if completed so duplicate draws are invalidated.
@@ -518,6 +527,83 @@ export async function triggerCharacterLevelUp(
 }
 
 /**
+ * Collect the pure `CrewLevelUpEngineInput` snapshot from a Crew Actor, its linked
+ * Zones' locked Upgrades, and the world Crew Ability catalog.
+ *
+ * @param crewActor - Crew Actor (`type === "crew"`).
+ * @returns Immutable `CrewLevelUpEngineInput`.
+ */
+export function collectCrewLevelUpEngineInput(crewActor: Actor): CrewLevelUpEngineInput {
+  const worldCrewAbilities = game.items.contents
+    .filter((i) => i.type === "ability" && getAbilitySystem(i).crewAbility)
+    .map(toAbilitySnapshot);
+
+  const ownedCrewAbilityNames = crewActor.items.contents
+    .filter((i) => i.type === "ability")
+    .map((i) => i.name);
+
+  const lockedZoneUpgrades: CrewUpgradeCandidate[] = [];
+  const zoneRefs = getCrewSystem(crewActor).zones;
+  for (const ref of zoneRefs) {
+    const zoneDoc = game.actors.contents.find((a) => a.type === "zone" && matchesActorRef(ref, a));
+    if (!zoneDoc) continue;
+    for (const item of zoneDoc.items.contents) {
+      if (item.type !== "upgrade") continue;
+      const uSys = getUpgradeSystem(item);
+      if (!uSys.unlocked) {
+        lockedZoneUpgrades.push({
+          zoneUuid: zoneDoc.uuid,
+          zoneName: zoneDoc.name,
+          itemId: item.id,
+          itemName: item.name,
+          summary: uSys.summary,
+        });
+      }
+    }
+  }
+
+  return {
+    crewUuid: crewActor.uuid,
+    crewName: crewActor.name,
+    ownedCrewAbilityNames,
+    catalogCrewAbilities: worldCrewAbilities,
+    lockedZoneUpgrades,
+  };
+}
+
+/**
+ * Draw and queue a new Crew Level-Up Event when a Crew levels up.
+ *
+ * @param crewActor - Crew Actor (`type === "crew"`).
+ * @returns Newly queued `PendingEvent`.
+ */
+export async function triggerCrewLevelUp(crewActor: DisjunctusActor): Promise<PendingEvent> {
+  const input = collectCrewLevelUpEngineInput(crewActor);
+  const event = generateCrewLevelUpEvent(input, { id: makeEventId("crew-lvl") });
+  await pushPendingEventToActor(crewActor, event);
+  return event;
+}
+
+/**
+ * Manually assign a specific Crewmember PC to decide a Crew `PendingEvent` (GM action),
+ * saving the decider on the Crew Actor and recording a Change Log note.
+ *
+ * @param crewActor - Crew Actor holding the event.
+ * @param eventId - Event ID inside `crewActor.system.pendingEvents`.
+ * @param decider - Chosen member `{ actorUuid, name }`.
+ */
+export async function assignCrewEventDecider(
+  crewActor: DisjunctusActor,
+  eventId: string,
+  decider: { readonly actorUuid: string; readonly name: string },
+): Promise<void> {
+  if (crewActor.type !== "crew") return;
+  const next = setEventDecider(getCrewSystem(crewActor).pendingEvents, eventId, decider);
+  await crewActor.update({ "system.pendingEvents": next });
+  await recordLogNote("crew", crewActor, `Crew Event Decider chosen by GM: ${decider.name}`);
+}
+
+/**
  * Roll randomly among Crew PCs to select who decides a Crew `PendingEvent`,
  * saving the winner on the Crew Actor and posting a chat notice.
  *
@@ -697,6 +783,48 @@ async function executeSingleReward(
       return `Unlocked enhancement on ${reward.itemName}: ${reward.enhancementLabel}`;
     }
 
+    case "chooseAbilityEnhancement": {
+      const rawChoice = (inputValues[reward.inputName] ?? "").trim();
+      const targetItem =
+        (reward.itemId ? actor.items?.get?.(reward.itemId) : undefined) ??
+        actor.items?.contents?.find(
+          (i) => i.name.trim().toLowerCase() === reward.itemName.trim().toLowerCase(),
+        );
+
+      if (rawChoice === "__new__" || (reward.candidates.length === 0 && !rawChoice)) {
+        if (targetItem && targetItem.type === "ability") {
+          const enhs = getAbilitySystem(targetItem).enhancements;
+          const placeholder = {
+            label: "New Enhancement",
+            effect: "<p>Effect TBD</p>",
+            unlocked: true,
+          };
+          await targetItem.update({ "system.enhancements": [...enhs, placeholder] });
+        }
+        await ChatMessage.create({
+          content: `<div class="disjunctus-chat-card"><strong>Custom Enhancement Requested:</strong> <strong>${escapeHtml(actor.name)}</strong> added a placeholder <em>New Enhancement (Effect TBD)</em> on <strong>${escapeHtml(reward.itemName)}</strong> — player &amp; GM should work together to define its final effect.</div>`,
+        });
+        ui.notifications.info(
+          `Added "New Enhancement" placeholder on ${reward.itemName} — work out details with the GM.`,
+        );
+        return `Added "New Enhancement" placeholder on ${reward.itemName} (GM follow-up)`;
+      }
+
+      const chosenIdx = Number.parseInt(rawChoice, 10);
+      const cand =
+        reward.candidates.find((c) => c.enhancementIndex === chosenIdx) ?? reward.candidates[0];
+      const idx = cand ? cand.enhancementIndex : Math.max(0, chosenIdx);
+      const label = cand?.label || `Enhancement ${idx + 1}`;
+      if (targetItem && targetItem.type === "ability") {
+        const enhs = getAbilitySystem(targetItem).enhancements;
+        if (enhs[idx]) {
+          const updated = enhs.map((e, i) => (i === idx ? { ...e, unlocked: true } : e));
+          await targetItem.update({ "system.enhancements": updated });
+        }
+      }
+      return `Unlocked enhancement on ${reward.itemName}: ${label}`;
+    }
+
     case "addActionPip": {
       if (actor.type !== "character") return describeEventReward(reward);
       const sys = getCharacterSystem(actor);
@@ -797,6 +925,49 @@ async function executeSingleReward(
         await actor.update({ "system.coin": Math.min(4, coin + reward.amount) });
       }
       return `+${reward.amount} Coin`;
+    }
+
+    case "addCrewMembersStash": {
+      if (actor.type !== "crew") return describeEventReward(reward);
+      const members = game.actors.contents.filter(
+        (a) => a.type === "character" && matchesActorRef(getCharacterSystem(a).crewUuid, actor),
+      );
+      for (const pc of members) {
+        const prev = getCharacterSystem(pc).stash;
+        const next = Math.max(0, Math.min(40, prev + reward.amount));
+        await pc.update({ "system.stash": next });
+        await recordSheetChange("coinStash", pc, `Stash: ${prev} → ${next}`, "system.stash", prev, next);
+      }
+      return members.length > 0
+        ? `+${reward.amount} Stash for ${members.length} crewmember(s)`
+        : "No crewmembers linked (+0 Stash)";
+    }
+
+    case "addCrewMembersXp": {
+      if (actor.type !== "crew") return describeEventReward(reward);
+      const members = game.actors.contents.filter(
+        (a) => a.type === "character" && matchesActorRef(getCharacterSystem(a).crewUuid, actor),
+      );
+      for (const pc of members) {
+        const prev = getAdvancementSystem(pc).xp;
+        const next = prev + reward.amount;
+        await pc.update({ "system.levelUp.xp": next });
+        await recordSheetChange("xp", pc, `XP: ${prev} → ${next}`, "system.levelUp.xp", prev, next);
+      }
+      return members.length > 0
+        ? `+${reward.amount} XP for ${members.length} crewmember(s)`
+        : "No crewmembers linked (+0 XP)";
+    }
+
+    case "clearTempted": {
+      if (actor.type !== "character") return describeEventReward(reward);
+      const prev = getCharacterSystem(actor).tempted;
+      if (prev) {
+        await actor.update({ "system.tempted": false });
+        await recordSheetChange("stress", actor, "Tempted: Yes → No", "system.tempted", true, false);
+        return "Cleared Tempted";
+      }
+      return "Tempted already clear";
     }
 
     case "startProject": {
@@ -921,9 +1092,14 @@ async function executeSingleReward(
 
     case "actualize": {
       if (actor.type !== "character") return describeEventReward(reward);
+      const charSys = getCharacterSystem(actor);
+      const nextMaxStress = charSys.actualized
+        ? charSys.stress.max
+        : charSys.stress.max + ACTUALIZED_STRESS_BONUS;
       await actor.update({
         "system.actualized": true,
         "system.tempted": false,
+        "system.stress.max": nextMaxStress,
       });
 
       const heritage =
@@ -999,14 +1175,18 @@ async function executeSingleReward(
       if (!tier) {
         throw new Error(`Improvement Tier ${reward.tierIndex + 1} not found on ${item.name}.`);
       }
+      const resolvedOption =
+        reward.selectedOption !== undefined
+          ? reward.selectedOption
+          : tier.options.length === 1 && tier.selectedOption < 0
+            ? 0
+            : undefined;
       const updated = improvements.map((t, idx) =>
         idx === reward.tierIndex
           ? {
               ...t,
               unlocked: true,
-              ...(reward.selectedOption !== undefined
-                ? { selectedOption: reward.selectedOption }
-                : {}),
+              ...(resolvedOption !== undefined ? { selectedOption: resolvedOption } : {}),
             }
           : t,
       );
@@ -1055,50 +1235,114 @@ async function executeSingleReward(
 }
 
 /**
- * Apply the selected option (and any automatic `bonusGrants`) of a `PendingEvent`,
- * remove it from the recipient's queue (decrementing `pendingDraws` for level-ups),
- * prepend any chained follow-up events, clean up any triggering clock, and post a chat note.
+ * Selection payload for a single chosen option inside an EventWindow.
+ */
+export interface EventOptionSelection {
+  readonly optionId: string;
+  readonly inputValues?: Readonly<Record<string, string>>;
+}
+
+function resolveEventLogCategory(
+  target: DisjunctusActor,
+  event: PendingEvent,
+  rewards: readonly EventReward[],
+): LogCategory {
+  if (target.type === "crew") return "crew";
+  if (
+    rewards.some(
+      (r) =>
+        r.kind === "unlockUpgrade" ||
+        r.kind === "selectUpgradeOption" ||
+        r.kind === "unlockUpgradeImprovement",
+    )
+  ) {
+    return "crew";
+  }
+  if (
+    rewards.some(
+      (r) => r.kind === "takeTrauma" || r.kind === "rexTenet" || r.kind === "actualize",
+    ) ||
+    event.title.toLowerCase().includes("temptation")
+  ) {
+    return "stress";
+  }
+  if (
+    event.title.toLowerCase().includes("overindulge") ||
+    rewards.some((r) => r.kind === "clearTempted")
+  ) {
+    return "downtime";
+  }
+  return "xp";
+}
+
+/**
+ * Apply one or more selected Event options (automatically including any `alwaysSelected`
+ * options and legacy `bonusGrants`), validate pick counts and Crew routing upfront,
+ * remove the event from the queue (decrementing `pendingDraws` for level-ups),
+ * prepend chained follow-up events, clean up any triggering clock, and post a chat note.
  *
  * @param target - Recipient `character`/`crew` Actor, or `"gm"` for the GM inbox.
  * @param eventId - Target event ID.
- * @param optionId - Chosen `EventOption.id`.
- * @param inputValuesOrActionKey - Card input map `{ fieldName: value }` (or legacy single `chosenActionKey`).
- * @returns `true` if applied, `false` if missing, invalid input, or disabled.
+ * @param selections - Chosen selectable (and/or `alwaysSelected`) option IDs + per-card input values.
+ * @returns `true` if applied, `false` if missing, invalid selection count, or failed.
  */
-export async function applyEventOption(
+export async function applyEventOptions(
   target: DisjunctusActor | "gm",
   eventId: string,
-  optionId: string,
-  inputValuesOrActionKey?: Readonly<Record<string, string>> | string,
+  selections: readonly EventOptionSelection[],
 ): Promise<boolean> {
-  const inputValues: Record<string, string> =
-    typeof inputValuesOrActionKey === "string"
-      ? inputValuesOrActionKey
-        ? { actionKey: inputValuesOrActionKey }
-        : {}
-      : { ...(inputValuesOrActionKey ?? {}) };
-
   const queue = target === "gm" ? getGmPendingEvents() : getActorPendingEvents(target);
   const event = queue.find((e) => e.id === eventId);
   if (!event) return false;
 
-  const option: EventOption | undefined = event.options.find((o) => o.id === optionId);
-  if (!option || option.disabled) return false;
-
-  const rewardsToApply: EventReward[] = [
-    ...(event.bonusGrants ?? []),
-    ...option.rewards,
-  ];
-
-  const summaries: string[] = [];
-  if (target === "gm") {
-    for (const reward of rewardsToApply) {
-      summaries.push(describeEventReward(reward));
+  const inputMap = new Map<string, Readonly<Record<string, string>>>();
+  const explicitOptionIds: string[] = [];
+  for (const sel of selections) {
+    if (!inputMap.has(sel.optionId)) {
+      inputMap.set(sel.optionId, sel.inputValues ?? {});
+      explicitOptionIds.push(sel.optionId);
     }
+  }
+
+  const selectableAvailable = event.options.filter((o) => !o.alwaysSelected && !o.disabled);
+  const alwaysOptions = event.options.filter((o) => o.alwaysSelected && !o.disabled);
+
+  const chosenSelectable: EventOption[] = [];
+  for (const id of explicitOptionIds) {
+    const opt = event.options.find((o) => o.id === id);
+    if (!opt || opt.disabled) return false;
+    if (!opt.alwaysSelected && !chosenSelectable.some((c) => c.id === opt.id)) {
+      chosenSelectable.push(opt);
+    }
+  }
+
+  const requiredPicks =
+    selectableAvailable.length > 0
+      ? Math.min(Math.max(1, event.pickCount ?? 1), selectableAvailable.length)
+      : 0;
+
+  if (chosenSelectable.length !== requiredPicks) {
+    ui.notifications.warn(`Please select ${requiredPicks} option(s) before confirming.`);
+    return false;
+  }
+  if (requiredPicks === 0 && alwaysOptions.length === 0) return false;
+
+  const optionsToApply: EventOption[] = [...alwaysOptions, ...chosenSelectable];
+  const bonusGrants: EventReward[] = [...(event.bonusGrants ?? [])];
+
+  if (target === "gm") {
+    const summaries: string[] = [
+      ...bonusGrants.map(describeEventReward),
+      ...optionsToApply.flatMap((o) => o.rewards.map(describeEventReward)),
+    ];
     let nextGmQueue = removePendingEvent(queue, eventId);
-    if (option.followUpEvent) {
+    const followUps: EventBlueprint[] = [];
+    for (const opt of optionsToApply) {
+      if (opt.followUpEvent) followUps.push(opt.followUpEvent);
+    }
+    for (let i = followUps.length - 1; i >= 0; i -= 1) {
       const followEv = normalizePendingEvent({
-        ...option.followUpEvent,
+        ...followUps[i],
         id: makeEventId("evt"),
         kind: "ad-hoc",
         createdAt: Date.now(),
@@ -1109,17 +1353,24 @@ export async function applyEventOption(
     if (event.deleteSourceClock && event.sourceClockUuid) {
       await cleanupTriggeringClock(event.sourceClockUuid, null);
     }
+    const chosenTitles = optionsToApply.map((o) => o.title).join(", ");
     await ChatMessage.create({
-      content: `<p><strong>GM Event (${event.title}):</strong> ${option.title}${summaries.length > 0 ? ` — ${summaries.join("; ")}` : ""}</p>`,
+      content: `<p><strong>GM Event (${event.title}):</strong> ${chosenTitles}${summaries.length > 0 ? ` — ${summaries.join("; ")}` : ""}</p>`,
     });
     return true;
   }
 
+  const allRewards: EventReward[] = [
+    ...bonusGrants,
+    ...optionsToApply.flatMap((o) => o.rewards),
+  ];
+
   const followUpBlueprints: EventBlueprint[] = [];
+  const summaries: string[] = [];
   try {
-    // Pre-validate Crew Ability routing so failed Character -> Crew delivery aborts before side effects.
+    // Pre-validate Crew Ability routing across all selected rewards before mutating anything.
     if (target.type === "character") {
-      for (const reward of rewardsToApply) {
+      for (const reward of allRewards) {
         if (reward.kind !== "addAbility") continue;
         const worldDoc = await resolveWorldItemByUuidOrName(
           reward.itemUuid,
@@ -1147,17 +1398,22 @@ export async function applyEventOption(
       }
     }
 
-    for (const reward of rewardsToApply) {
-      summaries.push(await executeSingleReward(target, reward, inputValues, followUpBlueprints));
+    for (const reward of bonusGrants) {
+      summaries.push(await executeSingleReward(target, reward, {}, followUpBlueprints));
+    }
+    for (const opt of optionsToApply) {
+      const optInputs = inputMap.get(opt.id) ?? {};
+      for (const reward of opt.rewards) {
+        summaries.push(await executeSingleReward(target, reward, optInputs, followUpBlueprints));
+      }
+      if (opt.followUpEvent) {
+        followUpBlueprints.push(opt.followUpEvent);
+      }
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to apply Event reward.";
     ui.notifications.error(message);
     return false;
-  }
-
-  if (option.followUpEvent) {
-    followUpBlueprints.push(option.followUpEvent);
   }
 
   let nextQueue = removePendingEvent(getActorPendingEvents(target), eventId);
@@ -1189,9 +1445,35 @@ export async function applyEventOption(
     await cleanupTriggeringClock(event.sourceClockUuid, target);
   }
 
-  const note = `${event.title} → ${option.title}${summaries.length > 0 ? ` (${summaries.join("; ")})` : ""}`;
-  await recordLogNote("xp", target, note);
+  const chosenTitles = optionsToApply.map((o) => o.title).join(", ");
+  const note = `${event.title} → ${chosenTitles}${summaries.length > 0 ? ` (${summaries.join("; ")})` : ""}`;
+  await recordLogNote(resolveEventLogCategory(target, event, allRewards), target, note);
   return true;
+}
+
+/**
+ * Apply a single selected option (plus any `alwaysSelected` / `bonusGrants`) of a `PendingEvent`.
+ *
+ * @param target - Recipient `character`/`crew` Actor, or `"gm"` for the GM inbox.
+ * @param eventId - Target event ID.
+ * @param optionId - Chosen `EventOption.id`.
+ * @param inputValuesOrActionKey - Card input map `{ fieldName: value }` (or legacy single `chosenActionKey`).
+ * @returns `true` if applied, `false` if missing, invalid input, or disabled.
+ */
+export async function applyEventOption(
+  target: DisjunctusActor | "gm",
+  eventId: string,
+  optionId: string,
+  inputValuesOrActionKey?: Readonly<Record<string, string>> | string,
+): Promise<boolean> {
+  const inputValues: Record<string, string> =
+    typeof inputValuesOrActionKey === "string"
+      ? inputValuesOrActionKey
+        ? { actionKey: inputValuesOrActionKey }
+        : {}
+      : { ...(inputValuesOrActionKey ?? {}) };
+
+  return applyEventOptions(target, eventId, [{ optionId, inputValues }]);
 }
 
 async function unlinkClockFromActor(
@@ -1208,7 +1490,14 @@ async function unlinkClockFromActor(
   }
 }
 
-async function cleanupTriggeringClock(
+/**
+ * Unlink a completed or deleted Clock UUID from all Actors and delete the Clock Document
+ * (or delegate deletion to the active GM via `DELETE_TRIGGERING_CLOCK_QUERY`).
+ *
+ * @param clockUuid - Target `clock` Actor UUID.
+ * @param preferredActor - Optional preferred Character/Crew Actor to unlink immediately.
+ */
+export async function cleanupTriggeringClock(
   clockUuid: string,
   preferredActor: DisjunctusActor | null,
 ): Promise<void> {
@@ -1313,6 +1602,8 @@ export async function handleClockCompleted(
     ...(uid ? { triggeringUserId: uid } : {}),
   });
 
+  const shouldDeleteClock = Boolean(sys.deleteOnComplete || blueprint.deleteSourceClock);
+
   if (recipient.target === "gm") {
     if (game.user?.isGM) {
       const event = normalizePendingEvent({
@@ -1322,6 +1613,7 @@ export async function handleClockCompleted(
         createdAt: Date.now(),
         sourceLabel: blueprint.sourceLabel ?? clockActor.name,
         sourceClockUuid: clockActor.uuid,
+        ...(shouldDeleteClock ? { deleteSourceClock: true } : {}),
       });
       if (event) {
         await pushPendingEventToGm(event);
@@ -1360,7 +1652,7 @@ export async function handleClockCompleted(
     await pushPendingEventToActor(targetActor as DisjunctusActor, {
       ...event,
       sourceClockUuid: clockActor.uuid,
-      ...(blueprint.deleteSourceClock ? { deleteSourceClock: true } : {}),
+      ...(shouldDeleteClock ? { deleteSourceClock: true } : {}),
     });
   }
 }

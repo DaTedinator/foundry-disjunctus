@@ -12,20 +12,49 @@
     </button>
   {{/if}}
   <header class="sheet-header fixed-header {{#if headerCompact}}compact{{/if}}">
-    <img
-      class="portrait-2-3 {{#if editable}}clickable{{/if}}"
-      src="{{actor.img}}"
-      alt="{{actor.name}}"
-      {{#if editable}}data-action="editImage" data-edit="img" title="Click to change portrait"{{/if}}
-    />
+    {{#if hasCustomImage}}
+      <img
+        class="portrait-2-3 {{#if editable}}clickable{{/if}}"
+        src="{{actor.img}}"
+        alt="{{actor.name}}"
+        {{#if editable}}data-action="editImage" data-edit="img" title="Click to change portrait"{{/if}}
+      />
+    {{/if}}
 
     <div class="header-name-box">
-      <input type="text" class="borderless-title" name="name" value="{{actor.name}}" placeholder="{{#if system.useAliasAsName}}Alias{{else}}Character Name{{/if}}" />
+      {{> disjunctus-inline-edit
+        editable=editable
+        name="name"
+        value=actor.name
+        placeholder=namePlaceholder
+        title="Click to edit Name"
+        containerClass="inline-title-edit"
+        displayClass="borderless-title"
+        inputClass="borderless-title"
+      }}
       {{#if system.showAlias}}
         {{#if system.useAliasAsName}}
-          <input type="text" class="borderless-subtitle" name="system.trueName" value="{{system.trueName}}" placeholder="Real Name" />
+          {{> disjunctus-inline-edit
+            editable=editable
+            name="system.trueName"
+            value=system.trueName
+            placeholder="Real Name"
+            title="Click to edit Real Name"
+            containerClass="inline-subtitle-edit"
+            displayClass="borderless-subtitle"
+            inputClass="borderless-subtitle"
+          }}
         {{else}}
-          <input type="text" class="borderless-subtitle" name="system.alias" value="{{system.alias}}" placeholder="Alias" />
+          {{> disjunctus-inline-edit
+            editable=editable
+            name="system.alias"
+            value=system.alias
+            placeholder="Alias"
+            title="Click to edit Alias"
+            containerClass="inline-subtitle-edit"
+            displayClass="borderless-subtitle"
+            inputClass="borderless-subtitle"
+          }}
         {{/if}}
       {{/if}}
       <div class="playbook-meta">
@@ -104,10 +133,11 @@
     </div>
 
     {{#if editable}}
-      <div class="header-quick-rolls">
+      <div class="header-quick-rolls {{#if forceSensitive}}two-cols{{/if}}">
         <button type="button" data-action="rollFortune" title="Fortune Roll"><i class="fas fa-dice"></i></button>
         <button type="button" data-action="flashback" title="Flashback"><i class="fas fa-clock-rotate-left"></i></button>
         {{#if forceSensitive}}
+          <button type="button" data-action="useTheForce" title="Use the Force"><i class="fas fa-bolt"></i></button>
           <button type="button" data-action="darkSideCheck" title="Dark Side Act Check"><i class="fas fa-skull"></i></button>
         {{/if}}
         {{#if isGM}}

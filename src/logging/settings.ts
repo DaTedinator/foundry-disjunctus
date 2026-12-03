@@ -18,7 +18,9 @@ export type LogCategory =
   | "contacts"
   | "coinStash"
   | "downtime"
-  | "xp";
+  | "xp"
+  | "crew"
+  | "crewFactionStatus";
 
 const LOG_SETTING_META: ReadonlyArray<{ readonly key: LogCategory; readonly label: string; readonly defaultVal: boolean }> = [
   { key: "stress", label: "Log Stress & Temptation Changes", defaultVal: true },
@@ -34,6 +36,8 @@ const LOG_SETTING_META: ReadonlyArray<{ readonly key: LogCategory; readonly labe
   { key: "coinStash", label: "Log Coin & Stash Changes", defaultVal: true },
   { key: "downtime", label: "Log Downtime Actions & Flashbacks", defaultVal: true },
   { key: "xp", label: "Log XP Triggers, Invokes & Leveling", defaultVal: true },
+  { key: "crew", label: "Log Crew & Zone Changes", defaultVal: true },
+  { key: "crewFactionStatus", label: "Log Crew–Faction Status Changes", defaultVal: true },
 ];
 
 /**

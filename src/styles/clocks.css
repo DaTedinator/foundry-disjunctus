@@ -6,6 +6,7 @@
   align-items: center;
   gap: 0.5rem;
 
+  .inline-title-edit,
   .borderless-title {
     flex: 1;
     min-width: 0;
@@ -36,12 +37,27 @@
   }
 
   .clock-setup-sidebar {
-    width: 150px;
+    width: 160px;
     display: flex;
     flex-direction: column;
     gap: 0.4rem;
     padding-left: 0.6rem;
     border-left: 1px solid var(--dj-border);
+
+    .clock-setup-check {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.35rem;
+      font-size: 0.8rem;
+      line-height: 1.25;
+      margin-top: 0.15rem;
+      cursor: pointer;
+
+      input[type="checkbox"] {
+        margin-top: 0.1rem;
+        flex: 0 0 auto;
+      }
+    }
   }
 }
 

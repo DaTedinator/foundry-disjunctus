@@ -1,13 +1,24 @@
 <section class="disjunctus-contact-sheet">
   <header class="sheet-header contact-header">
-    <img
-      class="portrait-2-3 {{#if editable}}clickable{{/if}}"
-      src="{{actor.img}}"
-      alt="{{actor.name}}"
-      {{#if editable}}data-action="editImage" data-edit="img" title="Click to change portrait"{{/if}}
-    />
+    {{#if hasCustomImage}}
+      <img
+        class="portrait-2-3 {{#if editable}}clickable{{/if}}"
+        src="{{actor.img}}"
+        alt="{{actor.name}}"
+        {{#if editable}}data-action="editImage" data-edit="img" title="Click to change portrait"{{/if}}
+      />
+    {{/if}}
     <div class="header-fields">
-      <input type="text" class="borderless-title" name="name" value="{{actor.name}}" placeholder="Contact Name" />
+      {{> disjunctus-inline-edit
+        editable=editable
+        name="name"
+        value=actor.name
+        placeholder="Contact Name"
+        title="Click to edit Contact Name"
+        containerClass="inline-title-edit"
+        displayClass="borderless-title"
+        inputClass="borderless-title"
+      }}
       {{#if (or editable system.species system.slug)}}
         <div class="npc-meta-line">
           {{> disjunctus-inline-edit
@@ -174,6 +185,30 @@
               <span class="muted">{{#if editable}}Drop Abilities or Force Powers here to assign teachable techniques.{{else}}None{{/if}}</span>
             {{/each}}
           </div>
+          <header class="sub-header">
+            <strong>Teachable Actions</strong>
+            {{#if editable}}
+              <button type="button" class="icon-btn-subtle" data-action="addTutorAction" title="Add Teachable Action">+ Action</button>
+            {{/if}}
+          </header>
+          <div class="tags-row">
+            {{#each tutorActions}}
+              <span class="tag tutor-action-pill">
+                <span>{{this.label}}</span>
+                {{#if ../editable}}
+                  <button
+                    type="button"
+                    class="subtle-x"
+                    data-action="removeTutorAction"
+                    data-index="{{this.index}}"
+                    title="Remove Action"
+                  >×</button>
+                {{/if}}
+              </span>
+            {{else}}
+              <span class="muted">None</span>
+            {{/each}}
+          </div>
         </div>
       {{/if}}
 
@@ -183,7 +218,9 @@
           <div class="standings-pills">
             {{#each pcStandings}}
               <a class="standing-pill" data-action="openPc" data-uuid="{{this.uuid}}" title="Open {{this.name}}">
-                <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+                {{#if this.hasCustomImage}}
+                  <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+                {{/if}}
                 <strong>{{this.name}}</strong>
                 <span class="{{this.cssClass}}">{{this.symbol}}</span>
               </a>
@@ -265,6 +302,27 @@
           <span>Faction Role</span>
           <input type="text" name="system.factionRole" value="{{system.factionRole}}" placeholder="Optional role..." />
         </label>
+        {{#if isGM}}
+          <div class="npc-portrait-prompt-box">
+            <div class="npc-portrait-prompt-head">
+              <strong>Portrait Prompt (GM)</strong>
+              <div class="npc-portrait-prompt-btns">
+                <button type="button" class="icon-btn-subtle" data-action="buildPortraitPrompt" title="Build Prompt from NPC Fields">
+                  <i class="fas fa-wand-magic-sparkles"></i>
+                </button>
+                <button type="button" class="icon-btn-subtle" data-action="copyPortraitPrompt" title="Copy Portrait Prompt" {{#unless hasPortraitPrompt}}disabled{{/unless}}>
+                  <i class="fas fa-copy"></i>
+                </button>
+              </div>
+            </div>
+            <textarea
+              class="npc-portrait-prompt-textarea"
+              name="flags.disjunctus.portraitPrompt"
+              rows="5"
+              placeholder="Generated image prompt..."
+            >{{portraitPrompt}}</textarea>
+          </div>
+        {{/if}}
       </aside>
     {{/if}}
   </div>

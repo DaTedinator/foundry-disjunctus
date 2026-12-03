@@ -5,7 +5,9 @@
       <ul class="actor-link-list">
         {{#each linkedFactions}}
           <li class="actor-link-row" data-actor-uuid="{{this.uuid}}">
-            <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+            {{#if this.hasCustomImage}}
+              <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+            {{/if}}
             <div class="actor-link-info">
               <a data-action="openActor"><strong>{{this.name}}</strong></a>
               <small class="muted">{{this.meta}}</small>
@@ -25,7 +27,9 @@
       <ul class="actor-link-list">
         {{#each linkedNpcs}}
           <li class="actor-link-row" data-actor-uuid="{{this.uuid}}">
-            <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+            {{#if this.hasCustomImage}}
+              <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+            {{/if}}
             <div class="actor-link-info">
               <a data-action="openActor"><strong>{{this.name}}</strong></a>
               {{#if this.slug}}<small class="muted">{{this.slug}}</small>{{/if}}
@@ -60,7 +64,9 @@
       <ul class="actor-link-list">
         {{#each linkedCrews}}
           <li class="actor-link-row" data-actor-uuid="{{this.uuid}}">
-            <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+            {{#if this.hasCustomImage}}
+              <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+            {{/if}}
             <div class="actor-link-info">
               <a data-action="openActor"><strong>{{this.name}}</strong></a>
               {{#if this.shipName}}<small class="muted">{{this.shipName}}</small>{{/if}}

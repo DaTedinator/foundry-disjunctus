@@ -6,6 +6,7 @@ import {
 } from "../data/constants.js";
 import { createCategorizedClock } from "../documents/clock.js";
 import { linkZoneToCrew, unlinkZoneFromCrew } from "../documents/relationships.js";
+import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
 import {
   computeZoneHeatUpdate,
   groupZoneUpgradesByType,
@@ -15,6 +16,7 @@ import {
   upsertZoneNpc,
   upsertZoneTutor,
 } from "../logic/relations.js";
+import { isDefaultDocumentImage } from "../logic/text.js";
 import {
   getCrewSystem,
   getFactionSystem,
@@ -26,6 +28,7 @@ import { BaseDisjunctusActorSheet } from "./base-actor-sheet.js";
 import {
   buildUpgradeView,
   enrichRichTextField,
+  improveEmbeddedUpgrade,
   resolveLinkedClocks,
   toggleEmbeddedUpgradeUnlocked,
 } from "./sheet-helpers.js";
@@ -39,6 +42,7 @@ interface ZoneNpcView {
   readonly uuid: string;
   readonly name: string;
   readonly img: string;
+  readonly hasCustomImage: boolean;
   readonly slug: string;
   readonly role: string;
 }
@@ -47,6 +51,7 @@ interface ZoneTutorView {
   readonly uuid: string;
   readonly name: string;
   readonly img: string;
+  readonly hasCustomImage: boolean;
   readonly slug: string;
   readonly unlocked: boolean;
 }
@@ -55,6 +60,7 @@ interface ZoneFactionView {
   readonly uuid: string;
   readonly name: string;
   readonly img: string;
+  readonly hasCustomImage: boolean;
   readonly meta: string;
 }
 
@@ -77,6 +83,7 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
       unlinkCrew: ZoneSheet.prototype._onUnlinkCrew,
       createZoneUpgrade: ZoneSheet.prototype._onCreateZoneUpgrade,
       toggleEmbeddedUpgrade: ZoneSheet.prototype._onToggleEmbeddedUpgrade,
+      improveEmbeddedUpgrade: ZoneSheet.prototype._onImproveEmbeddedUpgrade,
       createZoneClock: ZoneSheet.prototype._onCreateZoneClock,
     },
   };
@@ -129,6 +136,7 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
         uuid: npc.uuid,
         name: npc.name,
         img: npc.img,
+        hasCustomImage: !isDefaultDocumentImage(npc.img),
         slug: getNpcSystem(npc).slug,
         role: entry.role,
       });
@@ -172,6 +180,7 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
         uuid: faction.uuid,
         name: faction.name,
         img: faction.img,
+        hasCustomImage: !isDefaultDocumentImage(faction.img),
         meta: `Tier ${fSys.tier} · ${FACTION_CATEGORY_LABELS[fSys.category]}`,
       });
     }
@@ -186,6 +195,7 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
         uuid: a.uuid,
         name: a.name,
         img: a.img,
+        hasCustomImage: !isDefaultDocumentImage(a.img),
         shipName: getCrewSystem(a).shipName,
         canEditCrew: a.isOwner,
       }));
@@ -203,6 +213,7 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
         uuid: tutorDoc.uuid,
         name: tutorDoc.name,
         img: tutorDoc.img,
+        hasCustomImage: !isDefaultDocumentImage(tutorDoc.img),
         slug: getNpcSystem(tutorDoc).slug,
         unlocked: tEntry.unlocked,
       });
@@ -234,6 +245,7 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
       linkedCrews,
       linkedClocks,
       ...this.prepareClockStyleContext(),
+      hasCustomImage: !isDefaultDocumentImage(this.actor.img),
       editable: this.isEditable,
     };
   }
@@ -318,20 +330,27 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
         "system.heat": next.heat,
         ...(next.known !== sys.known ? { "system.known": next.known } : {}),
       });
+      await recordSheetChange("crew", this.actor, `Heat: ${sys.heat} → ${next.heat}`, "system.heat", sys.heat, next.heat);
+      if (next.known !== sys.known) {
+        await recordSheetChange("crew", this.actor, `Known: No → Yes`, "system.known", false, true);
+      }
       return;
     }
     const maxVal = ZONE_TRACK_MAX[field];
     const current = sys[field];
-    const next = clickedVal === current ? current - 1 : clickedVal;
-    await this.actor.update({
-      [`system.${field}`]: Math.max(0, Math.min(maxVal, next)),
-    });
+    const next = Math.max(0, Math.min(maxVal, clickedVal === current ? current - 1 : clickedVal));
+    await this.disjunctusActor.updateLogged("crew", `Rep: ${current} → ${next}`, `system.${field}`, next);
   }
 
   async _onToggleZoneKnown(): Promise<void> {
     if (!this.isEditable) return;
     const current = getZoneSystem(this.actor).known;
-    await this.actor.update({ "system.known": !current });
+    await this.disjunctusActor.updateLogged(
+      "crew",
+      `Known: ${current ? "Yes" : "No"} → ${!current ? "Yes" : "No"}`,
+      "system.known",
+      !current,
+    );
   }
 
   async _onToggleZoneTutor(_event: Event, target: HTMLElement): Promise<void> {
@@ -345,6 +364,8 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
     });
     if (res.changed) {
       await this.actor.update({ "system.tutors": res.tutors });
+      const tutorName = game.actors.contents.find((a) => matchesActorRef(uuid, a))?.name ?? "Tutor";
+      await recordLogNote("crew", this.actor, `Toggled Tutor: ${tutorName}`);
     }
   }
 
@@ -413,6 +434,15 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
     const itemId = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId;
     if (itemId) {
       await toggleEmbeddedUpgradeUnlocked(this.actor, itemId);
+    }
+  }
+
+  async _onImproveEmbeddedUpgrade(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    const itemId =
+      target.dataset.itemId ?? target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId;
+    if (itemId) {
+      await improveEmbeddedUpgrade(this.actor, itemId);
     }
   }
 

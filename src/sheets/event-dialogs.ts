@@ -35,6 +35,7 @@ type BuilderRewardKind =
 interface OptionDraftRow {
   readonly title: string;
   readonly description: string;
+  readonly alwaysSelected: boolean;
   readonly rewardKind: BuilderRewardKind;
   readonly textValue: string;
   readonly amountValue: number;
@@ -341,6 +342,7 @@ function toDraftRow(opt: EventOption): OptionDraftRow {
   const base: OptionDraftRow = {
     title: opt.title,
     description: opt.description,
+    alwaysSelected: opt.alwaysSelected === true,
     rewardKind: "customText",
     textValue: opt.description || opt.title,
     amountValue: 1,
@@ -625,6 +627,10 @@ function renderOptionRowHtml(
         <label>Description</label>
         <input type="text" data-field="optDesc" value="${escapeHtml(row.description)}" placeholder="Optional custom override..." />
       </div>
+      <label class="event-builder-checkbox">
+        <input type="checkbox" data-field="alwaysSelected" ${row.alwaysSelected ? "checked" : ""} />
+        <span>Always Included (granted automatically as first bonus card)</span>
+      </label>
     </fieldset>
   `;
 }
@@ -786,6 +792,7 @@ function bindOptionRowEvents(
       const blank: OptionDraftRow = {
         title: `Option ${nextIdx + 1}`,
         description: "",
+        alwaysSelected: false,
         rewardKind: "customText",
         textValue: "",
         amountValue: 1,
@@ -835,6 +842,7 @@ export async function openEventBuilderDialog(config: {
           {
             title: "Accept Reward",
             description: "",
+            alwaysSelected: false,
             rewardKind: "customText",
             textValue: "",
             amountValue: 1,
@@ -854,13 +862,6 @@ export async function openEventBuilderDialog(config: {
     )
     .join("");
 
-  const deleteClockHtml = config.showDeleteClockOption
-    ? `<label class="event-builder-checkbox">
-         <input type="checkbox" name="deleteSourceClock" ${init?.deleteSourceClock ? "checked" : ""} />
-         <span>Delete clock when this event is resolved</span>
-       </label>`
-    : "";
-
   const content = `
     <form class="disjunctus-roll-dialog event-builder-form">
       <div class="form-group">
@@ -875,7 +876,10 @@ export async function openEventBuilderDialog(config: {
         <label>Event Prompt / Description</label>
         <textarea name="eventDesc" rows="2" placeholder="Optional intro text shown at top of the event window...">${escapeHtml(init?.description ?? "")}</textarea>
       </div>
-      ${deleteClockHtml}
+      <div class="form-group">
+        <label>Choices to Pick</label>
+        <input type="number" name="pickCount" value="${init?.pickCount ?? 1}" min="1" />
+      </div>
       <div class="event-builder-options-wrap">
         ${rowsHtml}
       </div>
@@ -912,7 +916,11 @@ export async function openEventBuilderDialog(config: {
         callback: (_event, _button, dialog) => {
           const titleEl = dialog.element.querySelector<HTMLInputElement>('[name="eventTitle"]');
           const descEl = dialog.element.querySelector<HTMLTextAreaElement>('[name="eventDesc"]');
-          const deleteClockEl = dialog.element.querySelector<HTMLInputElement>('[name="deleteSourceClock"]');
+          const pickCountRaw = Number(
+            dialog.element.querySelector<HTMLInputElement>('[name="pickCount"]')?.value ?? 1,
+          );
+          const pickCount =
+            Number.isFinite(pickCountRaw) && pickCountRaw > 1 ? Math.trunc(pickCountRaw) : 1;
           const optionEls = Array.from(
             dialog.element.querySelectorAll<HTMLElement>(".event-builder-option"),
           );
@@ -925,6 +933,8 @@ export async function openEventBuilderDialog(config: {
             const rewardKind =
               (el.querySelector<HTMLSelectElement>('[data-field="rewardKind"]')
                 ?.value as BuilderRewardKind) ?? "customText";
+            const alwaysSelected =
+              el.querySelector<HTMLInputElement>('[data-field="alwaysSelected"]')?.checked === true;
 
             const rewards: EventReward[] = [];
             if (rewardKind === "customText") {
@@ -1058,6 +1068,7 @@ export async function openEventBuilderDialog(config: {
               id: `opt-${idx + 1}`,
               title: optTitle || `Option ${idx + 1}`,
               description: optDesc,
+              ...(alwaysSelected ? { alwaysSelected: true } : {}),
               rewards,
             };
           });
@@ -1065,7 +1076,8 @@ export async function openEventBuilderDialog(config: {
           return normalizeEventBlueprint({
             title: titleEl?.value.trim() || "Event",
             description: descEl?.value.trim() || "",
-            deleteSourceClock: deleteClockEl?.checked === true,
+            ...(pickCount > 1 ? { pickCount } : {}),
+            ...(init?.deleteSourceClock ? { deleteSourceClock: true } : {}),
             options,
           });
         },

@@ -1,5 +1,7 @@
-import { matchesActorRef, type Standing } from "../data/constants.js";
+import { ATTRIBUTE_ACTIONS, ATTRIBUTE_KEYS, SYSTEM_ID, matchesActorRef, type Standing } from "../data/constants.js";
 import { createCategorizedClock } from "../documents/clock.js";
+import { buildPortraitPromptFromActorSnapshot } from "../logic/npc-generator/index.js";
+import { capitalizeLabel, escapeHtml, isDefaultDocumentImage } from "../logic/text.js";
 import { getAbilitySystem, getCharacterSystem, getNpcSystem } from "../types/system.js";
 import { BaseDisjunctusActorSheet } from "./base-actor-sheet.js";
 import {
@@ -30,6 +32,7 @@ export interface PcStandingEntry {
   readonly uuid: string;
   readonly name: string;
   readonly img: string;
+  readonly hasCustomImage: boolean;
   readonly symbol: string;
   readonly cssClass: string;
 }
@@ -51,7 +54,14 @@ export function collectPcStandings(
     const match = getCharacterSystem(pc).contacts.find((c) => matchesActorRef(c.actorUuid, targetActor));
     if (!match) continue;
     const { symbol, cssClass } = getStandingDisplay(match.standing);
-    pcStandings.push({ uuid: pc.uuid, name: pc.name, img: pc.img, symbol, cssClass });
+    pcStandings.push({
+      uuid: pc.uuid,
+      name: pc.name,
+      img: pc.img,
+      hasCustomImage: !isDefaultDocumentImage(pc.img),
+      symbol,
+      cssClass,
+    });
   }
   return pcStandings;
 }
@@ -78,6 +88,10 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
       toggleCohortArmor: ContactSheet.prototype._onToggleCohortArmor,
       openTutorAbility: ContactSheet.prototype._onOpenTutorAbility,
       removeTutorAbility: ContactSheet.prototype._onRemoveTutorAbility,
+      addTutorAction: ContactSheet.prototype._onAddTutorAction,
+      removeTutorAction: ContactSheet.prototype._onRemoveTutorAction,
+      copyPortraitPrompt: ContactSheet.prototype._onCopyPortraitPrompt,
+      buildPortraitPrompt: ContactSheet.prototype._onBuildPortraitPrompt,
     },
   };
 
@@ -122,14 +136,26 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
         isForcePower: itemDoc ? getAbilitySystem(itemDoc).forcePower : false,
       });
     }
+    const tutorActions = sys.tutorActions.map((key, index) => ({
+      index,
+      key,
+      label: capitalizeLabel(key),
+    }));
     const [descriptionField, notesField] = await Promise.all([
       enrichRichTextField(sys.description, this.actor, this.isEditable),
       enrichRichTextField(sys.notes, this.actor, this.isEditable),
     ]);
 
+    const djFlags = (this.actor.flags?.[SYSTEM_ID] ?? {}) as Record<string, unknown>;
+    const portraitPrompt =
+      typeof djFlags.portraitPrompt === "string" ? djFlags.portraitPrompt : "";
+
     return {
       actor: this.actor,
       system: sys,
+      isGM: game.user?.isGM === true,
+      portraitPrompt,
+      hasPortraitPrompt: portraitPrompt.trim().length > 0,
       descriptionField,
       notesField,
       factionName,
@@ -141,6 +167,7 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
       isCohort: sys.isCohort,
       isTutor: sys.isTutor,
       tutorAbilities,
+      tutorActions,
       cohortKindOptions: [
         { value: "gang", label: "Gang", selected: sys.cohortKind === "gang" },
         { value: "expert", label: "Expert", selected: sys.cohortKind === "expert" },
@@ -152,6 +179,7 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
       linkedClocks,
       settingsOpen: this.isEditable && this.#settingsOpen,
       ...this.prepareClockStyleContext(),
+      hasCustomImage: !isDefaultDocumentImage(this.actor.img),
       editable: this.isEditable,
     };
   }
@@ -216,6 +244,59 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
     }
   }
 
+  async _onAddTutorAction(): Promise<void> {
+    if (!this.isEditable) return;
+    const current = getNpcSystem(this.actor).tutorActions;
+    const currentSet = new Set(current.map((k) => k.trim().toLowerCase()));
+    const available: Array<{ key: string; label: string }> = [];
+    for (const attrKey of ATTRIBUTE_KEYS) {
+      for (const actKey of ATTRIBUTE_ACTIONS[attrKey]) {
+        if (!currentSet.has(actKey)) {
+          available.push({ key: actKey, label: `${capitalizeLabel(actKey)} (${capitalizeLabel(attrKey)})` });
+        }
+      }
+    }
+    if (available.length === 0) {
+      ui.notifications.info("All actions are already assigned to this Tutor.");
+      return;
+    }
+    const optsHtml = available
+      .map((a) => `<option value="${escapeHtml(a.key)}">${escapeHtml(a.label)}</option>`)
+      .join("");
+    const picked = (await foundry.applications.api.DialogV2.wait({
+      window: { title: `Add Teachable Action — ${this.actor.name}` },
+      content: `<form><div class="form-group"><label>Action</label><select name="actionKey">${optsHtml}</select></div></form>`,
+      buttons: [
+        {
+          action: "ok",
+          label: "Add",
+          default: true,
+          callback: (_ev, _btn, dialog) =>
+            dialog.element.querySelector<HTMLSelectElement>('select[name="actionKey"]')?.value ?? "",
+        },
+        { action: "cancel", label: "Cancel" },
+      ],
+      rejectClose: false,
+    })) as string | null;
+    if (!picked || picked === "cancel") return;
+    const normalized = picked.trim().toLowerCase();
+    if (normalized && !currentSet.has(normalized)) {
+      await this.actor.update({
+        "system.isTutor": true,
+        "system.tutorActions": [...current, normalized],
+      });
+    }
+  }
+
+  async _onRemoveTutorAction(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    const idx = Number(target.dataset.index ?? -1);
+    const next = removeArrayEntry(getNpcSystem(this.actor).tutorActions, idx);
+    if (next) {
+      await this.actor.update({ "system.tutorActions": next });
+    }
+  }
+
   async _onToggleSettings(): Promise<void> {
     if (!this.isEditable) return;
     this.#settingsOpen = !this.#settingsOpen;
@@ -255,5 +336,32 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
     if (!this.isEditable) return;
     const current = getNpcSystem(this.actor).cohortArmor;
     await this.actor.update({ "system.cohortArmor": !current });
+  }
+
+  async _onCopyPortraitPrompt(): Promise<void> {
+    if (game.user?.isGM !== true) return;
+    const djFlags = (this.actor.flags?.[SYSTEM_ID] ?? {}) as Record<string, unknown>;
+    const prompt = typeof djFlags.portraitPrompt === "string" ? djFlags.portraitPrompt.trim() : "";
+    if (!prompt) {
+      ui.notifications.info("No portrait prompt saved yet — click Build Prompt first.");
+      return;
+    }
+    if (navigator?.clipboard?.writeText) {
+      await navigator.clipboard.writeText(prompt);
+      ui.notifications.info(`Copied portrait prompt for ${this.actor.name}.`);
+    }
+  }
+
+  async _onBuildPortraitPrompt(): Promise<void> {
+    if (!this.isEditable || game.user?.isGM !== true) return;
+    const sys = getNpcSystem(this.actor);
+    const prompt = buildPortraitPromptFromActorSnapshot({
+      name: this.actor.name,
+      species: sys.species,
+      slug: sys.slug,
+      tags: sys.contactTags,
+      descriptionText: sys.description,
+    });
+    await this.actor.update({ [`flags.${SYSTEM_ID}.portraitPrompt`]: prompt });
   }
 }

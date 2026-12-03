@@ -256,13 +256,21 @@ async function promptHarmForm(
 export async function openAddHarmDialog(actor: DisjunctusActor): Promise<void> {
   const result = await promptHarmForm("Add Harm", "Add");
   if (!result) return;
-  const current = getCharacterSystem(actor).harm.entries;
+  const harmSys = getCharacterSystem(actor).harm;
   await actor.updateLogged(
     "harm",
     `Added Harm (${result.level}): ${result.label}`,
     "system.harm.entries",
-    [...current, result],
+    [...harmSys.entries, result],
   );
+  if (harmSys.healingValue > 0) {
+    await actor.updateLogged(
+      "harm",
+      `Healing cleared: ${harmSys.healingValue} → 0`,
+      "system.harm.healingValue",
+      0,
+    );
+  }
 }
 
 /**

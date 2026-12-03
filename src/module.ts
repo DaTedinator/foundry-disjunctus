@@ -16,6 +16,10 @@ import { ensureLinkedActorTokens } from "./documents/actor-links.js";
 import { triggerBreakTemptationEvent } from "./documents/events.js";
 import { registerGmQueries } from "./documents/gm-queries.js";
 import {
+  generateAndCreateNpcActor,
+  openGenerateNpcDialog,
+} from "./documents/npc-generator.js";
+import {
   unlinkNpcFromFaction,
   unlinkZoneFromCrew,
 } from "./documents/relationships.js";
@@ -25,6 +29,7 @@ import { handleDeleteChangeLogMessage, wireChangeLogMessage } from "./logging/ch
 import { registerSystemSettings } from "./logging/settings.js";
 import { shouldEnforceActorLink } from "./logic/actor-links.js";
 import { removeFactionRelation, removeZoneNpc, removeZoneTutor } from "./logic/relations.js";
+import { isDefaultDocumentImage } from "./logic/text.js";
 import {
   BaseDisjunctusActorSheet,
   DISJUNCTUS_PARTIAL_TEMPLATES,
@@ -247,14 +252,34 @@ Hooks.once("ready", () => {
     deleteEverything,
     syncLinkedTokens: ensureLinkedActorTokens,
     openGmPendingEvents: () => EventWindow.openForGm(),
+    generateNpc: (opts) => generateAndCreateNpcActor(opts),
+    openGenerateNpcDialog: (opts) => openGenerateNpcDialog(opts),
   };
   if (game.user?.isActiveGM === true) {
     void ensureLinkedActorTokens();
   }
 });
 
+function markDefaultDirectoryThumbnails(
+  root: HTMLElement,
+  resolveImg: (entryId: string, entryEl: HTMLElement) => string | null | undefined,
+): void {
+  root.querySelectorAll<HTMLElement>("li[data-entry-id]").forEach((entry) => {
+    const id = entry.dataset.entryId ?? "";
+    const imgPath =
+      resolveImg(id, entry) ??
+      entry.querySelector<HTMLImageElement>("img.thumbnail")?.getAttribute("src");
+    if (isDefaultDocumentImage(imgPath)) {
+      entry.classList.add("disjunctus-no-thumb");
+    } else {
+      entry.classList.remove("disjunctus-no-thumb");
+    }
+  });
+}
+
 /**
- * Hide `clock` Actors and `clocks`-tagged folders from the standard Actors sidebar directory.
+ * Hide `clock` Actors and `clocks`-tagged folders from the standard Actors sidebar directory,
+ * and suppress default placeholder thumbnails across sidebar directories & compendiums.
  */
 Hooks.on("renderActorDirectory", (app: unknown, html: unknown) => {
   if (app instanceof ClocksSidebarTab) return;
@@ -273,8 +298,13 @@ Hooks.on("renderActorDirectory", (app: unknown, html: unknown) => {
     const actor = id ? game.actors.get(id) : undefined;
     if (actor?.type === "clock") {
       entry.remove();
-    } else if (actor && (actor.type === "character" || actor.type === "npc")) {
-      entry.classList.add("disjunctus-character-entry");
+    } else if (actor) {
+      if (actor.type === "character" || actor.type === "npc") {
+        entry.classList.add("disjunctus-character-entry");
+      }
+      if (isDefaultDocumentImage(actor.img)) {
+        entry.classList.add("disjunctus-no-thumb");
+      }
     }
   });
 
@@ -285,6 +315,18 @@ Hooks.on("renderActorDirectory", (app: unknown, html: unknown) => {
       li.remove();
     }
   });
+});
+
+Hooks.on("renderItemDirectory", (_app: unknown, html: unknown) => {
+  if (!(html instanceof HTMLElement)) return;
+  markDefaultDirectoryThumbnails(html, (id) => game.items.get(id)?.img);
+});
+
+Hooks.on("renderCompendium", (app: unknown, html: unknown) => {
+  if (!(html instanceof HTMLElement)) return;
+  const pack = (app as { collection?: { index?: { get(id: string): { img?: string } | undefined } } })
+    ?.collection;
+  markDefaultDirectoryThumbnails(html, (id) => pack?.index?.get(id)?.img);
 });
 
 /**
@@ -842,6 +884,45 @@ Hooks.on("renderChatMessageHTML", (message: unknown, html: unknown) => {
           await msg.update({ [`flags.${SYSTEM_ID}.desperateXpClaimed`]: true });
         } catch (err) {
           console.warn("Disjunctus | Could not persist desperateXpClaimed flag:", err);
+        }
+      }
+    });
+  }
+
+  const critEdgeBtn = html.querySelector<HTMLButtonElement>('[data-action="grant-crit-edge"]');
+  if (critEdgeBtn) {
+    const sysFlags = getDisjunctusChatFlags(msg);
+    if (sysFlags.critEdgeClaimed) {
+      critEdgeBtn.disabled = true;
+      critEdgeBtn.textContent = "Crit Edge Granted";
+    }
+    critEdgeBtn.addEventListener("click", async () => {
+      if (critEdgeBtn.disabled) return;
+      const uuid = critEdgeBtn.dataset.actorUuid;
+      if (!uuid) return;
+      const actor = (await fromUuid(uuid)) as DisjunctusActor | null;
+      if (!actor?.isOwner) return;
+      const currentFlags = getDisjunctusChatFlags(msg);
+      if (currentFlags.critEdgeClaimed) {
+        critEdgeBtn.disabled = true;
+        critEdgeBtn.textContent = "Crit Edge Granted";
+        return;
+      }
+      const currentEdge = getCharacterSystem(actor).edge.value;
+      const nextEdge = currentEdge + 1;
+      critEdgeBtn.disabled = true;
+      await actor.updateLogged(
+        "edge",
+        `Critical Success +1 Edge (${currentEdge} → ${nextEdge})`,
+        "system.edge.value",
+        nextEdge,
+      );
+      critEdgeBtn.textContent = "Crit Edge Granted";
+      if (msg) {
+        try {
+          await msg.update({ [`flags.${SYSTEM_ID}.critEdgeClaimed`]: true });
+        } catch (err) {
+          console.warn("Disjunctus | Could not persist critEdgeClaimed flag:", err);
         }
       }
     });

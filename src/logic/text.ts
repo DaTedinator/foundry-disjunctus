@@ -46,3 +46,15 @@ export function isRichTextEmpty(html: string | null | undefined): boolean {
     .trim();
   return text.length === 0;
 }
+
+/**
+ * Determine whether a Document's portrait/icon path is empty or points to one of
+ * Foundry's built-in `icons/svg/` default placeholders (e.g. `mystery-man.svg` or `item-bag.svg`).
+ *
+ * @param img - Document `img` field value.
+ * @returns `true` if no custom image has been assigned.
+ */
+export function isDefaultDocumentImage(img: string | null | undefined): boolean {
+  const trimmed = typeof img === "string" ? img.trim() : "";
+  return trimmed.length === 0 || trimmed.startsWith("icons/svg/");
+}

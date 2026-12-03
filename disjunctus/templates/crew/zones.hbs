@@ -1,7 +1,38 @@
 <section class="tab sheet-body {{#if tabs.zones.active}}active{{/if}}" data-group="primary" data-tab="zones">
-  <div class="crew-zones-grid">
-    {{#each linkedZones}}
-      <article class="crew-zone-card {{#if this.isActiveZone}}is-active-zone{{/if}}" data-zone-uuid="{{this.uuid}}">
+  {{#if linkedZones.length}}
+    <nav class="crew-zone-subtabs" role="tablist" aria-label="Linked Zones">
+      {{#each linkedZones}}
+        <button
+          type="button"
+          role="tab"
+          class="crew-zone-tab {{#if this.isSelectedTab}}active{{/if}} {{#if this.isActiveZone}}is-current-zone{{/if}} {{#if this.known}}is-known{{/if}}"
+          data-action="selectZoneTab"
+          data-zone-uuid="{{this.uuid}}"
+          aria-selected="{{#if this.isSelectedTab}}true{{else}}false{{/if}}"
+        >
+          <span class="crew-zone-tab-top">
+            <span class="crew-zone-tab-name">{{this.name}}</span>
+            {{#if this.isActiveZone}}
+              <i class="fas fa-location-dot crew-zone-tab-pin" title="Current Zone"></i>
+            {{/if}}
+            {{#if this.known}}
+              <span class="crew-zone-tab-known-pill" title="Known">KNOWN</span>
+            {{/if}}
+          </span>
+          <span class="crew-zone-tab-heat-row">
+            <span class="crew-zone-tab-heat-label">Heat {{this.heat}}/{{@root.zoneHeatMax}}</span>
+            <span class="crew-zone-tab-heat-strip" aria-hidden="true">
+              {{#each this.heatBoxes}}
+                <span class="crew-zone-tab-heat-pip {{#if this.filled}}filled{{/if}}"></span>
+              {{/each}}
+            </span>
+          </span>
+        </button>
+      {{/each}}
+    </nav>
+
+    {{#with selectedZone}}
+      <article class="crew-zone-card crew-zone-single-card {{#if this.isActiveZone}}is-active-zone{{/if}}" data-zone-uuid="{{this.uuid}}">
         <header class="section-bar-header">
           <div class="zone-card-title-group">
             <a class="section-bar-title crew-zone-link" data-action="openActor">{{this.name}}</a>
@@ -103,8 +134,8 @@
           </div>
         {{/if}}
       </article>
-    {{else}}
-      <p class="muted crew-zones-empty">{{#if editable}}Drop Zone Actors onto this sheet to associate Zones with your Crew.{{else}}None{{/if}}</p>
-    {{/each}}
-  </div>
+    {{/with}}
+  {{else}}
+    <p class="muted crew-zones-empty">{{#if editable}}Drop Zone Actors onto this sheet to associate Zones with your Crew.{{else}}None{{/if}}</p>
+  {{/if}}
 </section>

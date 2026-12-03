@@ -1,5 +1,7 @@
 <li class="actor-link-row" data-actor-uuid="{{relation.uuid}}">
-  <img class="contact-thumb" src="{{relation.img}}" alt="{{relation.name}}" width="24" height="36" />
+  {{#if relation.hasCustomImage}}
+    <img class="contact-thumb" src="{{relation.img}}" alt="{{relation.name}}" width="24" height="36" />
+  {{/if}}
   <div class="actor-link-info">
     <a data-action="openActor"><strong>{{relation.name}}</strong></a>
     <small class="muted">{{subtitle}}</small>

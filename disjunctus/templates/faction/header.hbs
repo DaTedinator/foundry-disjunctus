@@ -1,12 +1,23 @@
 <header class="sheet-header faction-header" {{#if editable}}title="Drop a Faction here to set as Parent Faction"{{/if}}>
-  <img
-    class="portrait-2-3 faction-logo {{#if editable}}clickable{{/if}}"
-    src="{{actor.img}}"
-    alt="{{actor.name}}"
-    {{#if editable}}data-action="editImage" data-edit="img" title="Click to change logo"{{/if}}
-  />
+  {{#if hasCustomImage}}
+    <img
+      class="portrait-2-3 faction-logo {{#if editable}}clickable{{/if}}"
+      src="{{actor.img}}"
+      alt="{{actor.name}}"
+      {{#if editable}}data-action="editImage" data-edit="img" title="Click to change logo"{{/if}}
+    />
+  {{/if}}
   <div class="header-fields faction-identity">
-    <input type="text" class="borderless-title" name="name" value="{{actor.name}}" placeholder="Faction Name" />
+    {{> disjunctus-inline-edit
+      editable=editable
+      name="name"
+      value=actor.name
+      placeholder="Faction Name"
+      title="Click to edit Faction Name"
+      containerClass="inline-title-edit"
+      displayClass="borderless-title"
+      inputClass="borderless-title"
+    }}
     {{> disjunctus-inline-edit
       editable=editable
       name="system.slug"

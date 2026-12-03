@@ -6,7 +6,9 @@
         <ul class="actor-link-list">
           {{#each crewMembers}}
             <li class="actor-link-row" data-actor-uuid="{{this.uuid}}">
-              <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+              {{#if this.hasCustomImage}}
+                <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+              {{/if}}
               <div class="actor-link-info">
                 <a data-action="openActor"><strong>{{this.name}}</strong></a>
                 <small class="muted">{{this.playbookLabel}}</small>
@@ -26,7 +28,9 @@
         <ul class="actor-link-list">
           {{#each cohorts}}
             <li class="actor-link-row cohort-rel-row" data-actor-uuid="{{this.uuid}}">
-              <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+              {{#if this.hasCustomImage}}
+                <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+              {{/if}}
               <div class="actor-link-info">
                 <a data-action="openActor"><strong>{{this.name}}</strong></a>
                 <small class="muted">{{this.kindLabel}}{{#if this.cohortType}} • {{this.cohortType}}{{/if}}</small>
@@ -80,7 +84,9 @@
       <ul class="contacts-list">
         {{#each contacts}}
           <li class="contact-row" data-contact-uuid="{{this.uuid}}">
-            <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+            {{#if this.hasCustomImage}}
+              <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+            {{/if}}
             <div class="contact-identity">
               <a data-action="openActor"><strong>{{this.name}}</strong></a>
               <small class="muted contact-slug" title="{{this.slug}}">{{this.slug}}</small>

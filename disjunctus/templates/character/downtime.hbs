@@ -13,11 +13,23 @@
       </div>
       <div class="dt-actions-bar">
         <span>Downtime Actions Taken: <strong>{{downtimeActionsTaken}}</strong></span>
-        <label class="dt-coin-check" title="Spend 1 Coin (or 2 Stash) instead of Downtime Actions">
-          <input type="checkbox" name="system.downtime.spendCoin" {{#if downtimeSpendCoin}}checked{{/if}} />
-        </label>
         {{#if editable}}
+          <button
+            type="button"
+            class="dt-coin-toggle {{#if downtimeSpendCoin}}active{{/if}}"
+            data-action="toggleDowntimeSpendCoin"
+            aria-pressed="{{#if downtimeSpendCoin}}true{{else}}false{{/if}}"
+            title="Spend 1 Coin (or 2 Stash) instead of a Downtime Action"
+          >
+            <i class="fas fa-coins"></i>
+            <span>{{#if downtimeSpendCoin}}Spending Coin / Stash{{else}}Spend Coin / Stash{{/if}}</span>
+          </button>
           <button type="button" class="dt-reset-btn" data-action="resetDowntime">Reset</button>
+        {{else if downtimeSpendCoin}}
+          <span class="dt-coin-toggle active">
+            <i class="fas fa-coins"></i>
+            <span>Spending Coin / Stash</span>
+          </span>
         {{/if}}
       </div>
     </div>

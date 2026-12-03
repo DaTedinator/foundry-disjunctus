@@ -116,6 +116,13 @@
     flex: 0 0 auto;
     justify-content: flex-start;
 
+    &.two-cols {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0.2rem;
+      align-content: start;
+    }
+
     button {
       width: 28px;
       height: 28px;
@@ -572,6 +579,13 @@
     }
   }
 
+  .gear-section {
+    .section-bar-header.load-over-capacity .section-bar-title {
+      background: var(--dj-stress);
+      color: var(--dj-bar-text);
+    }
+  }
+
   .gear-wealth-container {
     container-type: inline-size;
     container-name: gear-wealth;
@@ -592,6 +606,10 @@
     border-bottom: 1px solid var(--dj-border-subtle);
     padding-bottom: 0.15rem;
     font-size: 14pt;
+
+    &.load-dimmed {
+      opacity: 0.45;
+    }
 
     .load-limit {
       width: 2.2rem;
@@ -911,9 +929,40 @@
     .dt-actions-bar {
       display: flex;
       align-items: center;
+      flex-wrap: wrap;
       gap: 0.5rem;
       padding-top: 0.35rem;
       border-top: 1px solid var(--dj-border-subtle);
+
+      .dt-coin-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        padding: 0.2rem 0.65rem;
+        min-height: unset;
+        height: auto;
+        border-radius: 999px;
+        border: 1px solid var(--dj-border);
+        background: var(--dj-surface-alt);
+        color: var(--dj-text-muted);
+        font-family: var(--dj-font-mono);
+        font-size: 0.78rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+
+        &:hover {
+          border-color: var(--dj-accent);
+          color: var(--dj-text);
+        }
+
+        &.active {
+          background: var(--dj-bar-bg);
+          color: var(--dj-bar-text);
+          border-color: var(--dj-accent);
+          box-shadow: 0 0 6px var(--dj-accent-glow);
+        }
+      }
 
       .dt-reset-btn {
         margin-left: auto;
@@ -1053,52 +1102,6 @@
       font-family: var(--dj-font-mono);
       font-weight: 700;
       color: var(--dj-lifestyle);
-    }
-
-    .dt-triggers-list {
-      list-style: none;
-      margin: 0;
-      padding: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 0.4rem;
-    }
-
-    .dt-trigger-item {
-      padding: 0.35rem 0.45rem;
-      background: var(--dj-bg);
-      border: 1px solid var(--dj-border-subtle);
-      border-radius: 3px;
-    }
-
-    .dt-trigger-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 0.4rem;
-
-      .dt-trigger-label {
-        font-weight: 600;
-      }
-
-      .dt-trigger-add {
-        font-size: 1rem;
-        font-weight: 700;
-        padding: 0 0.35rem;
-      }
-    }
-
-    .dt-trigger-events {
-      margin: 0.25rem 0 0;
-      padding-left: 1.1rem;
-      font-size: 0.84rem;
-      color: var(--dj-text-muted);
-
-      li {
-        display: flex;
-        align-items: center;
-        gap: 0.35rem;
-      }
     }
   }
 
@@ -1269,6 +1272,30 @@
 
   .contacts-section .section-bar-label {
     flex: 1 1 auto;
+  }
+
+  .contacts-header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .gm-generate-contact-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    background: var(--dj-surface-alt);
+    color: var(--dj-accent);
+    border: 1px solid var(--dj-accent);
+    border-radius: 3px;
+    padding: 0.15rem 0.5rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--dj-btn-hover);
+    }
   }
 
   .contacts-list {

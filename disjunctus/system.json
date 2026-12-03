@@ -12,6 +12,9 @@
       "name": "teddy"
     }
   ],
+  "url": "https://github.com/datedinator/foundry-disjunctus",
+  "manifest": "https://github.com/datedinator/foundry-disjunctus/releases/latest/download/system.json",
+  "download": "https://github.com/datedinator/foundry-disjunctus/releases/download/v0.1.0/disjunctus.zip",
   "esmodules": [
     "dist/module.js"
   ],

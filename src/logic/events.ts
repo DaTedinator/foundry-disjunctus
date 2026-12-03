@@ -127,6 +127,18 @@ export type EventReward =
       readonly targetItemType?: "ability" | "upgrade";
     }
   | {
+      readonly kind: "chooseAbilityEnhancement";
+      readonly itemId: string;
+      readonly itemName: string;
+      readonly inputName: string;
+      readonly candidates: ReadonlyArray<{
+        readonly enhancementIndex: number;
+        readonly label: string;
+        readonly effect: string;
+      }>;
+      readonly allowCustomNew?: boolean;
+    }
+  | {
       readonly kind: "addActionPip";
       readonly attribute: AttributeKey;
       readonly action: string;
@@ -183,6 +195,17 @@ export type EventReward =
   | {
       readonly kind: "addCoin";
       readonly amount: number;
+    }
+  | {
+      readonly kind: "addCrewMembersStash";
+      readonly amount: number;
+    }
+  | {
+      readonly kind: "addCrewMembersXp";
+      readonly amount: number;
+    }
+  | {
+      readonly kind: "clearTempted";
     }
   | {
       readonly kind: "startProject";
@@ -270,6 +293,7 @@ export interface EventOption {
   readonly highlightRarity?: "rare" | "mythic";
   readonly tone?: EventOptionTone;
   readonly buttonLabel?: string;
+  readonly alwaysSelected?: boolean;
   readonly inputs?: readonly EventInputField[];
   readonly followUpEvent?: EventBlueprint;
   readonly bonusItems?: readonly string[];
@@ -288,6 +312,7 @@ export interface EventBlueprint {
   readonly sourceLabel?: string;
   readonly tone?: EventTone;
   readonly layout?: EventLayout;
+  readonly pickCount?: number;
   readonly dismissible?: boolean;
   readonly deleteSourceClock?: boolean;
   readonly bonusGrants?: readonly EventReward[];
@@ -360,6 +385,28 @@ export function normalizeEventReward(raw: unknown): EventReward | null {
         enhancementLabel: enhancementLabel || `Enhancement ${enhancementIndex + 1}`,
         enhancementEffect,
         ...(targetItemType ? { targetItemType } : {}),
+      };
+    }
+    case "chooseAbilityEnhancement": {
+      const itemName = asString(raw.itemName).trim();
+      const inputName = asString(raw.inputName).trim() || "enhancementChoice";
+      const candidates = Array.isArray(raw.candidates)
+        ? raw.candidates
+            .filter((c): c is Record<string, unknown> => isRecord(c))
+            .map((c) => ({
+              enhancementIndex: Math.max(0, asFiniteInt(c.enhancementIndex, 0)),
+              label: asString(c.label).trim() || "Enhancement",
+              effect: asString(c.effect),
+            }))
+        : [];
+      if (!itemName && !raw.itemId) return null;
+      return {
+        kind: "chooseAbilityEnhancement",
+        itemId: asString(raw.itemId).trim(),
+        itemName: itemName || "Ability",
+        inputName,
+        candidates,
+        ...(raw.allowCustomNew === true ? { allowCustomNew: true } : {}),
       };
     }
     case "addActionPip": {
@@ -460,6 +507,16 @@ export function normalizeEventReward(raw: unknown): EventReward | null {
       const amount = Math.max(1, asFiniteInt(raw.amount, 1));
       return { kind: "addCoin", amount };
     }
+    case "addCrewMembersStash": {
+      const amount = Math.max(1, asFiniteInt(raw.amount, 1));
+      return { kind: "addCrewMembersStash", amount };
+    }
+    case "addCrewMembersXp": {
+      const amount = Math.max(1, asFiniteInt(raw.amount, 1));
+      return { kind: "addCrewMembersXp", amount };
+    }
+    case "clearTempted":
+      return { kind: "clearTempted" };
     case "startProject": {
       const clockName = asString(raw.clockName).trim();
       const completionEvent = normalizeEventBlueprint(raw.completionEvent);
@@ -720,6 +777,7 @@ export function normalizeEventOption(raw: unknown, fallbackIndex: number): Event
     ...(typeof raw.buttonLabel === "string" && raw.buttonLabel.trim()
       ? { buttonLabel: raw.buttonLabel.trim() }
       : {}),
+    ...(raw.alwaysSelected === true ? { alwaysSelected: true } : {}),
     ...(inputs && inputs.length > 0 ? { inputs } : {}),
     ...(followUpEvent ? { followUpEvent } : {}),
     ...(bonusItems && bonusItems.length > 0 ? { bonusItems } : {}),
@@ -779,6 +837,10 @@ export function normalizeEventBlueprint(raw: unknown): EventBlueprint | null {
     raw.layout === "cards" || raw.layout === "compact" || raw.layout === "form"
       ? raw.layout
       : undefined;
+  const parsedPickCount =
+    typeof raw.pickCount === "number" && Number.isFinite(raw.pickCount)
+      ? Math.max(1, Math.trunc(raw.pickCount))
+      : undefined;
 
   return {
     title: title || "Event",
@@ -788,6 +850,7 @@ export function normalizeEventBlueprint(raw: unknown): EventBlueprint | null {
       : {}),
     ...(tone ? { tone } : {}),
     ...(layout ? { layout } : {}),
+    ...(parsedPickCount !== undefined && parsedPickCount > 1 ? { pickCount: parsedPickCount } : {}),
     ...(raw.dismissible === false ? { dismissible: false } : {}),
     ...(raw.deleteSourceClock === true ? { deleteSourceClock: true } : {}),
     ...(bonusGrants ? { bonusGrants } : {}),
@@ -980,6 +1043,8 @@ export function describeEventReward(reward: EventReward): string {
       return `${reward.crewAbility ? "Crew Ability" : reward.forcePower ? "Force Power" : "Ability"}: ${reward.itemName}`;
     case "unlockEnhancement":
       return `Enhancement: ${reward.itemName} — ${reward.enhancementLabel}`;
+    case "chooseAbilityEnhancement":
+      return `Choose enhancement on ${reward.itemName}`;
     case "addActionPip":
       return `+1 pip in ${reward.actionLabel}`;
     case "chooseFirstActionPip":
@@ -1000,6 +1065,12 @@ export function describeEventReward(reward: EventReward): string {
       return `+${reward.amount} Stash`;
     case "addCoin":
       return `+${reward.amount} Coin`;
+    case "addCrewMembersStash":
+      return `+${reward.amount} Stash for every crewmember`;
+    case "addCrewMembersXp":
+      return `+${reward.amount} XP for every crewmember`;
+    case "clearTempted":
+      return "Clear Tempted";
     case "startProject":
       return `Start ${reward.max}-clock: ${reward.clockName}`;
     case "customText":

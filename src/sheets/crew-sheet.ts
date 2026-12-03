@@ -20,6 +20,7 @@ import {
   requestCohortStatusUpdate,
   requestToggleZoneTutor,
   requestZoneStateUpdate,
+  requestZoneUpgradeImprove,
   requestZoneUpgradeUnlocked,
   warnGmRequired,
 } from "../documents/gm-queries.js";
@@ -29,6 +30,7 @@ import {
   setSymmetricFactionRelation,
   unlinkZoneFromCrew,
 } from "../documents/relationships.js";
+import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
 import { computeAdvancementXp } from "../logic/downtime.js";
 import {
   clampRelationStatus,
@@ -40,6 +42,7 @@ import {
   groupZoneUpgradesByType,
 } from "../logic/relations.js";
 import { transformCrewSubmitData } from "../logic/sheet-submit.js";
+import { isDefaultDocumentImage } from "../logic/text.js";
 import { getUnlockedEnhancements, type EnhancementEntry } from "../logic/upgrades.js";
 import {
   getAbilitySystem,
@@ -64,6 +67,7 @@ import { EventWindow } from "./event-window.js";
 import {
   buildUpgradeView,
   enrichRichTextField,
+  improveEmbeddedUpgrade,
   resolveLinkedClocks,
   toggleEmbeddedUpgradeUnlocked,
   type LinkedClockView,
@@ -98,6 +102,7 @@ interface CrewZoneView {
   readonly name: string;
   readonly location: string;
   readonly isActiveZone: boolean;
+  readonly isSelectedTab: boolean;
   readonly heat: number;
   readonly known: boolean;
   readonly rep: number;
@@ -117,6 +122,7 @@ interface CrewZoneView {
  */
 export class CrewSheet extends BaseDisjunctusActorSheet {
   #settingsOpen = false;
+  #selectedZoneTabUuid = "";
 
   static override DEFAULT_OPTIONS: foundry.applications.api.ApplicationConfiguration = {
     classes: ["crew"],
@@ -126,13 +132,16 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       createCrewAbility: CrewSheet.prototype._onCreateCrewAbility,
       createShipUpgrade: CrewSheet.prototype._onCreateShipUpgrade,
       toggleEmbeddedUpgrade: CrewSheet.prototype._onToggleEmbeddedUpgrade,
+      improveEmbeddedUpgrade: CrewSheet.prototype._onImproveEmbeddedUpgrade,
       toggleCoin: CrewSheet.prototype._onToggleCoin,
       toggleCred: CrewSheet.prototype._onToggleCred,
+      selectZoneTab: CrewSheet.prototype._onSelectZoneTab,
       unlinkZone: CrewSheet.prototype._onUnlinkZone,
       setActiveZone: CrewSheet.prototype._onSetActiveZone,
       setZoneTrack: CrewSheet.prototype._onSetZoneTrack,
       toggleZoneKnown: CrewSheet.prototype._onToggleZoneKnown,
       toggleZoneUpgrade: CrewSheet.prototype._onToggleZoneUpgrade,
+      improveZoneUpgrade: CrewSheet.prototype._onImproveZoneUpgrade,
       toggleZoneTutor: CrewSheet.prototype._onToggleZoneTutor,
       openZoneUpgrade: CrewSheet.prototype._onOpenZoneUpgrade,
       createLinkedClock: CrewSheet.prototype._onCreateLinkedClock,
@@ -246,6 +255,7 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
         uuid: pc.uuid,
         name: pc.name,
         img: pc.img,
+        hasCustomImage: !isDefaultDocumentImage(pc.img),
         playbookLabel: [cls, her].filter(Boolean).join(" / ") || "No Playbook",
         canEditPc: pc.isOwner,
       };
@@ -313,6 +323,7 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
         name: zoneDoc.name,
         location: zSys.location,
         isActiveZone: matchesActorRef(sys.activeZoneUuid, zoneDoc),
+        isSelectedTab: false,
         heat,
         known,
         rep,
@@ -347,6 +358,17 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       });
     }
     const activeZoneMatch = linkedZones.find((z) => z.isActiveZone) ?? null;
+    const selectedZoneTabUuid =
+      linkedZones.find((z) => z.uuid === this.#selectedZoneTabUuid)?.uuid ??
+      activeZoneMatch?.uuid ??
+      linkedZones[0]?.uuid ??
+      "";
+    this.#selectedZoneTabUuid = selectedZoneTabUuid;
+    const linkedZonesWithSelection: CrewZoneView[] = linkedZones.map((z) => ({
+      ...z,
+      isSelectedTab: z.uuid === selectedZoneTabUuid,
+    }));
+    const selectedZone = linkedZonesWithSelection.find((z) => z.isSelectedTab) ?? null;
     const isGM = game.user?.isGM === true;
 
     // Resolve Crew's own clocks + PC members' Supply clocks.
@@ -383,6 +405,7 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
           uuid: npc.uuid,
           name: npc.name,
           img: npc.img,
+          hasCustomImage: !isDefaultDocumentImage(npc.img),
           kindLabel: npcSys.cohortKind === "expert" ? "Expert" : "Gang",
           cohortType: npcSys.cohortType,
           harmBoxes: [1, 2].map((value) => ({ value, filled: value <= harm })),
@@ -395,6 +418,7 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
           uuid: npc.uuid,
           name: npc.name,
           img: npc.img,
+          hasCustomImage: !isDefaultDocumentImage(npc.img),
           slug: npcSys.slug,
           standing: entry.standing,
           standingSymbol: symbol,
@@ -418,6 +442,7 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
         uuid: partner.uuid,
         name: partner.name,
         img: partner.img,
+        hasCustomImage: !isDefaultDocumentImage(partner.img),
         meta,
         status,
         statusLabel: formatRelationStatus(status),
@@ -470,7 +495,9 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
         index: i,
         checked: i < cred,
       })),
-      linkedZones,
+      linkedZones: linkedZonesWithSelection,
+      selectedZone,
+      zoneHeatMax: ZONE_MAX_HEAT,
       supplyClocks,
       projectClocks,
       otherClocks,
@@ -487,6 +514,7 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       pendingEventsCount: sys.pendingEvents.length,
       hasPendingEvents: sys.pendingEvents.length > 0,
       ...this.prepareClockStyleContext(),
+      hasCustomImage: !isDefaultDocumentImage(this.actor.img),
       editable: this.isEditable,
     };
   }
@@ -633,12 +661,21 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
     }
   }
 
+  async _onImproveEmbeddedUpgrade(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    const itemId =
+      target.dataset.itemId ?? target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId;
+    if (itemId) {
+      await improveEmbeddedUpgrade(this.actor, itemId);
+    }
+  }
+
   async _onToggleCoin(_event: Event, target: HTMLElement): Promise<void> {
     if (!this.isEditable) return;
     const input = target as HTMLInputElement;
     const current = getCrewSystem(this.actor).coin;
     const next = Math.max(0, Math.min(CREW_MAX_COIN, input.checked ? current + 1 : current - 1));
-    await this.actor.update({ "system.coin": next });
+    await this.disjunctusActor.updateLogged("crew", `Coin: ${current} → ${next}`, "system.coin", next);
   }
 
   async _onToggleCred(_event: Event, target: HTMLElement): Promise<void> {
@@ -646,7 +683,14 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
     const input = target as HTMLInputElement;
     const current = getCrewSystem(this.actor).cred;
     const next = Math.max(0, Math.min(CREW_MAX_CRED, input.checked ? current + 1 : current - 1));
-    await this.actor.update({ "system.cred": next });
+    await this.disjunctusActor.updateLogged("crew", `Cred: ${current} → ${next}`, "system.cred", next);
+  }
+
+  async _onSelectZoneTab(_event: Event, target: HTMLElement): Promise<void> {
+    const zoneUuid = target.dataset.zoneUuid ?? "";
+    if (!zoneUuid || zoneUuid === this.#selectedZoneTabUuid) return;
+    this.#selectedZoneTabUuid = zoneUuid;
+    await this.render();
   }
 
   async _onUnlinkZone(_event: Event, target: HTMLElement): Promise<void> {
@@ -665,9 +709,16 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       uuid: zoneUuid,
       id: zoneUuid.split(".").pop() ?? zoneUuid,
     });
-    await this.actor.update({
-      "system.activeZoneUuid": isAlreadyActive ? "" : zoneUuid,
-    });
+    const next = isAlreadyActive ? "" : zoneUuid;
+    const zoneName =
+      game.actors.contents.find((a) => a.type === "zone" && matchesActorRef(zoneUuid, a))?.name ??
+      "Zone";
+    await this.disjunctusActor.updateLogged(
+      "crew",
+      next ? `Active Zone: ${zoneName}` : `Cleared Active Zone (${zoneName})`,
+      "system.activeZoneUuid",
+      next,
+    );
   }
 
   async _onSetZoneTrack(_event: Event, target: HTMLElement): Promise<void> {
@@ -725,6 +776,24 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
     const zoneDoc = await fromUuid(zoneUuid);
     if (zoneDoc && "items" in zoneDoc && zoneDoc.type === "zone") {
       await requestZoneUpgradeUnlocked(this.actor, zoneDoc, itemId);
+    }
+  }
+
+  async _onImproveZoneUpgrade(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    if (target.classList.contains("gm-offline")) {
+      warnGmRequired();
+      return;
+    }
+    const zoneUuid =
+      target.dataset.zoneUuid ?? target.closest<HTMLElement>("[data-zone-uuid]")?.dataset.zoneUuid;
+    const itemId =
+      target.dataset.itemId ??
+      target.closest<HTMLElement>("[data-zone-upgrade-id]")?.dataset.zoneUpgradeId;
+    if (!zoneUuid || !itemId) return;
+    const zoneDoc = await fromUuid(zoneUuid);
+    if (zoneDoc && "items" in zoneDoc && zoneDoc.type === "zone") {
+      await requestZoneUpgradeImprove(this.actor, zoneDoc, itemId);
     }
   }
 
@@ -787,10 +856,13 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
     const npc = await fromUuid(npcUuid);
     if (!npc || !("items" in npc) || npc.type !== "npc") return;
     const current = getNpcSystem(npc).cohortHarm;
-    const next = clickedVal === current ? current - 1 : clickedVal;
-    await requestCohortStatusUpdate(this.actor, npc, {
-      cohortHarm: Math.max(0, Math.min(2, next)),
+    const next = Math.max(0, Math.min(2, clickedVal === current ? current - 1 : clickedVal));
+    const ok = await requestCohortStatusUpdate(this.actor, npc, {
+      cohortHarm: next,
     });
+    if (ok && next !== current) {
+      await recordLogNote("crew", this.actor, `Cohort ${npc.name} Harm: ${current} → ${next}`);
+    }
   }
 
   async _onToggleCohortArmor(_event: Event, target: HTMLElement): Promise<void> {
@@ -804,9 +876,17 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
     if (!npcUuid) return;
     const npc = await fromUuid(npcUuid);
     if (!npc || !("items" in npc) || npc.type !== "npc") return;
-    await requestCohortStatusUpdate(this.actor, npc, {
-      cohortArmor: !getNpcSystem(npc).cohortArmor,
+    const prevArmor = getNpcSystem(npc).cohortArmor;
+    const ok = await requestCohortStatusUpdate(this.actor, npc, {
+      cohortArmor: !prevArmor,
     });
+    if (ok) {
+      await recordLogNote(
+        "crew",
+        this.actor,
+        `Cohort ${npc.name} Armor: ${prevArmor ? "Yes" : "No"} → ${!prevArmor ? "Yes" : "No"}`,
+      );
+    }
   }
 
   async _onCycleContactStanding(_event: Event, target: HTMLElement): Promise<void> {
@@ -843,6 +923,11 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
     const partner = await fromUuid(uuid);
     if (partner && "items" in partner) {
       await setSymmetricFactionRelation(this.actor, partner, next);
+      await recordLogNote(
+        "crewFactionStatus",
+        this.actor,
+        `Status with ${partner.name}: ${formatRelationStatus(current)} → ${formatRelationStatus(next)}`,
+      );
     }
   }
 
@@ -854,7 +939,13 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
     }
     const uuid = target.closest<HTMLElement>("[data-actor-uuid]")?.dataset.actorUuid;
     if (uuid) {
+      const partner = await fromUuid(uuid);
       await removeSymmetricFactionRelation(this.actor, uuid);
+      await recordLogNote(
+        "crewFactionStatus",
+        this.actor,
+        `Removed faction relation${partner?.name ? ` with ${partner.name}` : ""}`,
+      );
     }
   }
 

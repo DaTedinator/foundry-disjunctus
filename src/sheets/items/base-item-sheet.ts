@@ -1,5 +1,6 @@
+import { collectDocumentsInFolderTree } from "../../logic/folders.js";
 import { transformItemSubmitData } from "../../logic/sheet-submit.js";
-import { capitalizeLabel } from "../../logic/text.js";
+import { capitalizeLabel, isDefaultDocumentImage } from "../../logic/text.js";
 import {
   getClassSystem,
   getHeritageSystem,
@@ -8,7 +9,9 @@ import {
 import {
   bindInlineClickEdits,
   bindInlineHtmlRows,
+  injectHeaderImageControl,
   removeArrayEntry,
+  resolveDroppedFolder,
   resolveWorldItem,
   updateArrayEntry,
 } from "../sheet-helpers.js";
@@ -89,11 +92,14 @@ export abstract class BaseDisjunctusItemSheet extends HandlebarsApplicationMixin
    * Prepare shared template context fields common to every Disjunctus Item sheet.
    */
   protected prepareBaseContext(): Record<string, unknown> {
+    const isFine = (this.item.system as { fine?: unknown }).fine === true;
     return {
       item: this.item,
       type: this.item.type,
       prettyType: this.prettyType,
       system: this.item.system,
+      titleClass: isFine ? "borderless-title item-fine" : "borderless-title",
+      hasCustomImage: !isDefaultDocumentImage(this.item.img),
       isGM: game.user?.isGM === true,
       editable: this.isEditable,
     };
@@ -184,8 +190,42 @@ export abstract class BaseDisjunctusItemSheet extends HandlebarsApplicationMixin
     options: Record<string, unknown>,
   ): Promise<void> {
     await super._onRender(context, options);
+    injectHeaderImageControl(this.element, this.item, this.isEditable);
     bindInlineClickEdits(this.element, this.isEditable);
     bindInlineHtmlRows(this.element, this.isEditable);
+  }
+
+  override async _onDrop(event: DragEvent): Promise<unknown> {
+    const data = foundry.applications.ux.TextEditor.getDragEventData(event);
+    if (data?.type === "Folder") {
+      if (!this.isEditable) return null;
+      const folder = await resolveDroppedFolder(data);
+      if (!folder) return null;
+      if (folder.type === "Actor") {
+        const droppedActors = collectDocumentsInFolderTree(
+          folder.id,
+          game.folders.contents,
+          game.actors.contents,
+        );
+        for (const actor of droppedActors) {
+          await this._onDropDocument?.(event, actor);
+        }
+        return droppedActors;
+      }
+      if (folder.type === "Item") {
+        const droppedItems = collectDocumentsInFolderTree(
+          folder.id,
+          game.folders.contents,
+          game.items.contents,
+        );
+        for (const item of droppedItems) {
+          await this._onDropDocument?.(event, item);
+        }
+        return droppedItems;
+      }
+      return null;
+    }
+    return super._onDrop?.(event);
   }
 
   override _processFormData(

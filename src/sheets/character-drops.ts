@@ -6,7 +6,9 @@ import {
 } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
 import { queueBlueprintEventToActor } from "../documents/events.js";
-import { pickRandomContactsByTags } from "../logic/downtime.js";
+import { resolveAutoContactFolder } from "../documents/folders.js";
+import { requestGenerateContact } from "../documents/gm-queries.js";
+import { generateAndCreateNpcActor } from "../documents/npc-generator.js";
 import {
   buildClassSetupEventBlueprint,
   buildHeritageSetupEventBlueprint,
@@ -17,7 +19,6 @@ import {
   getClassSystem,
   getGearSystem,
   getHeritageSystem,
-  getNpcSystem,
   type StartingItemEntry,
 } from "../types/system.js";
 import { resolveWorldItem } from "./sheet-helpers.js";
@@ -37,7 +38,7 @@ function findAttributeForAction(actionLower: string): AttributeKey | null {
  *
  * @param actor - Receiving Character Actor.
  * @param doc - Candidate Item document to embed.
- * @param fineOverride - Whether to apply the `Fine ` name prefix and `system.fine = true`.
+ * @param fineOverride - Whether to mark `system.fine = true` cleanly (bolded on sheets without prefixing the name).
  * @param pendingPayloads - Accumulator array of serialized Item payloads to embed.
  * @param visitedKeys - Recursion cycle guard keyed by `type:lowercaseName`.
  */
@@ -48,9 +49,7 @@ async function collectItemWithDependencies(
   pendingPayloads: Record<string, unknown>[],
   visitedKeys: Set<string>,
 ): Promise<void> {
-  const baseName = doc.name;
-  const wantsFinePrefix = fineOverride && !baseName.toLowerCase().startsWith("fine ");
-  const targetName = wantsFinePrefix ? `Fine ${baseName}` : baseName;
+  const targetName = doc.name;
   const key = `${doc.type}:${targetName.toLowerCase()}`;
   if (visitedKeys.has(key)) return;
   visitedKeys.add(key);
@@ -71,11 +70,8 @@ async function collectItemWithDependencies(
   if (alreadyOwned) return;
 
   const obj = doc.toObject();
-  if (fineOverride) {
-    obj.name = targetName;
-    if (typeof obj.system === "object" && obj.system !== null) {
-      (obj.system as Record<string, unknown>).fine = true;
-    }
+  if (fineOverride && typeof obj.system === "object" && obj.system !== null) {
+    (obj.system as Record<string, unknown>).fine = true;
   }
   pendingPayloads.push(obj);
 }
@@ -250,16 +246,25 @@ export async function completeClassDropSetup(
 
   const classContactTags = classSys.contactTags;
   if (classContactTags.length > 0) {
-    const alreadyLinked = new Set(charSys.contacts.map((c) => c.actorUuid));
-    const worldNpcs = game.actors
-      .filter((a) => a.type === "npc")
-      .map((npc) => ({
-        uuid: npc.uuid,
-        contactTags: [...getNpcSystem(npc).contactTags],
-      }));
-    const pickedUuids = pickRandomContactsByTags(classContactTags, worldNpcs, alreadyLinked);
-    for (const npcUuid of pickedUuids) {
-      await actor.linkContact(npcUuid);
+    const canCreateActor =
+      game.user?.isGM === true || game.user?.hasPermission?.("ACTOR_CREATE") === true;
+    const folderId = await resolveAutoContactFolder(actor);
+    for (const tag of classContactTags) {
+      let createdUuid: string | null = null;
+      if (canCreateActor) {
+        const created = await generateAndCreateNpcActor({
+          contactTags: [tag],
+          isContact: true,
+          folderId,
+          grantObserver: true,
+        });
+        createdUuid = created?.uuid ?? null;
+      } else {
+        createdUuid = await requestGenerateContact(actor.uuid, [tag], folderId);
+      }
+      if (createdUuid) {
+        await actor.linkContact(createdUuid);
+      }
     }
   }
 }
@@ -291,10 +296,28 @@ async function handleClassDrop(
     }),
   );
 
+  const kitItemRefs = Array.from(
+    new Set(classSys.kits.flatMap((k) => k.startingItems.map((s) => s.item.trim())).filter(Boolean)),
+  );
+  const itemNamesByRef: Record<string, string> = {};
+  await Promise.all(
+    kitItemRefs.map(async (ref) => {
+      const doc = await resolveWorldItem(ref, ["gear", "skill"]);
+      if (doc?.name) {
+        itemNamesByRef[ref] = doc.name;
+      } else if (ref.includes(".")) {
+        itemNamesByRef[ref] = ref.split(".").pop() ?? ref;
+      } else {
+        itemNamesByRef[ref] = ref;
+      }
+    }),
+  );
+
   const blueprint = buildClassSetupEventBlueprint({
     classItemUuid: classItem.uuid,
     classItemName: classItem.name,
     kits: classSys.kits,
+    itemNamesByRef,
     abilityChoices,
   });
   await queueBlueprintEventToActor(actor, blueprint, "ad-hoc", {

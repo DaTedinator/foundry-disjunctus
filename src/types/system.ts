@@ -310,6 +310,7 @@ export interface NpcSystem {
   readonly isCohort: boolean;
   readonly isTutor: boolean;
   readonly tutorAbilities: readonly string[];
+  readonly tutorActions: readonly string[];
   readonly cohortKind: CohortKind;
   readonly cohortType: string;
   readonly cohortHarm: number;
@@ -333,6 +334,7 @@ export interface ClockSystem {
   readonly category: ClockCategory;
   readonly completionEvent: EventBlueprint | null;
   readonly completionTriggered: boolean;
+  readonly deleteOnComplete: boolean;
 }
 
 /**
@@ -515,6 +517,7 @@ export type DisjunctusItemSystem = ItemSystemByType[ItemType];
 export interface DisjunctusChatFlags {
   readonly changeLog?: ChangeLogFlag;
   readonly desperateXpClaimed?: boolean;
+  readonly critEdgeClaimed?: boolean;
 }
 
 /**
@@ -855,6 +858,7 @@ export function getNpcSystem(actor: SystemCarrier | null | undefined): NpcSystem
     isCohort: sys.isCohort === true,
     isTutor: sys.isTutor === true,
     tutorAbilities: asStringList(sys.tutorAbilities, true),
+    tutorActions: asStringList(sys.tutorActions, true),
     cohortKind: sys.cohortKind === "expert" ? "expert" : "gang",
     cohortType: asString(sys.cohortType),
     cohortHarm: asInt(sys.cohortHarm, 0, 2, 0),
@@ -886,6 +890,7 @@ export function getClockSystem(actor: SystemCarrier | null | undefined): ClockSy
     category: normalizeClockCategory(sys.category),
     completionEvent: normalizeEventBlueprint(sys.completionEvent),
     completionTriggered: sys.completionTriggered === true,
+    deleteOnComplete: sys.deleteOnComplete === true,
   };
 }
 
