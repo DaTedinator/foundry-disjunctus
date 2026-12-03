@@ -134,7 +134,9 @@ async function formatEventHtml(raw: string, relativeTo?: Actor): Promise<string>
   const trimmed = raw.trim();
   if (!trimmed) return "";
   if (/<[a-z][\s\S]*>/i.test(trimmed)) {
-    return foundry.applications.ux.TextEditor.enrichHTML(trimmed, {
+    const editor =
+      foundry.applications.ux.TextEditor.implementation ?? foundry.applications.ux.TextEditor;
+    return editor.enrichHTML(trimmed, {
       secrets: false,
       ...(relativeTo ? { relativeTo } : {}),
     });

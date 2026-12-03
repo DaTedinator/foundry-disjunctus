@@ -136,7 +136,9 @@ export abstract class BaseDisjunctusActorSheet extends HandlebarsApplicationMixi
   }
 
   override async _onDrop(event: DragEvent): Promise<unknown> {
-    const data = foundry.applications.ux.TextEditor.getDragEventData(event);
+    const editor =
+      foundry.applications.ux.TextEditor.implementation ?? foundry.applications.ux.TextEditor;
+    const data = editor.getDragEventData(event);
     if (data?.type === "Folder") {
       if (!this.isEditable) return null;
       const folder = await resolveDroppedFolder(data);

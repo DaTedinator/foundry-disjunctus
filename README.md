@@ -1,6 +1,6 @@
 # Disjunctus — Star Wars: Blades in the Dark (Deep Cuts)
 
-Foundry VTT **V14** game system for Disjunctus.
+Foundry VTT **(V13–V14)** game system for Disjunctus.
 
 ## Installing in Foundry VTT
 

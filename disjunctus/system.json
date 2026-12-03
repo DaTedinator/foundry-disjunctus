@@ -1,10 +1,10 @@
 {
   "id": "disjunctus",
   "title": "Disjunctus — Star Wars: Blades in the Dark (Deep Cuts)",
-  "description": "Foundry VTT V14 system for Disjunctus, a Star Wars Blades in the Dark / Deep Cuts hack.",
+  "description": "Foundry VTT (V13–V14) system for Disjunctus, a Star Wars Blades in the Dark / Deep Cuts hack.",
   "version": "0.1.0",
   "compatibility": {
-    "minimum": "14",
+    "minimum": "13",
     "verified": "14"
   },
   "authors": [
