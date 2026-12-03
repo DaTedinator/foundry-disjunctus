@@ -1401,6 +1401,8 @@ test("actor links, drop guards, new TypeDataModels migrateData, UpgradeSheet/Abi
   );
 
   // Sidebar tab order and allowed types
+  assert.equal(SIDEBAR_TAB_ORDER.includes("actors"), false);
+  assert.equal(SIDEBAR_TAB_ORDER.includes("items"), false);
   const factionsIdx = SIDEBAR_TAB_ORDER.indexOf("factions");
   const zonesIdx = SIDEBAR_TAB_ORDER.indexOf("zones");
   const theForceIdx = SIDEBAR_TAB_ORDER.indexOf("theForce");

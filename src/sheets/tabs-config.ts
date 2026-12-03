@@ -167,7 +167,7 @@ export const DISJUNCTUS_SIDEBAR_TABS: ReadonlyArray<{
   readonly icon: string;
 }> = [
   { key: "people", uiClass: PeopleTab, tooltip: "People", icon: "fa-solid fa-users" },
-  { key: "factions", uiClass: FactionsTab, tooltip: "Factions", icon: "fa-brands fa-phoenix-squadron" },
+  { key: "factions", uiClass: FactionsTab, tooltip: "Factions", icon: "fa-solid fa-flag" },
   { key: "zones", uiClass: ZonesTab, tooltip: "Zones", icon: "fa-solid fa-globe" },
   { key: "playbooks", uiClass: PlaybooksTab, tooltip: "Playbooks", icon: "fa-solid fa-book-open" },
   { key: "theForce", uiClass: TheForceTab, tooltip: "The Force", icon: "fa-solid fa-jedi" },
@@ -183,12 +183,10 @@ export const DISJUNCTUS_SIDEBAR_TABS: ReadonlyArray<{
 export const SIDEBAR_TAB_ORDER: readonly string[] = [
   "chat",
   "scenes",
-  "actors",
   "people",
   "factions",
   "zones",
   "clocks",
-  "items",
   "playbooks",
   "gear",
   "theForce",

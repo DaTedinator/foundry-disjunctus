@@ -78,7 +78,7 @@ import {
  */
 function reorderSidebarTabs(): void {
   const tabs = foundry.applications.sidebar.Sidebar.TABS;
-  for (const hiddenKey of ["combat", "placeables", "cards", "playlists"]) {
+  for (const hiddenKey of ["combat", "placeables", "cards", "playlists", "actors", "items"]) {
     delete tabs[hiddenKey];
   }
   const existing = Object.entries(tabs);
