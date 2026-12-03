@@ -1,3 +1,8 @@
+import {
+  refreshClockTokenGraphics,
+  refreshStatusCardTokenGraphics,
+  registerDisjunctusTokenClass,
+} from "./canvas/token.js";
 import { CharacterData } from "./data/actor/character.js";
 import { CrewData } from "./data/actor/crew.js";
 import { FactionData } from "./data/actor/faction.js";
@@ -13,6 +18,7 @@ import { SkillData } from "./data/item/skill.js";
 import { UpgradeData } from "./data/item/upgrade.js";
 import { DisjunctusActor } from "./documents/actor.js";
 import { ensureLinkedActorTokens } from "./documents/actor-links.js";
+import { adjustSelectedClocks } from "./documents/clock.js";
 import { triggerBreakTemptationEvent } from "./documents/events.js";
 import { registerGmQueries } from "./documents/gm-queries.js";
 import {
@@ -23,14 +29,21 @@ import {
   unlinkNpcFromFaction,
   unlinkZoneFromCrew,
 } from "./documents/relationships.js";
+import {
+  getDesiredTokenPatchForActor,
+  syncActorTokenMetadata,
+  syncAllActorTokens,
+  toggleStatusCardTokens,
+  toggleTokenStatusCard,
+} from "./documents/tokens.js";
 import { DisjunctusItem } from "./documents/item.js";
 import { deleteEverything, importVaultData } from "./import/vault-importer.js";
 import { handleDeleteChangeLogMessage, wireChangeLogMessage } from "./logging/change-log.js";
 import { registerSystemSettings } from "./logging/settings.js";
-import { shouldEnforceActorLink } from "./logic/actor-links.js";
 import { computeDarkCallsToYouUpdates } from "./logic/entanglements.js";
 import { removeFactionRelation, removeZoneNpc, removeZoneTutor } from "./logic/relations.js";
 import { isDefaultDocumentImage } from "./logic/text.js";
+import { isTokenStatusCard } from "./logic/tokens.js";
 import {
   BaseDisjunctusActorSheet,
   DISJUNCTUS_PARTIAL_TEMPLATES,
@@ -100,6 +113,53 @@ function reorderSidebarTabs(): void {
 }
 
 /**
+ * Redraw Status Card or Clock canvas overlays immediately when a scene token updates.
+ */
+Hooks.on("updateToken", (doc: unknown) => {
+  const tokenDoc = doc as TokenDocument | undefined;
+  const placeables = typeof canvas !== "undefined" ? canvas?.tokens?.placeables ?? [] : [];
+  for (const tok of placeables) {
+    if (tok.document?.id === tokenDoc?.id) {
+      tok.refreshVisualOverlay?.();
+    }
+  }
+});
+
+/**
+ * Add a Status Card toggle button on Foundry's Token HUD for editable `character` tokens.
+ */
+Hooks.on("renderTokenHUD", (hud: unknown, html: unknown) => {
+  const el = html instanceof HTMLElement ? html : (html as [HTMLElement] | undefined)?.[0];
+  if (!(el instanceof HTMLElement)) return;
+  const tokenObj = (hud as { object?: { document?: TokenDocument; actor?: Actor | null } })?.object;
+  const tokenDoc = tokenObj?.document;
+  const actor = tokenObj?.actor;
+  if (!tokenDoc || actor?.type !== "character") return;
+  if (game.user?.isGM !== true && actor.isOwner !== true) return;
+  if (el.querySelector(".disjunctus-status-card-hud")) return;
+
+  const col = el.querySelector<HTMLElement>(".col.right");
+  if (!col) return;
+
+  const active = isTokenStatusCard(tokenDoc);
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = `control-icon disjunctus-status-card-hud${active ? " active" : ""}`;
+  btn.dataset.action = "disjunctusToggleStatusCard";
+  btn.title = "Toggle PC Status Card";
+  btn.setAttribute("data-tooltip", "Toggle PC Status Card");
+  btn.setAttribute("aria-label", "Toggle PC Status Card");
+  btn.innerHTML = '<i class="fa-solid fa-id-card"></i>';
+  btn.addEventListener("click", async (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const next = await toggleTokenStatusCard(tokenDoc);
+    btn.classList.toggle("active", next);
+  });
+  col.appendChild(btn);
+});
+
+/**
  * Re-render all open/rendering ApplicationV2 sheet instances matching `predicate`.
  */
 function rerenderOpenSheets(
@@ -123,6 +183,7 @@ function rerenderOpenSheets(
 Hooks.once("init", () => {
   CONFIG.Actor.documentClass = DisjunctusActor;
   CONFIG.Item.documentClass = DisjunctusItem;
+  registerDisjunctusTokenClass();
 
   Object.assign(CONFIG.Actor.dataModels, {
     character: CharacterData,
@@ -252,12 +313,15 @@ Hooks.once("ready", () => {
     importVaultData,
     deleteEverything,
     syncLinkedTokens: ensureLinkedActorTokens,
+    syncAllTokens: syncAllActorTokens,
+    adjustSelectedClocks,
+    toggleStatusCardTokens,
     openGmPendingEvents: () => EventWindow.openForGm(),
     generateNpc: (opts) => generateAndCreateNpcActor(opts),
     openGenerateNpcDialog: (opts) => openGenerateNpcDialog(opts),
   };
   if (game.user?.isActiveGM === true) {
-    void ensureLinkedActorTokens();
+    void ensureLinkedActorTokens().then(() => syncAllActorTokens());
   }
 });
 
@@ -438,26 +502,40 @@ Hooks.on("preCreateItem", (itemDoc: unknown) => {
 });
 
 /**
- * Default new `character`, `npc`, and `clock` Actors to linked prototype tokens (`actorLink: true`)
- * so canvas tokens always reference canonical world documents.
+ * Default new Actors' prototypeToken fields (linked tokens, Clock size & nameplate,
+ * and automatic relation/category disposition).
  */
 Hooks.on("preCreateActor", (actorDoc: unknown) => {
   const actor = actorDoc as Actor | undefined;
-  if (actor && shouldEnforceActorLink(actor.type)) {
-    actor.updateSource?.({ "prototypeToken.actorLink": true });
-  }
+  if (!actor) return;
+  const desired = getDesiredTokenPatchForActor(actor);
+  const protoUpdate: Record<string, unknown> = {
+    "prototypeToken.disposition": desired.disposition,
+  };
+  if (desired.actorLink !== undefined) protoUpdate["prototypeToken.actorLink"] = desired.actorLink;
+  if (desired.displayName !== undefined) protoUpdate["prototypeToken.displayName"] = desired.displayName;
+  if (desired.width !== undefined) protoUpdate["prototypeToken.width"] = desired.width;
+  if (desired.height !== undefined) protoUpdate["prototypeToken.height"] = desired.height;
+  actor.updateSource?.(protoUpdate);
 });
 
 /**
- * Enforce `actorLink: true` when placing a canvas token for a `character`, `npc`, or `clock` Actor,
- * preventing unlinked synthetic deltas even if an older prototype token has `actorLink: false`.
+ * Enforce `actorLink`, Clock size & permanent nameplate, and automatic disposition
+ * when placing a canvas token for any Disjunctus Actor.
  */
 Hooks.on("preCreateToken", (tokenDoc: unknown) => {
   const token = tokenDoc as TokenDocument | undefined;
   const baseActor = token?.actorId ? game.actors.get(token.actorId) : undefined;
-  if (token && baseActor && shouldEnforceActorLink(baseActor.type)) {
-    token.updateSource({ actorLink: true });
-  }
+  if (!token || !baseActor) return;
+  const desired = getDesiredTokenPatchForActor(baseActor);
+  const tokenUpdate: Record<string, unknown> = {
+    disposition: desired.disposition,
+  };
+  if (desired.actorLink !== undefined) tokenUpdate.actorLink = desired.actorLink;
+  if (desired.displayName !== undefined) tokenUpdate.displayName = desired.displayName;
+  if (desired.width !== undefined) tokenUpdate.width = desired.width;
+  if (desired.height !== undefined) tokenUpdate.height = desired.height;
+  token.updateSource(tokenUpdate);
 });
 
 function refreshActorSidebars(actor: Actor): void {
@@ -615,10 +693,38 @@ Hooks.on("updateActor", (doc: unknown, changed: unknown, _options: unknown, _use
   if (!actor) return;
   if (actor.type === "clock") {
     ClocksSidebarTab.refreshAll();
-  } else if (shouldRefreshDirectoriesOnUpdate(actor, changed)) {
-    refreshAllDirectories();
+    refreshClockTokenGraphics(actor.id);
+    if (game.user?.isActiveGM === true) {
+      void syncActorTokenMetadata(actor);
+    }
+  } else {
+    if (actor.type === "character") {
+      refreshStatusCardTokenGraphics(actor.id);
+    }
+    if (shouldRefreshDirectoriesOnUpdate(actor, changed)) {
+      refreshAllDirectories();
+    }
   }
   rerenderSheetsDependingOnActor(actor);
+
+  const changedSys =
+    typeof changed === "object" && changed !== null && "system" in changed
+      ? (changed as { system?: unknown }).system
+      : undefined;
+  if (
+    game.user?.isActiveGM === true &&
+    typeof changedSys === "object" &&
+    changedSys !== null &&
+    (actor.type === "character" ||
+      actor.type === "crew" ||
+      actor.type === "faction" ||
+      actor.type === "npc")
+  ) {
+    const sysObj = changedSys as Record<string, unknown>;
+    if ("contacts" in sysObj || "relations" in sysObj || "npcs" in sysObj || "factionUuid" in sysObj) {
+      void syncAllActorTokens();
+    }
+  }
 
   if (actor.type === "character" || actor.type === "crew") {
     const rawList = (actor.system as { pendingEvents?: unknown }).pendingEvents;
@@ -626,10 +732,6 @@ Hooks.on("updateActor", (doc: unknown, changed: unknown, _options: unknown, _use
     const prevCount = lastPendingEventCounts.get(actor.uuid) ?? 0;
     lastPendingEventCounts.set(actor.uuid, count);
 
-    const changedSys =
-      typeof changed === "object" && changed !== null && "system" in changed
-        ? (changed as { system?: unknown }).system
-        : undefined;
     const touchedPending =
       typeof changedSys === "object" && changedSys !== null && "pendingEvents" in changedSys;
     if (touchedPending && actor.isOwner) {
@@ -731,6 +833,9 @@ Hooks.on("deleteActor", (doc: unknown, _options: unknown, _userId: unknown) => {
         void partner.update({ "system.relations": res.relations });
       }
     }
+  }
+  if (actor.type === "character" || actor.type === "crew" || actor.type === "faction") {
+    void syncAllActorTokens();
   }
 });
 

@@ -128,7 +128,7 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
 
   static override DEFAULT_OPTIONS: foundry.applications.api.ApplicationConfiguration = {
     classes: ["crew"],
-    position: { width: 860, height: 790 },
+    position: { width: 1140, height: 790 },
     actions: {
       toggleSettings: CrewSheet.prototype._onToggleSettings,
       createCrewAbility: CrewSheet.prototype._onCreateCrewAbility,

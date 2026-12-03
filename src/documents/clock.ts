@@ -49,6 +49,41 @@ export async function advanceWorldClock(
 }
 
 /**
+ * Increment or decrement every `clock` Actor represented by currently controlled canvas
+ * tokens (deduplicated per world Clock Actor if multiple tokens of the same Clock are selected).
+ *
+ * Designed for Foundry Script Macros (`game.disjunctus.adjustSelectedClocks(1)` / `(-1)`).
+ *
+ * @param delta - Segment delta (`+1`, `-1`, etc.).
+ * @returns Number of unique Clock Actors updated.
+ */
+export async function adjustSelectedClocks(delta: number): Promise<number> {
+  const controlled = typeof canvas !== "undefined" ? canvas?.tokens?.controlled ?? [] : [];
+  const clocks = new Map<string, Actor>();
+
+  for (const token of controlled) {
+    const tokenActor =
+      token.actor ?? (token.document?.actorId ? game.actors.get(token.document.actorId) : undefined);
+    if (!tokenActor || tokenActor.type !== "clock") continue;
+    if (!clocks.has(tokenActor.id)) {
+      clocks.set(tokenActor.id, tokenActor);
+    }
+  }
+
+  if (clocks.size === 0) {
+    ui.notifications.warn("Select one or more Clock tokens first.");
+    return 0;
+  }
+
+  let updated = 0;
+  for (const clockActor of clocks.values()) {
+    await advanceWorldClock(clockActor, delta);
+    updated += 1;
+  }
+  return updated;
+}
+
+/**
  * Resolve and create the destination Folder ID for a Clock of `category` when
  * created directly from an owning Character/NPC sheet with `autoSortClocks` enabled.
  * Returns `null` for sidebar-created clocks or when auto-sorting is disabled.

@@ -277,6 +277,29 @@ declare namespace foundry {
       }
     }
   }
+
+  namespace canvas {
+    const loadTexture: ((src: string) => Promise<unknown>) | undefined;
+
+    namespace placeables {
+      class Token {
+        actor?: Actor | null;
+        document?: TokenDocument;
+        mesh?: { renderable?: boolean; alpha?: number } | null;
+        w?: number;
+        h?: number;
+        destroyed?: boolean;
+        addChildAt?<T>(child: T, index: number): T;
+        addChild?<T>(child: T): T;
+        _draw?(options?: Record<string, unknown>): Promise<void>;
+        _refreshSize?(): void;
+        _refreshMesh?(): void;
+        _refreshVisibility?(): void;
+        _refreshState?(): void;
+        destroy?(options?: unknown): void;
+      }
+    }
+  }
 }
 
 declare class Actor {
@@ -290,7 +313,13 @@ declare class Actor {
   ownership?: Record<string, number>;
   isToken?: boolean;
   token?: TokenDocument | null;
-  prototypeToken?: { actorLink?: boolean };
+  prototypeToken?: {
+    actorLink?: boolean;
+    displayName?: number;
+    width?: number;
+    height?: number;
+    disposition?: number;
+  };
   flags?: Record<string, unknown>;
   system: Record<string, unknown>;
   items: {
@@ -359,6 +388,12 @@ interface TokenDocument {
   id: string;
   actorId: string | null;
   actorLink: boolean;
+  displayName?: number;
+  width?: number;
+  height?: number;
+  disposition?: number;
+  texture?: { src?: string | null };
+  flags?: Record<string, unknown>;
   actor?: Actor | null;
   update(data: Record<string, unknown>): Promise<TokenDocument | undefined>;
   updateSource(data: Record<string, unknown>): void;
@@ -414,6 +449,9 @@ declare const CONFIG: {
   Item: {
     documentClass: typeof Item;
     dataModels: Record<string, typeof foundry.abstract.TypeDataModel>;
+  };
+  Token?: {
+    objectClass?: unknown;
   };
   ui: Record<string, unknown>;
   queries?: Record<
@@ -475,15 +513,100 @@ declare const game: {
     contents?: UserDocument[];
     get?(id: string): UserDocument | undefined;
   };
+  modules?: {
+    get?(id: string): { active?: boolean; api?: Record<string, unknown> } | undefined;
+  };
   disjunctus?: {
     importVaultData: () => Promise<unknown>;
     deleteEverything: () => Promise<void>;
     syncLinkedTokens?: () => Promise<number>;
+    syncAllTokens?: () => Promise<number>;
+    adjustSelectedClocks?: (delta: number) => Promise<number>;
+    toggleStatusCardTokens?: () => Promise<number>;
     openGmPendingEvents?: () => unknown;
     generateNpc?: (options?: Record<string, unknown>) => Promise<Actor | null>;
     openGenerateNpcDialog?: (options?: Record<string, unknown>) => Promise<Actor | null>;
   };
 };
+
+interface PixiDisplayObject {
+  visible?: boolean;
+  mask?: unknown;
+  destroy?(options?: unknown): void;
+}
+
+interface PixiContainerInstance extends PixiDisplayObject {
+  addChild<T>(...children: T[]): T;
+  removeChildren(): PixiDisplayObject[];
+}
+
+interface PixiGraphicsInstance extends PixiDisplayObject {
+  clear(): void;
+  circle?(x: number, y: number, r: number): PixiGraphicsInstance;
+  rect?(x: number, y: number, w: number, h: number): PixiGraphicsInstance;
+  roundRect?(x: number, y: number, w: number, h: number, radius: number): PixiGraphicsInstance;
+  poly?(points: number[], close?: boolean): PixiGraphicsInstance;
+  moveTo?(x: number, y: number): PixiGraphicsInstance;
+  lineTo?(x: number, y: number): PixiGraphicsInstance;
+  fill?(style: number | { color: number; alpha?: number }): PixiGraphicsInstance;
+  stroke?(style: { width: number; color: number; alpha?: number }): PixiGraphicsInstance;
+  lineStyle?(width: number, color: number, alpha?: number): PixiGraphicsInstance;
+  beginFill?(color: number, alpha?: number): PixiGraphicsInstance;
+  drawCircle?(x: number, y: number, r: number): PixiGraphicsInstance;
+  drawRect?(x: number, y: number, w: number, h: number): PixiGraphicsInstance;
+  drawRoundedRect?(x: number, y: number, w: number, h: number, radius: number): PixiGraphicsInstance;
+  drawPolygon?(points: number[]): PixiGraphicsInstance;
+  endFill?(): PixiGraphicsInstance;
+}
+
+interface PixiSpriteInstance extends PixiDisplayObject {
+  x: number;
+  y: number;
+  anchor: { set(x: number, y?: number): void };
+  scale: { set(x: number, y?: number): void };
+}
+
+interface PixiTextInstance extends PixiDisplayObject {
+  x: number;
+  y: number;
+  width: number;
+  anchor: { set(x: number, y?: number): void };
+  scale: { set(x: number, y?: number): void };
+}
+
+interface PixiTextureLike {
+  readonly width: number;
+  readonly height: number;
+}
+
+declare const PIXI:
+  | {
+      Container?: new () => PixiContainerInstance;
+      Graphics: new () => PixiGraphicsInstance;
+      Sprite?: new (texture: PixiTextureLike) => PixiSpriteInstance;
+      Text?: new (text: string, style?: Record<string, unknown>) => PixiTextInstance;
+    }
+  | undefined;
+
+declare const PreciseText:
+  | (new (text: string, style?: Record<string, unknown>) => PixiTextInstance)
+  | undefined;
+
+declare const canvas:
+  | {
+      grid?: { size?: number };
+      tokens?: {
+        controlled?: Array<{ actor?: Actor | null; document?: TokenDocument }>;
+        placeables?: Array<{
+          actor?: Actor | null;
+          document?: TokenDocument;
+          refreshClockGraphic?: () => void;
+          refreshStatusCardGraphic?: () => void;
+          refreshVisualOverlay?: () => void;
+        }>;
+      };
+    }
+  | undefined;
 
 declare const ui: {
   notifications: {

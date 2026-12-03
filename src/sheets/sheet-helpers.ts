@@ -644,8 +644,21 @@ export async function enrichRichTextField(
   };
 }
 
+function getTokenizerActorFn(): ((actor: Actor) => unknown) | null {
+  const winTok = (globalThis as { Tokenizer?: { tokenizeActor?: unknown } }).Tokenizer;
+  if (typeof winTok?.tokenizeActor === "function") {
+    return (winTok.tokenizeActor as (actor: Actor) => unknown).bind(winTok);
+  }
+  const mod = game.modules?.get?.("vtta-tokenizer");
+  const modApi = mod?.active !== false ? mod?.api : undefined;
+  if (typeof modApi?.tokenizeActor === "function") {
+    return (modApi.tokenizeActor as (actor: Actor) => unknown).bind(modApi);
+  }
+  return null;
+}
+
 /**
- * Inject a compact image-picker control button into the sheet's `.window-header`
+ * Inject compact image-picker and Tokenizer control buttons into the sheet's `.window-header`
  * (next to Foundry's UUID/config buttons) so documents with hidden default portraits
  * remain 1-click editable.
  *
@@ -665,12 +678,43 @@ export function injectHeaderImageControl(
     null;
   if (!header) return;
 
-  const existing = header.querySelector<HTMLButtonElement>(".disjunctus-header-image-btn");
+  const existingImg = header.querySelector<HTMLButtonElement>(".disjunctus-header-image-btn");
+  const existingTok = header.querySelector<HTMLButtonElement>(".disjunctus-header-tokenizer-btn");
   if (!isEditable) {
-    existing?.remove();
+    existingImg?.remove();
+    existingTok?.remove();
     return;
   }
-  if (existing) return;
+
+  const insertBeforeTarget =
+    header.querySelector<HTMLElement>('[data-action="copyUuid"]')?.nextSibling ??
+    header.querySelector<HTMLElement>('[data-action="close"]');
+
+  if (!existingTok && "items" in doc && doc.type !== "clock") {
+    const tokenizeActor = getTokenizerActorFn();
+    const nativeTokPresent =
+      header.querySelector('[data-action="tokenizer"], .vtta-tokenizer-button') !== null;
+    if (tokenizeActor && !nativeTokPresent) {
+      const tokBtn = document.createElement("button");
+      tokBtn.type = "button";
+      tokBtn.className = "header-control icon fa-solid fa-user-circle disjunctus-header-tokenizer-btn";
+      tokBtn.title = "Tokenizer";
+      tokBtn.setAttribute("data-tooltip", "Tokenizer");
+      tokBtn.setAttribute("aria-label", "Tokenizer");
+      tokBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        tokenizeActor(doc);
+      });
+      if (insertBeforeTarget) {
+        header.insertBefore(tokBtn, insertBeforeTarget);
+      } else {
+        header.appendChild(tokBtn);
+      }
+    }
+  }
+
+  if (existingImg) return;
 
   const btn = document.createElement("button");
   btn.type = "button";
@@ -695,12 +739,8 @@ export function injectHeaderImageControl(
     void fp.browse();
   });
 
-  const copyUuidBtn = header.querySelector<HTMLElement>('[data-action="copyUuid"]');
-  const closeBtn = header.querySelector<HTMLElement>('[data-action="close"]');
-  if (copyUuidBtn?.nextSibling) {
-    header.insertBefore(btn, copyUuidBtn.nextSibling);
-  } else if (closeBtn) {
-    header.insertBefore(btn, closeBtn);
+  if (insertBeforeTarget) {
+    header.insertBefore(btn, insertBeforeTarget);
   } else {
     header.appendChild(btn);
   }

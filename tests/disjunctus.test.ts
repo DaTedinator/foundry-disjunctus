@@ -118,7 +118,13 @@ import {
 } from "../src/logic/relations.js";
 import {
   advanceWorldClock,
+  adjustSelectedClocks,
 } from "../src/documents/clock.js";
+import {
+  syncAllActorTokens,
+  toggleStatusCardTokens,
+  toggleTokenStatusCard,
+} from "../src/documents/tokens.js";
 import {
   buildBreakTemptationEventBlueprint,
   buildClassSetupEventBlueprint,
@@ -183,6 +189,25 @@ import {
   isDefaultDocumentImage,
   isRichTextEmpty,
 } from "../src/logic/text.js";
+import {
+  STATUS_CARD_HEIGHT,
+  STATUS_CARD_WIDTH,
+  TOKEN_DISPLAY_NAME_ALWAYS,
+  TOKEN_DISPLAY_NAME_NONE,
+  TOKEN_DISPLAY_NAME_OWNER_HOVER,
+  TOKEN_DISPOSITION_FRIENDLY,
+  TOKEN_DISPOSITION_HOSTILE,
+  TOKEN_DISPOSITION_NEUTRAL,
+  buildStatusCardSnapshot,
+  buildWedgePolygonPoints,
+  computeActorTokenDisposition,
+  computeClockTokenDimensions,
+  computeClockTokenDisposition,
+  computeClockTokenLayout,
+  computeStatusCardLayout,
+  isTokenStatusCard,
+  resolveStatusCardPortraitSrc,
+} from "../src/logic/tokens.js";
 import {
   getActiveUpgradeEffect,
   getActiveUpgradeImprovement,
@@ -6005,4 +6030,374 @@ test("v0.1.2 features: addGear events, Observer tabs, fixed XP triggers, and Ent
       { name: "MasterHigh", s: 8, t: false },
     ],
   );
+});
+
+test("tokens: clock dimensions & vector layout, relation-based dispositions, syncAllActorTokens, and adjustSelectedClocks", async () => {
+  // 1. Clock grid dimensions (4 clocks = 2x2)
+  assert.deepEqual(computeClockTokenDimensions("clock", 1), { width: 1, height: 1 });
+  assert.deepEqual(computeClockTokenDimensions("clock", 2), { width: 2, height: 1 });
+  assert.deepEqual(computeClockTokenDimensions("clock", 3), { width: 2, height: 2 });
+  assert.deepEqual(computeClockTokenDimensions("clock", 4), { width: 2, height: 2 });
+  assert.deepEqual(computeClockTokenDimensions("track", 1), { width: 2, height: 1 });
+  assert.deepEqual(computeClockTokenDimensions("track", 4), { width: 2, height: 2 });
+
+  // 2. Clock canvas vector geometry & wedge polygon generation
+  const fourClockLayout = computeClockTokenLayout(200, 200, {
+    value: 9,
+    max: 4,
+    count: 4,
+    type: "clock",
+    category: "mission-bad",
+  });
+  assert.equal(fourClockLayout.kind, "clock");
+  if (fourClockLayout.kind === "clock") {
+    assert.equal(fourClockLayout.circles.length, 4);
+    assert.deepEqual(
+      fourClockLayout.circles.map((c) => c.filled),
+      [4, 4, 1, 0],
+    );
+  }
+  const trackLayout = computeClockTokenLayout(200, 200, {
+    value: 5,
+    max: 4,
+    count: 3,
+    type: "track",
+    category: "project",
+  });
+  assert.equal(trackLayout.kind, "track");
+  if (trackLayout.kind === "track") {
+    assert.equal(trackLayout.rows.length, 3);
+    assert.equal(trackLayout.rows[0]?.filter((s) => s.filled).length, 4);
+    assert.equal(trackLayout.rows[1]?.filter((s) => s.filled).length, 1);
+    assert.equal(trackLayout.rows[2]?.filter((s) => s.filled).length, 0);
+  }
+  const wedgePts = buildWedgePolygonPoints(50, 50, 40, 0, 4);
+  assert.equal(wedgePts[0], 50);
+  assert.equal(wedgePts[1], 50);
+  assert.ok(wedgePts.length >= 12);
+
+  // 3. Clock dispositions by category
+  assert.equal(computeClockTokenDisposition("mission-good"), TOKEN_DISPOSITION_FRIENDLY);
+  assert.equal(computeClockTokenDisposition("project"), TOKEN_DISPOSITION_FRIENDLY);
+  assert.equal(computeClockTokenDisposition("supply"), TOKEN_DISPOSITION_FRIENDLY);
+  assert.equal(computeClockTokenDisposition("mission-bad"), TOKEN_DISPOSITION_HOSTILE);
+  assert.equal(computeClockTokenDisposition("mission-other"), TOKEN_DISPOSITION_NEUTRAL);
+  assert.equal(computeClockTokenDisposition("faction"), TOKEN_DISPOSITION_NEUTRAL);
+  assert.equal(computeClockTokenDisposition("npc"), TOKEN_DISPOSITION_NEUTRAL);
+  assert.equal(computeClockTokenDisposition("other"), TOKEN_DISPOSITION_NEUTRAL);
+
+  // 4. Actor dispositions: PCs, Contacts (+/-1), Factions (+/-3), Faction members, & precedence
+  const world = {
+    characters: [
+      {
+        id: "pc1",
+        uuid: "Actor.pc1",
+        type: "character",
+        contacts: [
+          { actorUuid: "Actor.npcGood", standing: 1 as const },
+          { actorUuid: "Actor.npcBad", standing: -1 as const },
+          { actorUuid: "Actor.npcMixed", standing: 1 as const },
+          { actorUuid: "Actor.npcOverride", standing: 1 as const },
+        ],
+      },
+      {
+        id: "pc2",
+        uuid: "Actor.pc2",
+        type: "character",
+        contacts: [{ actorUuid: "Actor.npcMixed", standing: -1 as const }],
+      },
+    ],
+    crews: [
+      {
+        id: "crew1",
+        uuid: "Actor.crew1",
+        type: "crew",
+        relations: [
+          { actorUuid: "Actor.facAllied", status: 3 },
+          { actorUuid: "Actor.facWar", status: -3 },
+          { actorUuid: "Actor.facWarm", status: 2 },
+        ],
+      },
+    ],
+    factions: [
+      { id: "facAllied", uuid: "Actor.facAllied", type: "faction", relations: [] },
+      { id: "facWar", uuid: "Actor.facWar", type: "faction", relations: [] },
+      { id: "facWarm", uuid: "Actor.facWarm", type: "faction", relations: [] },
+    ],
+  };
+
+  assert.equal(computeActorTokenDisposition(world.characters[0]!, world), TOKEN_DISPOSITION_FRIENDLY);
+  assert.equal(computeActorTokenDisposition(world.crews[0]!, world), TOKEN_DISPOSITION_NEUTRAL);
+  assert.equal(computeActorTokenDisposition(world.factions[0]!, world), TOKEN_DISPOSITION_FRIENDLY);
+  assert.equal(computeActorTokenDisposition(world.factions[1]!, world), TOKEN_DISPOSITION_HOSTILE);
+  assert.equal(computeActorTokenDisposition(world.factions[2]!, world), TOKEN_DISPOSITION_NEUTRAL);
+  assert.equal(
+    computeActorTokenDisposition({ id: "npcGood", uuid: "Actor.npcGood", type: "npc" }, world),
+    TOKEN_DISPOSITION_FRIENDLY,
+  );
+  assert.equal(
+    computeActorTokenDisposition({ id: "npcBad", uuid: "Actor.npcBad", type: "npc" }, world),
+    TOKEN_DISPOSITION_HOSTILE,
+  );
+  assert.equal(
+    computeActorTokenDisposition({ id: "npcMixed", uuid: "Actor.npcMixed", type: "npc" }, world),
+    TOKEN_DISPOSITION_NEUTRAL,
+  );
+  assert.equal(
+    computeActorTokenDisposition(
+      { id: "npcFacAlly", uuid: "Actor.npcFacAlly", type: "npc", factionUuid: "Actor.facAllied" },
+      world,
+    ),
+    TOKEN_DISPOSITION_FRIENDLY,
+  );
+  assert.equal(
+    computeActorTokenDisposition(
+      { id: "npcFacHostile", uuid: "Actor.npcFacHostile", type: "npc", factionUuid: "Actor.facWar" },
+      world,
+    ),
+    TOKEN_DISPOSITION_HOSTILE,
+  );
+  // Direct PC contact standing overrides Faction hostility
+  assert.equal(
+    computeActorTokenDisposition(
+      { id: "npcOverride", uuid: "Actor.npcOverride", type: "npc", factionUuid: "Actor.facWar" },
+      world,
+    ),
+    TOKEN_DISPOSITION_FRIENDLY,
+  );
+
+  // 5. syncAllActorTokens updates prototypeToken & scene tokens and is idempotent
+  const makeSyncActor = (
+    id: string,
+    type: string,
+    system: Record<string, unknown>,
+    proto: Record<string, unknown>,
+  ) => {
+    const doc = {
+      id,
+      uuid: `Actor.${id}`,
+      name: id,
+      type,
+      system,
+      prototypeToken: { ...proto },
+      updateCalls: 0,
+      async update(payload: Record<string, unknown>) {
+        doc.updateCalls += 1;
+        for (const [k, v] of Object.entries(payload)) {
+          if (k.startsWith("prototypeToken.")) {
+            doc.prototypeToken[k.slice("prototypeToken.".length)] = v;
+          } else if (k === "system.value") {
+            doc.system.value = v;
+          }
+        }
+        return doc;
+      },
+    };
+    return doc;
+  };
+
+  const clk4 = makeSyncActor(
+    "clk4",
+    "clock",
+    { value: 2, max: 4, count: 4, type: "clock", category: "mission-bad", completionTriggered: false, completionEvent: null },
+    { actorLink: false, displayName: 0, width: 1, height: 1, disposition: 0 },
+  );
+  const npcAlly = makeSyncActor(
+    "npcSyncAlly",
+    "npc",
+    { factionUuid: "Actor.facAllied" },
+    { actorLink: false, disposition: 0 },
+  );
+  const facSync = makeSyncActor(
+    "facAllied",
+    "faction",
+    { relations: [] },
+    { disposition: 0 },
+  );
+  const crewSync = makeSyncActor(
+    "crewSync",
+    "crew",
+    { relations: [{ actorUuid: "Actor.facAllied", status: 3 }] },
+    { disposition: 0 },
+  );
+  const clkTok = {
+    id: "tok-clk",
+    actorId: "clk4",
+    actorLink: false,
+    displayName: 0,
+    width: 1,
+    height: 1,
+    disposition: 0,
+    updateCalls: 0,
+    async update(payload: Record<string, unknown>) {
+      clkTok.updateCalls += 1;
+      Object.assign(clkTok, payload);
+      return clkTok;
+    },
+  };
+  mockState.actorStore.push(clk4, npcAlly, facSync, crewSync);
+  mockState.sceneStore.push({ id: "sc-tok", tokens: { contents: [clkTok as never] } });
+
+  const firstPassUpdates = await syncAllActorTokens();
+  assert.equal(firstPassUpdates, 5); // clk4 proto, clkTok scene token, npcAlly proto, facSync proto, crewSync proto (actorLink)
+  assert.equal(clk4.prototypeToken.width, 2);
+  assert.equal(clk4.prototypeToken.height, 2);
+  assert.equal(clk4.prototypeToken.displayName, TOKEN_DISPLAY_NAME_ALWAYS);
+  assert.equal(clk4.prototypeToken.disposition, TOKEN_DISPOSITION_HOSTILE);
+  assert.equal(clkTok.width, 2);
+  assert.equal(clkTok.height, 2);
+  assert.equal(clkTok.actorLink, true);
+  assert.equal(clkTok.displayName, TOKEN_DISPLAY_NAME_ALWAYS);
+  assert.equal(clkTok.disposition, TOKEN_DISPOSITION_HOSTILE);
+  assert.equal(npcAlly.prototypeToken.disposition, TOKEN_DISPOSITION_FRIENDLY);
+  assert.equal(facSync.prototypeToken.disposition, TOKEN_DISPOSITION_FRIENDLY);
+
+  const secondPassUpdates = await syncAllActorTokens();
+  assert.equal(secondPassUpdates, 0);
+
+  // 6. adjustSelectedClocks macro helper increments & decrements unique selected clock tokens
+  const g = globalThis as { canvas?: unknown };
+  const prevCanvas = g.canvas;
+  try {
+    g.canvas = { tokens: { controlled: [] } };
+    const zeroCount = await adjustSelectedClocks(1);
+    assert.equal(zeroCount, 0);
+    assert.ok(mockState.warnMessages.some((m) => m.includes("Select one or more Clock tokens")));
+
+    g.canvas = {
+      tokens: {
+        controlled: [
+          { actor: clk4 },
+          { actor: clk4 }, // duplicate selection of same world Clock only ticks once
+          { actor: npcAlly }, // non-clock token ignored
+        ],
+      },
+    };
+    const incCount = await adjustSelectedClocks(1);
+    assert.equal(incCount, 1);
+    assert.equal(clk4.system.value, 3);
+
+    const decCount = await adjustSelectedClocks(-2);
+    assert.equal(decCount, 1);
+    assert.equal(clk4.system.value, 1);
+
+    // 7. PC Status Card logic: SVG omission, layout expansion, harm tallies, & HUD/macro toggles
+    assert.equal(resolveStatusCardPortraitSrc("icons/svg/mystery-man.svg", "icons/svg/cowled.svg"), null);
+    assert.equal(resolveStatusCardPortraitSrc("worlds/custom/avatar.svg?v=1", ""), null);
+    assert.equal(
+      resolveStatusCardPortraitSrc("icons/svg/mystery-man.svg", "worlds/custom/kael.webp"),
+      "worlds/custom/kael.webp",
+    );
+    assert.equal(
+      resolveStatusCardPortraitSrc("worlds/custom/kael-token.png", "worlds/custom/kael.webp"),
+      "worlds/custom/kael-token.png",
+    );
+
+    const snapNoPortrait = buildStatusCardSnapshot(
+      {
+        name: "Kael",
+        img: "icons/svg/mystery-man.svg",
+        system: {
+          stress: { value: 4, max: 6 },
+          tempted: true,
+          actualized: false,
+          trauma: { conditions: ["Haunted"], max: 4 },
+          harm: {
+            entries: [
+              { level: 2, toughedOut: false },
+              { level: 1, toughedOut: false },
+              { level: 1, toughedOut: false },
+              { level: 3, toughedOut: true }, // toughed-out harm is excluded
+            ],
+          },
+        },
+      },
+      "icons/svg/mystery-man.svg",
+    );
+    assert.equal(snapNoPortrait.portraitSrc, null);
+    assert.deepEqual(snapNoPortrait.harmCounts, { l1: 2, l2: 1, l3: 0, l4: 0 });
+
+    const snapWithPortrait = buildStatusCardSnapshot(
+      {
+        name: "Mara",
+        img: "worlds/custom/mara.webp",
+        system: {
+          stress: { value: 7, max: 9 },
+          tempted: false,
+          actualized: true,
+          trauma: { conditions: ["Cold", "Obsessed"], max: 4 },
+          harm: { entries: [] },
+        },
+      },
+      null,
+    );
+    assert.equal(snapWithPortrait.portraitSrc, "worlds/custom/mara.webp");
+
+    const layoutNoImg = computeStatusCardLayout(300, 100, snapNoPortrait);
+    const layoutWithImg = computeStatusCardLayout(300, 100, snapWithPortrait);
+    assert.equal(layoutNoImg.portraitRect, null);
+    assert.ok(layoutWithImg.portraitRect !== null);
+    assert.ok(
+      layoutNoImg.stressRow.labelX < layoutWithImg.stressRow.labelX,
+      "Without a portrait, rows expand left to use full card width",
+    );
+    assert.equal(layoutNoImg.badge?.label, "TEMPTED");
+    assert.equal(layoutWithImg.badge?.label, "ACTUALIZED");
+    assert.equal(layoutNoImg.stressRow.boxes.length, 6);
+    assert.equal(layoutNoImg.stressRow.boxes.filter((b) => b.filled).length, 4);
+    assert.equal(layoutWithImg.stressRow.boxes.length, 9);
+    assert.equal(layoutWithImg.traumaRow.boxes.filter((b) => b.filled).length, 2);
+    assert.equal(layoutNoImg.harmRow.isEmpty, false);
+    assert.equal(layoutNoImg.harmRow.groups[0]?.label, "L2");
+    assert.equal(layoutNoImg.harmRow.groups[0]?.tallies.length, 1);
+    assert.equal(layoutNoImg.harmRow.groups[1]?.label, "L1");
+    assert.equal(layoutNoImg.harmRow.groups[1]?.tallies.length, 2);
+    assert.equal(layoutWithImg.harmRow.isEmpty, true);
+
+    const pcTokDoc = {
+      id: "tok-pc-card",
+      actorId: "pc-card",
+      actorLink: false,
+      displayName: TOKEN_DISPLAY_NAME_OWNER_HOVER,
+      width: 1,
+      height: 1,
+      disposition: 0,
+      flags: {} as Record<string, unknown>,
+      async update(payload: Record<string, unknown>) {
+        for (const [k, v] of Object.entries(payload)) {
+          if (k === "flags.disjunctus.statusCard") {
+            const cur = (pcTokDoc.flags.disjunctus as Record<string, unknown> | undefined) ?? {};
+            pcTokDoc.flags.disjunctus = { ...cur, statusCard: v };
+          } else {
+            (pcTokDoc as Record<string, unknown>)[k] = v;
+          }
+        }
+        return pcTokDoc as never;
+      },
+    };
+    const enabledState = await toggleTokenStatusCard(pcTokDoc as never);
+    assert.equal(enabledState, true);
+    assert.equal(isTokenStatusCard(pcTokDoc), true);
+    assert.equal(pcTokDoc.width, STATUS_CARD_WIDTH);
+    assert.equal(pcTokDoc.height, STATUS_CARD_HEIGHT);
+    assert.equal(pcTokDoc.displayName, TOKEN_DISPLAY_NAME_NONE);
+    assert.equal(pcTokDoc.disposition, TOKEN_DISPOSITION_FRIENDLY);
+
+    g.canvas = {
+      tokens: {
+        controlled: [
+          { actor: { id: "pc-card", type: "character" }, document: pcTokDoc },
+          { actor: npcAlly, document: { id: "tok-npc" } },
+        ],
+      },
+    };
+    const toggledCount = await toggleStatusCardTokens();
+    assert.equal(toggledCount, 1);
+    assert.equal(isTokenStatusCard(pcTokDoc), false);
+    assert.equal(pcTokDoc.width, 1);
+    assert.equal(pcTokDoc.height, 1);
+    assert.equal(pcTokDoc.displayName, TOKEN_DISPLAY_NAME_OWNER_HOVER);
+  } finally {
+    g.canvas = prevCanvas;
+  }
 });
