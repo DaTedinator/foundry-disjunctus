@@ -5,7 +5,6 @@ import {
   CREW_MAX_INFAMY_MOD,
   CREW_MIN_INFAMY_MOD,
   DEFAULT_CREW_XP_PER_LEVEL,
-  DEFAULT_CREW_XP_TRIGGERS,
   FACTION_CATEGORY_LABELS,
   ZONE_MAX_HEAT,
   ZONE_MAX_REP,
@@ -14,6 +13,7 @@ import {
   type Standing,
 } from "../data/constants.js";
 import { createCategorizedClock } from "../documents/clock.js";
+import type { DisjunctusActor } from "../documents/actor.js";
 import { pushPendingEventToActor } from "../documents/events.js";
 import {
   getClientCrossActorEditState,
@@ -31,7 +31,7 @@ import {
   unlinkZoneFromCrew,
 } from "../documents/relationships.js";
 import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
-import { computeAdvancementXp } from "../logic/downtime.js";
+import { computeAdvancementXp, resolveCrewXpTriggers } from "../logic/downtime.js";
 import {
   clampRelationStatus,
   computeCrewInfamy,
@@ -62,6 +62,7 @@ import {
 } from "./character-downtime.js";
 import { getStandingDisplay } from "./contact-sheet.js";
 import { openGrantXpDialog } from "./downtime-dialogs.js";
+import { openEntanglementsForCrewZone } from "./entanglements-dialog.js";
 import { openEventBuilderDialog } from "./event-dialogs.js";
 import { EventWindow } from "./event-window.js";
 import {
@@ -104,6 +105,7 @@ interface CrewZoneView {
   readonly isActiveZone: boolean;
   readonly isSelectedTab: boolean;
   readonly heat: number;
+  readonly heatHigh: boolean;
   readonly known: boolean;
   readonly rep: number;
   readonly heatBoxes: ReadonlyArray<{ readonly value: number; readonly filled: boolean }>;
@@ -139,6 +141,7 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       unlinkZone: CrewSheet.prototype._onUnlinkZone,
       setActiveZone: CrewSheet.prototype._onSetActiveZone,
       setZoneTrack: CrewSheet.prototype._onSetZoneTrack,
+      openEntanglements: CrewSheet.prototype._onOpenEntanglements,
       toggleZoneKnown: CrewSheet.prototype._onToggleZoneKnown,
       toggleZoneUpgrade: CrewSheet.prototype._onToggleZoneUpgrade,
       improveZoneUpgrade: CrewSheet.prototype._onImproveZoneUpgrade,
@@ -325,6 +328,7 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
         isActiveZone: matchesActorRef(sys.activeZoneUuid, zoneDoc),
         isSelectedTab: false,
         heat,
+        heatHigh: heat >= 6,
         known,
         rep,
         heatBoxes: Array.from({ length: ZONE_MAX_HEAT }, (_, i) => ({
@@ -453,10 +457,7 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
 
     const level = sys.levelUp.level;
     const xp = sys.levelUp.xp;
-    const rawTriggers =
-      sys.levelUp.triggers.length > 0
-        ? sys.levelUp.triggers
-        : DEFAULT_CREW_XP_TRIGGERS.map((label) => ({ label, events: [] as string[] }));
+    const rawTriggers = resolveCrewXpTriggers(sys.levelUp.triggers);
     const triggers = rawTriggers.map((t, index) => ({
       index,
       label: t.label,
@@ -719,6 +720,16 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       "system.activeZoneUuid",
       next,
     );
+  }
+
+  async _onOpenEntanglements(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    const zoneUuid =
+      target.dataset.zoneUuid ?? target.closest<HTMLElement>("[data-zone-uuid]")?.dataset.zoneUuid;
+    if (!zoneUuid) return;
+    const zoneDoc = await fromUuid(zoneUuid);
+    if (!zoneDoc || !("items" in zoneDoc) || zoneDoc.type !== "zone") return;
+    await openEntanglementsForCrewZone(this.disjunctusActor, zoneDoc as DisjunctusActor);
   }
 
   async _onSetZoneTrack(_event: Event, target: HTMLElement): Promise<void> {

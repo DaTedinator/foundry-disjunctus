@@ -44,9 +44,42 @@
     .zone-track-head {
       display: flex;
       justify-content: space-between;
-      align-items: baseline;
+      align-items: center;
       gap: 0.4rem;
       font-size: 0.78rem;
+    }
+  }
+
+  .zone-entanglements-btn {
+    margin-left: auto;
+    height: auto;
+    min-height: unset;
+    padding: 0.08rem 0.45rem;
+    font-family: var(--dj-font-display);
+    font-size: 0.68rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    background: var(--dj-stress);
+    color: var(--dj-bar-text);
+    border: 1px solid var(--dj-stress);
+    border-radius: 3px;
+    cursor: pointer;
+
+    &.is-dimmed {
+      background: var(--dj-btn-bg);
+      color: var(--dj-text-muted);
+      border-color: var(--dj-border-subtle);
+      opacity: 0.72;
+
+      &:hover {
+        opacity: 1;
+        color: var(--dj-text);
+        border-color: var(--dj-border);
+      }
+    }
+
+    &:not(.is-dimmed):hover {
+      border-color: var(--dj-accent);
     }
   }
 
@@ -376,6 +409,7 @@
     min-height: unset;
     background: var(--dj-surface);
     color: var(--dj-text);
+    text-decoration: none;
     border: 1px solid var(--dj-border-subtle);
     border-radius: 4px;
     text-align: left;
@@ -385,6 +419,7 @@
     &:hover {
       border-color: var(--dj-accent);
       background: var(--dj-surface-alt);
+      color: var(--dj-text);
     }
 
     &.is-current-zone {
@@ -396,6 +431,10 @@
       color: var(--dj-bar-text);
       border-color: var(--dj-accent);
       box-shadow: 0 0 6px var(--dj-accent-glow);
+
+      &:hover {
+        color: var(--dj-bar-text);
+      }
 
       .crew-zone-tab-heat-label {
         color: var(--dj-bar-text);

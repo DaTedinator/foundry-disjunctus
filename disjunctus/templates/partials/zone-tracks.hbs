@@ -3,6 +3,15 @@
     <div class="zone-track-head">
       <span class="zone-track-label">Heat</span>
       <span class="muted">{{heat}}/8</span>
+      {{#if (and showEntanglements editable)}}
+        <button
+          type="button"
+          class="zone-entanglements-btn {{#unless heatHigh}}is-dimmed{{/unless}}"
+          data-action="openEntanglements"
+          {{#if zoneUuid}}data-zone-uuid="{{zoneUuid}}"{{/if}}
+          title="Roll or choose an Entanglement in this Zone"
+        >Entanglements</button>
+      {{/if}}
     </div>
     <div class="pip-row zone-track-pips">
       {{#each heatBoxes}}

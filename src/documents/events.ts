@@ -637,7 +637,7 @@ export async function rollCrewEventDecider(
 async function resolveWorldItemByUuidOrName(
   itemUuid: string,
   itemName: string,
-  expectedType: "ability" | "skill",
+  expectedType: "ability" | "skill" | "gear",
 ): Promise<Item | null> {
   if (itemUuid) {
     const byUuid = await fromUuid(itemUuid);
@@ -754,6 +754,29 @@ async function executeSingleReward(
           };
       await actor.createEmbeddedDocuments("Item", [data]);
       return `Gained ${reward.forceSkill ? "Force Talent" : "Skill"}: ${reward.itemName}`;
+    }
+
+    case "addGear": {
+      const worldDoc = await resolveWorldItemByUuidOrName(reward.itemUuid, reward.itemName, "gear");
+      const data: Record<string, unknown> = worldDoc
+        ? worldDoc.toObject()
+        : {
+            name: reward.itemName,
+            type: "gear",
+            system: {
+              summary: reward.summary ?? "",
+              fine: reward.fine === true,
+            },
+          };
+      if (reward.fine === true) {
+        const sysObj =
+          typeof data.system === "object" && data.system !== null
+            ? { ...(data.system as Record<string, unknown>), fine: true }
+            : { fine: true };
+        data.system = sysObj;
+      }
+      await actor.createEmbeddedDocuments("Item", [data]);
+      return `Gained Gear: ${reward.itemName}${reward.fine ? " (Fine)" : ""}`;
     }
 
     case "unlockEnhancement": {

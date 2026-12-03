@@ -179,6 +179,13 @@ export type EventReward =
       readonly summary?: string;
     }
   | {
+      readonly kind: "addGear";
+      readonly itemUuid: string;
+      readonly itemName: string;
+      readonly fine?: boolean;
+      readonly summary?: string;
+    }
+  | {
       readonly kind: "contactStanding";
       readonly actorUuid: string;
       readonly actorName: string;
@@ -482,6 +489,18 @@ export function normalizeEventReward(raw: unknown): EventReward | null {
         itemUuid,
         itemName: itemName || itemUuid,
         forceSkill: raw.forceSkill === true,
+        ...(typeof raw.summary === "string" && raw.summary ? { summary: raw.summary } : {}),
+      };
+    }
+    case "addGear": {
+      const itemUuid = asString(raw.itemUuid).trim();
+      const itemName = asString(raw.itemName).trim();
+      if (!itemUuid && !itemName) return null;
+      return {
+        kind: "addGear",
+        itemUuid,
+        itemName: itemName || itemUuid,
+        ...(raw.fine === true ? { fine: true } : {}),
         ...(typeof raw.summary === "string" && raw.summary ? { summary: raw.summary } : {}),
       };
     }
@@ -1057,6 +1076,8 @@ export function describeEventReward(reward: EventReward): string {
       return `Add ${reward.actionLabel} (${reward.attributeLabel}) to sheet at 0 pips`;
     case "addSkill":
       return `${reward.forceSkill ? "Force Talent" : "Skill"}: ${reward.itemName}`;
+    case "addGear":
+      return `Gain Gear: ${reward.itemName}${reward.fine ? " (Fine)" : ""}`;
     case "contactStanding":
       return `${reward.delta >= 0 ? "+" : ""}${reward.delta} standing with ${reward.actorName}`;
     case "addXp":

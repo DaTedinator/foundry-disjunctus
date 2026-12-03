@@ -28,6 +28,7 @@ import { deleteEverything, importVaultData } from "./import/vault-importer.js";
 import { handleDeleteChangeLogMessage, wireChangeLogMessage } from "./logging/change-log.js";
 import { registerSystemSettings } from "./logging/settings.js";
 import { shouldEnforceActorLink } from "./logic/actor-links.js";
+import { computeDarkCallsToYouUpdates } from "./logic/entanglements.js";
 import { removeFactionRelation, removeZoneNpc, removeZoneTutor } from "./logic/relations.js";
 import { isDefaultDocumentImage } from "./logic/text.js";
 import {
@@ -923,6 +924,78 @@ Hooks.on("renderChatMessageHTML", (message: unknown, html: unknown) => {
           await msg.update({ [`flags.${SYSTEM_ID}.critEdgeClaimed`]: true });
         } catch (err) {
           console.warn("Disjunctus | Could not persist critEdgeClaimed flag:", err);
+        }
+      }
+    });
+  }
+
+  const darkCallsBtn = html.querySelector<HTMLButtonElement>('[data-action="apply-dark-calls"]');
+  if (darkCallsBtn) {
+    const sysFlags = getDisjunctusChatFlags(msg);
+    if (game.user?.isGM !== true) {
+      darkCallsBtn.hidden = true;
+    } else if (sysFlags.darkCallsApplied) {
+      darkCallsBtn.disabled = true;
+      darkCallsBtn.textContent = "Applied to Crew";
+    }
+    darkCallsBtn.addEventListener("click", async () => {
+      if (darkCallsBtn.disabled || game.user?.isGM !== true) return;
+      const crewUuid = darkCallsBtn.dataset.crewUuid;
+      if (!crewUuid) return;
+      const currentFlags = getDisjunctusChatFlags(msg);
+      if (currentFlags.darkCallsApplied) {
+        darkCallsBtn.disabled = true;
+        darkCallsBtn.textContent = "Applied to Crew";
+        return;
+      }
+      const crewDoc = (await fromUuid(crewUuid)) as DisjunctusActor | null;
+      if (!crewDoc || crewDoc.type !== "crew") return;
+      const pcMembers = game.actors.contents.filter(
+        (a) => a.type === "character" && matchesActorRef(getCharacterSystem(a).crewUuid, crewDoc),
+      ) as DisjunctusActor[];
+      if (pcMembers.length === 0) {
+        ui.notifications.warn("No PC members linked to this Crew.");
+        return;
+      }
+      const updates = computeDarkCallsToYouUpdates(
+        pcMembers.map((pc) => {
+          const pcSys = getCharacterSystem(pc);
+          return {
+            uuid: pc.uuid,
+            name: pc.name,
+            stress: pcSys.stress.value,
+            maxStress: pcSys.stress.max,
+            tempted: pcSys.tempted,
+            actualized: pcSys.actualized,
+          };
+        }),
+      );
+      darkCallsBtn.disabled = true;
+      for (let i = 0; i < pcMembers.length; i += 1) {
+        const pc = pcMembers[i]!;
+        const upd = updates[i]!;
+        const pcSys = getCharacterSystem(pc);
+        await pc.updateLogged(
+          "stress",
+          `The Dark Calls to You — ${upd.summary}`,
+          "system.stress.value",
+          upd.nextStress,
+        );
+        if (pcSys.tempted !== upd.nextTempted) {
+          await pc.updateLogged(
+            "stress",
+            `The Dark Calls to You — ${upd.name}: ${upd.nextTempted ? "Entered Temptation" : "Cleared Temptation"}`,
+            "system.tempted",
+            upd.nextTempted,
+          );
+        }
+      }
+      darkCallsBtn.textContent = "Applied to Crew";
+      if (msg) {
+        try {
+          await msg.update({ [`flags.${SYSTEM_ID}.darkCallsApplied`]: true });
+        } catch (err) {
+          console.warn("Disjunctus | Could not persist darkCallsApplied flag:", err);
         }
       }
     });

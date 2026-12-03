@@ -1,0 +1,55 @@
+<section class="disjunctus-event-window entanglements-dialog">
+  <header class="event-window-header">
+    <div class="event-title-group">
+      <h2 class="event-title">Entanglements: {{zoneName}}</h2>
+      <span class="event-source-pill">Heat {{zoneHeat}}/{{zoneHeatMax}} • Infamy {{crewInfamy}}</span>
+    </div>
+    {{#unless heatHigh}}
+      <p class="event-description muted">Heat in {{zoneName}} is below 6 ({{zoneHeat}}/{{zoneHeatMax}}), so an Entanglement is optional unless triggered manually.</p>
+    {{/unless}}
+  </header>
+
+  <div class="event-cards-grid cols-2">
+    {{#each categories}}
+      <article class="event-card {{#if this.isForce}}event-card--mythic{{/if}}">
+        <div class="event-card-badge">{{this.label}}</div>
+        <header class="event-card-head">
+          <h3 class="event-card-title">{{this.label}}</h3>
+          <span class="event-card-subtitle">Pick a specific entanglement or roll randomly within this category</span>
+        </header>
+        <div class="event-card-body">
+          <div class="event-input-group">
+            <label class="event-input-label" for="entanglement-{{this.key}}">Entanglement</label>
+            <select id="entanglement-{{this.key}}" class="event-input-control" data-entanglement-select="{{this.key}}">
+              <option value="random" selected>Random</option>
+              {{#each this.items}}
+                <option value="{{this.id}}">{{this.name}}</option>
+              {{/each}}
+            </select>
+          </div>
+        </div>
+        <footer class="event-card-footer">
+          <button type="button" class="event-choose-btn" data-action="chooseCategory" data-category="{{this.key}}">
+            Choose
+          </button>
+        </footer>
+      </article>
+    {{/each}}
+
+    <article class="event-card event-card--always-selected">
+      <div class="event-card-badge">Random Draw</div>
+      <header class="event-card-head">
+        <h3 class="event-card-title">Choose Randomly</h3>
+        <span class="event-card-subtitle">Random category &amp; random entanglement</span>
+      </header>
+      <div class="event-card-body">
+        <p class="event-card-desc">Let fate decide — picks uniformly across The Authorities, The Underworld, and The Force.</p>
+      </div>
+      <footer class="event-card-footer">
+        <button type="button" class="event-choose-btn" data-action="chooseRandomly">
+          Choose Randomly
+        </button>
+      </footer>
+    </article>
+  </div>
+</section>

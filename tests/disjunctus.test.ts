@@ -82,8 +82,17 @@ import {
   computeIndulgeVice,
   computeRecoveryPreview,
   computeWorkProjectTicks,
+  formatCharacterNatureTrigger,
   pickRandomContactsByTags,
+  resolveCharacterXpTriggers,
+  resolveCrewXpTriggers,
 } from "../src/logic/downtime.js";
+import {
+  computeDarkCallsToYouUpdates,
+  computeStormtrooperSeverity,
+  formatEntanglementHtml,
+  resolveEntanglementChoice,
+} from "../src/logic/entanglements.js";
 import {
   collectDocumentsInFolderTree,
   collectFolderTreeIds,
@@ -122,6 +131,7 @@ import {
 } from "../src/logic/event-builders.js";
 import {
   appendPendingEvent,
+  describeEventReward,
   normalizeEventBlueprint,
   normalizePendingEvents,
   pickRandomCrewDecider,
@@ -200,6 +210,7 @@ import { collectPcStandings, ContactSheet } from "../src/sheets/contact-sheet.js
 import { CrewSheet } from "../src/sheets/crew-sheet.js";
 import { shouldRefreshDirectoriesOnUpdate } from "../src/sheets/directory-meta.js";
 import { openGrantXpDialog } from "../src/sheets/downtime-dialogs.js";
+import { EntanglementsDialog } from "../src/sheets/entanglements-dialog.js";
 import { EventWindow } from "../src/sheets/event-window.js";
 import { FactionSheet } from "../src/sheets/faction-sheet.js";
 import { AbilitySheet } from "../src/sheets/items/ability-sheet.js";
@@ -2508,6 +2519,7 @@ test("Phase 6: template PARTS coverage, data-action <-> sheet action wiring, and
     UpgradeSheet,
     DisjunctusRollDialog,
     UseTheForceDialog,
+    EntanglementsDialog,
   ];
 
   const collectInheritedActions = (cls: unknown): Set<string> => {
@@ -5829,4 +5841,168 @@ test("TODO fixes batch: NPC slugs, Crew level-ups, Overindulge clearTempted, Act
   assert.equal(pcAct.system.actualized, true);
   assert.equal(pcAct.system.tempted, false);
   assert.equal(pcAct.system.stress.max, 9);
+});
+
+test("v0.1.2 features: addGear events, Observer tabs, fixed XP triggers, and Entanglements", async () => {
+  // 1. addGear event normalization, summary, and application (normal & fine)
+  const bp = normalizeEventBlueprint({
+    title: "Loot Crate",
+    description: "Pick gear",
+    options: [
+      {
+        id: "g1",
+        title: "Blaster Pistol",
+        description: "Reliable sidearm",
+        rewards: [
+          {
+            kind: "addGear",
+            itemUuid: "Item.gear-1",
+            itemName: "Blaster Pistol",
+            fine: true,
+            summary: "2 load sidearm",
+          },
+        ],
+      },
+    ],
+  });
+  const gearRew = bp?.options[0]?.rewards[0];
+  assert.equal(gearRew?.kind, "addGear");
+  assert.equal(
+    describeEventReward(gearRew!),
+    "Gain Gear: Blaster Pistol (Fine)",
+  );
+
+  const createdItems: unknown[] = [];
+  const pcGear = {
+    id: "pc-gear",
+    uuid: "Actor.pc-gear",
+    name: "Kael",
+    type: "character",
+    isOwner: true,
+    items: makeMockItems([]),
+    system: {
+      levelUp: { level: 1, xp: 0, pendingDraws: 0, triggers: [] },
+      pendingEvents: [
+        {
+          id: "ev-gear",
+          kind: "ad-hoc",
+          createdAt: 100,
+          title: "Loot",
+          description: "Pick",
+          options: bp!.options,
+        },
+      ],
+    },
+    async update(payload: Record<string, unknown>) {
+      if ("system.pendingEvents" in payload) {
+        this.system.pendingEvents = payload["system.pendingEvents"] as unknown[];
+      }
+      return this;
+    },
+    async createEmbeddedDocuments(_type: string, docs: unknown[]) {
+      createdItems.push(...docs);
+      return docs;
+    },
+  };
+  const gearOutcome = await applyEventOption(pcGear as unknown as never, "ev-gear", "g1");
+  assert.equal(gearOutcome, true);
+  assert.equal(createdItems.length, 1);
+  assert.deepEqual((createdItems[0] as { system?: { fine?: boolean } }).system?.fine, true);
+
+  // 2. Observer tabs use <a> links instead of <button> so DocumentSheetV2 never disables them
+  const tabsTpl = fs.readFileSync("disjunctus/templates/partials/sheet-tabs.hbs", "utf8");
+  assert.ok(tabsTpl.includes('<a role="tab"'), "sheet-tabs.hbs should render <a role=\"tab\">");
+  assert.equal(tabsTpl.includes("<button"), false, "sheet-tabs.hbs must not use <button> elements");
+
+  const crewZonesTpl = fs.readFileSync("disjunctus/templates/crew/zones.hbs", "utf8");
+  assert.ok(crewZonesTpl.includes('<a\n          role="tab"') || crewZonesTpl.includes('role="tab"'));
+  assert.equal(/<button[^>]*data-action="selectZoneTab"/.test(crewZonesTpl), false);
+
+  // 3. Character & Crew XP Triggers
+  assert.equal(formatCharacterNatureTrigger(["deception", "mayhem"]), "You embodied deception or mayhem");
+  assert.equal(formatCharacterNatureTrigger(["understanding"]), "You embodied understanding");
+  assert.equal(formatCharacterNatureTrigger([]), "You embodied [nature 1] or [nature 2]");
+
+  const charTriggers = resolveCharacterXpTriggers(
+    [{ label: "Old stale label", events: ["Tricked the Moff"] }, { label: "Old 2", events: [] }],
+    ["deception", "mayhem"],
+  );
+  assert.deepEqual(
+    charTriggers.map((t) => t.label),
+    [
+      "You embodied deception or mayhem",
+      "You expressed your beliefs, heritage, or background",
+      "You struggled because of your ambitions or vice",
+    ],
+  );
+  assert.deepEqual(charTriggers[0]?.events, ["Tricked the Moff"]);
+
+  const crewTriggers = resolveCrewXpTriggers([
+    { label: "Execute a successful mission.", events: ["Kessel run"] },
+  ]);
+  assert.deepEqual(
+    crewTriggers.map((t) => t.label),
+    [
+      "You executed a successful mission",
+      "You contended with challenges above your current station",
+      "You bolstered your crew's reputation, or developed a new one",
+      "You expressed the goals, drives, inner conflict, or nature of the crew",
+    ],
+  );
+  assert.deepEqual(crewTriggers[0]?.events, ["Kessel run"]);
+
+  // 4. Entanglements pure rules, secrecy clause, & Dark Calls to You updates
+  assert.equal(computeStormtrooperSeverity(2, 5), 2);
+  assert.equal(computeStormtrooperSeverity(2, 8), 3);
+  assert.equal(computeStormtrooperSeverity(4, 8), 5);
+  assert.equal(computeStormtrooperSeverity(5, 8), 5);
+
+  const exactPicked = resolveEntanglementChoice({ category: "authorities", entanglementId: "flipped" });
+  // Mismatched entanglementId falls back to random within chosen category
+  assert.equal(exactPicked.category, "authorities");
+  const stormPicked = resolveEntanglementChoice({
+    category: "authorities",
+    entanglementId: "stormtroopers",
+  });
+  assert.equal(stormPicked.name, "Stormtroopers");
+  const stormHtml = formatEntanglementHtml({
+    entanglement: stormPicked,
+    crewInfamy: 2,
+    zoneHeat: 8,
+    hasActualizedMember: false,
+  });
+  assert.ok(stormHtml.includes("Severity 3"));
+  assert.ok(stormHtml.includes('<li class="entanglement-tier--active"><strong>3.</strong>'));
+
+  const darkCalls = resolveEntanglementChoice({ category: "force", entanglementId: "dark-calls" });
+  const hiddenHtml = formatEntanglementHtml({
+    entanglement: darkCalls,
+    crewInfamy: 1,
+    zoneHeat: 6,
+    hasActualizedMember: false,
+  });
+  assert.equal(hiddenHtml.includes("Fully Actualized"), false);
+  const revealedHtml = formatEntanglementHtml({
+    entanglement: darkCalls,
+    crewInfamy: 1,
+    zoneHeat: 6,
+    hasActualizedMember: true,
+  });
+  assert.ok(revealedHtml.includes("Fully Actualized characters instead set their stress to <strong>6</strong>"));
+
+  const updates = computeDarkCallsToYouUpdates([
+    { uuid: "Actor.a", name: "Fresh", stress: 2, maxStress: 6, tempted: false, actualized: false },
+    { uuid: "Actor.b", name: "TemptedOne", stress: 5, maxStress: 6, tempted: true, actualized: false },
+    { uuid: "Actor.c", name: "MasterLow", stress: 3, maxStress: 9, tempted: false, actualized: true },
+    { uuid: "Actor.d", name: "MasterHigh", stress: 8, maxStress: 9, tempted: false, actualized: true },
+  ]);
+  assert.deepEqual(
+    updates.map((u) => ({ name: u.name, s: u.nextStress, t: u.nextTempted })),
+    [
+      { name: "Fresh", s: 6, t: true },
+      { name: "TemptedOne", s: 1, t: true },
+      { name: "MasterLow", s: 6, t: false },
+      { name: "MasterHigh", s: 8, t: false },
+    ],
+  );
 });

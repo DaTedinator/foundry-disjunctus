@@ -518,6 +518,7 @@ export interface DisjunctusChatFlags {
   readonly changeLog?: ChangeLogFlag;
   readonly desperateXpClaimed?: boolean;
   readonly critEdgeClaimed?: boolean;
+  readonly darkCallsApplied?: boolean;
 }
 
 /**

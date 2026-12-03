@@ -193,6 +193,9 @@
     flex: 0 0 auto;
 
     .skeuo-tab {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       font-family: var(--dj-font-display);
       font-size: 0.85rem;
       letter-spacing: 0.05em;
@@ -200,12 +203,18 @@
       flex: 0 0 auto;
       background: var(--dj-surface-alt);
       color: var(--dj-text-muted);
+      text-decoration: none;
+      cursor: pointer;
       border: 1px solid var(--dj-border);
       border-bottom: none;
       border-radius: 6px 6px 0 0;
       padding: 0.3rem 0.7rem;
       margin-bottom: -2px;
       border-bottom: 2px solid var(--dj-border);
+
+      &:hover {
+        color: var(--dj-text);
+      }
 
       &:focus,
       &:focus-visible {

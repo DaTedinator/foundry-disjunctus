@@ -5,6 +5,7 @@ import {
   matchesActorRef,
 } from "../data/constants.js";
 import { createCategorizedClock } from "../documents/clock.js";
+import type { DisjunctusActor } from "../documents/actor.js";
 import { linkZoneToCrew, unlinkZoneFromCrew } from "../documents/relationships.js";
 import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
 import {
@@ -25,6 +26,7 @@ import {
   getZoneSystem,
 } from "../types/system.js";
 import { BaseDisjunctusActorSheet } from "./base-actor-sheet.js";
+import { openEntanglementsForCrewZone } from "./entanglements-dialog.js";
 import {
   buildUpgradeView,
   enrichRichTextField,
@@ -75,6 +77,7 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
     position: { width: 620, height: 720 },
     actions: {
       setZoneTrack: ZoneSheet.prototype._onSetZoneTrack,
+      openEntanglements: ZoneSheet.prototype._onOpenEntanglements,
       toggleZoneKnown: ZoneSheet.prototype._onToggleZoneKnown,
       unlinkFaction: ZoneSheet.prototype._onUnlinkFaction,
       unlinkNpc: ZoneSheet.prototype._onUnlinkNpc,
@@ -449,5 +452,19 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
   async _onCreateZoneClock(): Promise<void> {
     const created = await createCategorizedClock("other", this.disjunctusActor);
     created?.sheet?.render(true);
+  }
+
+  async _onOpenEntanglements(): Promise<void> {
+    if (!this.isEditable) return;
+    const linkedCrew = game.actors.contents.find(
+      (a) =>
+        a.type === "crew" &&
+        getCrewSystem(a).zones.some((zRef) => matchesActorRef(zRef, this.actor)),
+    ) as DisjunctusActor | undefined;
+    if (!linkedCrew) {
+      ui.notifications.info("Link this Zone to a Crew to trigger Entanglements.");
+      return;
+    }
+    await openEntanglementsForCrewZone(linkedCrew, this.disjunctusActor);
   }
 }

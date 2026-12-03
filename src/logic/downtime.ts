@@ -3,6 +3,9 @@
  * Keeps all game math free of Foundry `Document` mutations or UI state.
  */
 
+import { DEFAULT_CREW_XP_TRIGGERS, DEFAULT_XP_TRIGGERS } from "../data/constants.js";
+import type { XpTriggerEntry } from "../types/system.js";
+
 export interface DowntimeHarmEntry {
   readonly level: 1 | 2 | 3 | 4;
   readonly label: string;
@@ -239,6 +242,66 @@ export function computeAdvancementXp(
     else if (count >= 2) total += 2;
   }
   return total;
+}
+
+/**
+ * Format the first Character XP trigger from the embedded Class's `nature` entries.
+ *
+ * @param natures - Class `nature` labels (0, 1, or 2+ entries).
+ * @returns Formatted XP trigger prompt string.
+ */
+export function formatCharacterNatureTrigger(natures: readonly string[]): string {
+  const cleaned = natures.map((n) => n.trim()).filter((n) => n.length > 0);
+  if (cleaned.length >= 2) return `You embodied ${cleaned[0]} or ${cleaned[1]}`;
+  if (cleaned.length === 1) return `You embodied ${cleaned[0]}`;
+  return DEFAULT_XP_TRIGGERS[0] ?? "You embodied [nature 1] or [nature 2]";
+}
+
+/**
+ * Resolve canonical Character XP triggers with embedded Class natures while preserving
+ * any queued event notes from stored `system.levelUp.triggers`.
+ *
+ * @param stored - Stored triggers array from `system.levelUp.triggers`.
+ * @param classNatures - Nature list from the Character's embedded `class` item (if any).
+ * @returns Canonical Character XP trigger list with preserved event logs.
+ */
+export function resolveCharacterXpTriggers(
+  stored: readonly XpTriggerEntry[],
+  classNatures: readonly string[],
+): XpTriggerEntry[] {
+  const canonicalLabels = [
+    formatCharacterNatureTrigger(classNatures),
+    DEFAULT_XP_TRIGGERS[1] ?? "You expressed your beliefs, heritage, or background",
+    DEFAULT_XP_TRIGGERS[2] ?? "You struggled because of your ambitions or vice",
+  ];
+  const resolved = canonicalLabels.map((label, idx) => ({
+    label,
+    events: [...(stored[idx]?.events ?? [])],
+  }));
+  for (let i = canonicalLabels.length; i < stored.length; i += 1) {
+    const extra = stored[i];
+    if (extra) resolved.push({ label: extra.label, events: [...extra.events] });
+  }
+  return resolved;
+}
+
+/**
+ * Resolve canonical Crew XP triggers while preserving any queued event notes from
+ * stored `system.levelUp.triggers`.
+ *
+ * @param stored - Stored triggers array from `system.levelUp.triggers`.
+ * @returns Canonical Crew XP trigger list with preserved event logs.
+ */
+export function resolveCrewXpTriggers(stored: readonly XpTriggerEntry[]): XpTriggerEntry[] {
+  const resolved = DEFAULT_CREW_XP_TRIGGERS.map((label, idx) => ({
+    label,
+    events: [...(stored[idx]?.events ?? [])],
+  }));
+  for (let i = DEFAULT_CREW_XP_TRIGGERS.length; i < stored.length; i += 1) {
+    const extra = stored[i];
+    if (extra) resolved.push({ label: extra.label, events: [...extra.events] });
+  }
+  return resolved;
 }
 
 /**

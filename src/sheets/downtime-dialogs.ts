@@ -1,8 +1,6 @@
 import {
   ATTRIBUTE_ACTIONS,
   ATTRIBUTE_KEYS,
-  DEFAULT_CREW_XP_TRIGGERS,
-  DEFAULT_XP_TRIGGERS,
   FLASHBACK_TIERS,
   type FlashbackTierKey,
 } from "../data/constants.js";
@@ -16,10 +14,12 @@ import {
   computeCoinPayment,
   computeRecoveryPreview,
   computeWorkProjectTicks,
+  resolveCharacterXpTriggers,
+  resolveCrewXpTriggers,
 } from "../logic/downtime.js";
 import { computeStressChange } from "../logic/stress.js";
 import { escapeHtml } from "../logic/text.js";
-import { getAdvancementSystem, getCharacterSystem } from "../types/system.js";
+import { getAdvancementSystem, getCharacterSystem, getClassSystem } from "../types/system.js";
 
 /**
  * Consume one Downtime action slot or spend 1 Coin (2 Stash fallback) when
@@ -596,12 +596,15 @@ export async function openXpTriggerEventDialog(
 ): Promise<void> {
   const rawTriggers = getAdvancementSystem(actor).triggers;
   const triggers =
-    rawTriggers.length > 0
-      ? rawTriggers
-      : (actor.type === "crew" ? DEFAULT_CREW_XP_TRIGGERS : DEFAULT_XP_TRIGGERS).map((label) => ({
-          label,
-          events: [] as string[],
-        }));
+    actor.type === "crew"
+      ? resolveCrewXpTriggers(rawTriggers)
+      : resolveCharacterXpTriggers(
+          rawTriggers,
+          (() => {
+            const cls = actor.items.contents.find((i) => i.type === "class");
+            return cls ? getClassSystem(cls).nature : [];
+          })(),
+        );
   const target = triggers[triggerIndex];
   if (!target) return;
 

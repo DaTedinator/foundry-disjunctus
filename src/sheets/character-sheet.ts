@@ -2,7 +2,6 @@ import {
   ATTRIBUTE_ACTIONS,
   ATTRIBUTE_KEYS,
   DEFAULT_XP_PER_LEVEL,
-  DEFAULT_XP_TRIGGERS,
   STANDARD_TRAUMA_CONDITIONS,
   normalizeAbilityCategory,
   normalizeClockCategory,
@@ -19,6 +18,7 @@ import {
   getWorldNumberSetting,
   getWorldStringSetting,
 } from "../logging/settings.js";
+import { resolveCharacterXpTriggers } from "../logic/downtime.js";
 import { transformCharacterSubmitData } from "../logic/sheet-submit.js";
 import { collectAvailableTutorUuids } from "../logic/relations.js";
 import { getUnlockedEnhancements } from "../logic/upgrades.js";
@@ -29,6 +29,7 @@ import { openUseTheForceDialog } from "../rolls/use-force-dialog.js";
 import {
   getAbilitySystem,
   getCharacterSystem,
+  getClassSystem,
   getCrewSystem,
   getGearSystem,
   getNpcSystem,
@@ -328,10 +329,9 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
     const level = sys.levelUp.level;
     const xp = sys.levelUp.xp;
     const xpPerLevel = getWorldNumberSetting("xpPerLevel", DEFAULT_XP_PER_LEVEL);
-    const rawTriggers =
-      sys.levelUp.triggers.length > 0
-        ? sys.levelUp.triggers
-        : DEFAULT_XP_TRIGGERS.map((label) => ({ label, events: [] }));
+    const embeddedClassItem = actor.items.contents.find((i) => i.type === "class");
+    const classNatures = embeddedClassItem ? getClassSystem(embeddedClassItem).nature : [];
+    const rawTriggers = resolveCharacterXpTriggers(sys.levelUp.triggers, classNatures);
     const triggers = rawTriggers.map((t, index) => ({
       index,
       number: index + 1,

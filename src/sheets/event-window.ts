@@ -311,7 +311,7 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
         const rawDetail =
           r.kind === "unlockEnhancement"
             ? r.enhancementEffect
-            : r.kind === "addAbility" || r.kind === "addSkill"
+            : r.kind === "addAbility" || r.kind === "addSkill" || r.kind === "addGear"
               ? r.summary ?? ""
               : "";
         return {
@@ -387,6 +387,7 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
             reward.kind === "unlockEnhancement" ||
             reward.kind === "chooseAbilityEnhancement" ||
             reward.kind === "addSkill" ||
+            reward.kind === "addGear" ||
             reward.kind === "noop" ||
             reward.kind === "takeTrauma" ||
             reward.kind === "rexTenet" ||

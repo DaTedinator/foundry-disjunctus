@@ -2,9 +2,9 @@
   {{#if linkedZones.length}}
     <nav class="crew-zone-subtabs" role="tablist" aria-label="Linked Zones">
       {{#each linkedZones}}
-        <button
-          type="button"
+        <a
           role="tab"
+          tabindex="0"
           class="crew-zone-tab {{#if this.isSelectedTab}}active{{/if}} {{#if this.isActiveZone}}is-current-zone{{/if}} {{#if this.known}}is-known{{/if}}"
           data-action="selectZoneTab"
           data-zone-uuid="{{this.uuid}}"
@@ -27,7 +27,7 @@
               {{/each}}
             </span>
           </span>
-        </button>
+        </a>
       {{/each}}
     </nav>
 
@@ -85,7 +85,7 @@
           {{/if}}
         </div>
 
-        {{> disjunctus-zone-tracks heat=this.heat known=this.known rep=this.rep heatBoxes=this.heatBoxes repBoxes=this.repBoxes zoneUuid=this.uuid gmOffline=this.zoneGmOffline editable=@root.editable}}
+        {{> disjunctus-zone-tracks heat=this.heat heatHigh=this.heatHigh showEntanglements=true known=this.known rep=this.rep heatBoxes=this.heatBoxes repBoxes=this.repBoxes zoneUuid=this.uuid gmOffline=this.zoneGmOffline editable=@root.editable}}
 
         <div class="crew-zone-upgrades">
           {{#each this.upgradeGroups}}

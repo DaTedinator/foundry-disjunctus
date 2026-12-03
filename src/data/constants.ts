@@ -216,9 +216,9 @@ export const FLASHBACK_TIERS: ReadonlyArray<{
 export const DEFAULT_XP_PER_LEVEL = 16;
 
 export const DEFAULT_XP_TRIGGERS: readonly string[] = [
-  "You addressed a tough challenge with your playbook, actions, or heritage.",
-  "You expressed your beliefs, drives, heritage, or background.",
-  "You struggled with issues from your vice or traumas during the session.",
+  "You embodied [nature 1] or [nature 2]",
+  "You expressed your beliefs, heritage, or background",
+  "You struggled because of your ambitions or vice",
 ] as const;
 
 export type Rarity = "universal" | "common" | "uncommon" | "rare" | "unusual" | "unique" | "special" | "mythic";
@@ -380,8 +380,8 @@ export const DEFAULT_CREW_XP_PER_LEVEL = 16;
  * Default session XP triggers for Crew advancement.
  */
 export const DEFAULT_CREW_XP_TRIGGERS: readonly string[] = [
-  "Execute a successful mission.",
-  "Contend with challenges above your current station.",
-  "Bolster your crew's reputation or develop a new one.",
-  "Express the goals, drives, inner conflict or nature of the crew.",
+  "You executed a successful mission",
+  "You contended with challenges above your current station",
+  "You bolstered your crew's reputation, or developed a new one",
+  "You expressed the goals, drives, inner conflict, or nature of the crew",
 ] as const;

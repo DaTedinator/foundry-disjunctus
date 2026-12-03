@@ -16,6 +16,7 @@ import {
   getAbilitySystem,
   getCharacterSystem,
   getCrewSystem,
+  getGearSystem,
   getSkillSystem,
   getUpgradeSystem,
 } from "../types/system.js";
@@ -28,6 +29,7 @@ type BuilderRewardKind =
   | "addAbility"
   | "unlockEnhancement"
   | "addSkill"
+  | "addGear"
   | "addActionPip"
   | "unlockUpgrade"
   | "unlockUpgradeImprovement";
@@ -40,6 +42,7 @@ interface OptionDraftRow {
   readonly textValue: string;
   readonly amountValue: number;
   readonly itemUuid: string;
+  readonly gearFine: boolean;
   readonly enhancementRef: string;
   readonly actionRef: string;
   readonly upgradeRef: string;
@@ -66,6 +69,13 @@ interface SkillCatalogOption {
   readonly uuid: string;
   readonly name: string;
   readonly forceSkill: boolean;
+  readonly summary: string;
+}
+
+interface GearCatalogOption {
+  readonly uuid: string;
+  readonly name: string;
+  readonly fine: boolean;
   readonly summary: string;
 }
 
@@ -101,6 +111,7 @@ interface EnhancementChoice {
 interface BuilderCatalogs {
   readonly abilities: readonly AbilityCatalogOption[];
   readonly skills: readonly SkillCatalogOption[];
+  readonly gear: readonly GearCatalogOption[];
   readonly upgrades: readonly UpgradeChoice[];
   readonly improvements: readonly ImprovementChoice[];
   readonly enhancements: readonly EnhancementChoice[];
@@ -200,6 +211,19 @@ function collectBuilderCatalogs(targetActor: DisjunctusActor | null): BuilderCat
         uuid: i.uuid,
         name: i.name,
         forceSkill: sys.forceSkill,
+        summary: sys.summary,
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const gear = game.items.contents
+    .filter((i) => i.type === "gear")
+    .map((i) => {
+      const sys = getGearSystem(i);
+      return {
+        uuid: i.uuid,
+        name: i.name,
+        fine: sys.fine,
         summary: sys.summary,
       };
     })
@@ -330,6 +354,7 @@ function collectBuilderCatalogs(targetActor: DisjunctusActor | null): BuilderCat
   return {
     abilities,
     skills,
+    gear,
     upgrades,
     improvements,
     enhancements,
@@ -347,6 +372,7 @@ function toDraftRow(opt: EventOption): OptionDraftRow {
     textValue: opt.description || opt.title,
     amountValue: 1,
     itemUuid: "",
+    gearFine: false,
     enhancementRef: "",
     actionRef: "insight::doctor",
     upgradeRef: "",
@@ -362,6 +388,14 @@ function toDraftRow(opt: EventOption): OptionDraftRow {
     case "addAbility":
     case "addSkill":
       return { ...base, rewardKind: first.kind, textValue: "", itemUuid: first.itemUuid };
+    case "addGear":
+      return {
+        ...base,
+        rewardKind: "addGear",
+        textValue: "",
+        itemUuid: first.itemUuid,
+        gearFine: first.fine === true,
+      };
     case "unlockEnhancement":
       return {
         ...base,
@@ -454,6 +488,19 @@ function buildGroupedSkillOptions(
   return html || '<option value="">(No Eligible Skills)</option>';
 }
 
+function buildGearOptions(
+  gear: readonly GearCatalogOption[],
+  selectedUuid: string,
+): string {
+  const html = gear
+    .map(
+      (g) =>
+        `<option value="${escapeHtml(g.uuid)}" ${selectedUuid === g.uuid ? "selected" : ""}>${escapeHtml(g.name)}${g.fine ? " (Fine)" : ""}</option>`,
+    )
+    .join("");
+  return html || '<option value="">(No World Gear Items Found)</option>';
+}
+
 function buildActionPipOptions(selectedRef: string): string {
   return ATTRIBUTE_KEYS.map((attrKey) => {
     const opts = ATTRIBUTE_ACTIONS[attrKey]
@@ -477,6 +524,11 @@ function populateCatalogSelectsOnRow(rowEl: HTMLElement, catalogs: BuilderCatalo
   const skSel = rowEl.querySelector<HTMLSelectElement>('[data-field="skillUuid"]');
   if (skSel) {
     skSel.innerHTML = buildGroupedSkillOptions(catalogs.skills, skSel.value);
+  }
+
+  const gearSel = rowEl.querySelector<HTMLSelectElement>('[data-field="gearUuid"]');
+  if (gearSel) {
+    gearSel.innerHTML = buildGearOptions(catalogs.gear, gearSel.value);
   }
 
   const enhSel = rowEl.querySelector<HTMLSelectElement>('[data-field="enhancementRef"]');
@@ -524,6 +576,7 @@ function renderOptionRowHtml(
   const preferCrewFirst = catalogs.targetActor?.type === "crew";
   const abilityOpts = buildGroupedAbilityOptions(catalogs.abilities, row.itemUuid, preferCrewFirst);
   const skillOpts = buildGroupedSkillOptions(catalogs.skills, row.itemUuid);
+  const gearOpts = buildGearOptions(catalogs.gear, row.itemUuid);
   const enhOpts =
     catalogs.enhancements
       .map(
@@ -555,6 +608,7 @@ function renderOptionRowHtml(
     { key: "unlockUpgradeImprovement", label: "Unlock Upgrade Improvement Tier" },
     { key: "addActionPip", label: "+1 Action Pip" },
     { key: "addSkill", label: "Grant Skill / Force Talent" },
+    { key: "addGear", label: "Grant Gear" },
     { key: "addXp", label: "Add XP" },
     { key: "addStash", label: "Add Stash" },
     { key: "addCoin", label: "Add Coin" },
@@ -565,11 +619,12 @@ function renderOptionRowHtml(
     row.rewardKind === "addXp" || row.rewardKind === "addStash" || row.rewardKind === "addCoin";
   const isAbility = row.rewardKind === "addAbility";
   const isSkill = row.rewardKind === "addSkill";
+  const isGear = row.rewardKind === "addGear";
   const isEnh = row.rewardKind === "unlockEnhancement";
   const isUpg = row.rewardKind === "unlockUpgrade";
   const isImp = row.rewardKind === "unlockUpgradeImprovement";
   const isAction = row.rewardKind === "addActionPip";
-  const showFilter = isAbility || isSkill || isEnh || isUpg || isImp;
+  const showFilter = isAbility || isSkill || isGear || isEnh || isUpg || isImp;
 
   return `
     <fieldset class="event-builder-option" data-opt-index="${index}">
@@ -602,6 +657,16 @@ function renderOptionRowHtml(
       <div class="form-group event-builder-sub" data-for="addSkill" ${isSkill ? "" : "hidden"}>
         <label>Skill</label>
         <select data-field="skillUuid">${skillOpts}</select>
+      </div>
+      <div class="form-group event-builder-sub" data-for="addGear" ${isGear ? "" : "hidden"}>
+        <label>Gear</label>
+        <select data-field="gearUuid">${gearOpts}</select>
+      </div>
+      <div class="form-group event-builder-sub" data-for="addGear" ${isGear ? "" : "hidden"}>
+        <label class="event-builder-checkbox">
+          <input type="checkbox" data-field="gearFine" ${row.gearFine ? "checked" : ""} />
+          <span>Fine Gear</span>
+        </label>
       </div>
       <div class="form-group event-builder-sub" data-for="unlockEnhancement" ${isEnh ? "" : "hidden"}>
         <label>Enhancement</label>
@@ -643,6 +708,7 @@ function syncSubFieldVisibility(rowEl: HTMLElement): void {
       (target === "filter" &&
         (kind === "addAbility" ||
           kind === "addSkill" ||
+          kind === "addGear" ||
           kind === "unlockEnhancement" ||
           kind === "unlockUpgrade" ||
           kind === "unlockUpgradeImprovement")) ||
@@ -650,6 +716,7 @@ function syncSubFieldVisibility(rowEl: HTMLElement): void {
       (target === "amount" && (kind === "addXp" || kind === "addStash" || kind === "addCoin")) ||
       (target === "addAbility" && kind === "addAbility") ||
       (target === "addSkill" && kind === "addSkill") ||
+      (target === "addGear" && kind === "addGear") ||
       (target === "unlockEnhancement" && kind === "unlockEnhancement") ||
       (target === "unlockUpgrade" && kind === "unlockUpgrade") ||
       (target === "unlockUpgradeImprovement" && kind === "unlockUpgradeImprovement") ||
@@ -665,7 +732,9 @@ function applySelectFilter(rowEl: HTMLElement, query: string): void {
       ? "abilityUuid"
       : kind === "addSkill"
         ? "skillUuid"
-        : kind === "unlockEnhancement"
+        : kind === "addGear"
+          ? "gearUuid"
+          : kind === "unlockEnhancement"
           ? "enhancementRef"
           : kind === "unlockUpgrade"
             ? "upgradeRef"
@@ -719,6 +788,14 @@ function bindOptionRowEvents(
         const uuid = rowEl.querySelector<HTMLSelectElement>('[data-field="skillUuid"]')?.value ?? "";
         const sk = catalogs.skills.find((s) => s.uuid === uuid);
         if (sk) titleInput.value = sk.name;
+      } else if (kind === "addGear") {
+        const uuid = rowEl.querySelector<HTMLSelectElement>('[data-field="gearUuid"]')?.value ?? "";
+        const gearItem = catalogs.gear.find((g) => g.uuid === uuid);
+        if (gearItem) {
+          titleInput.value = gearItem.name;
+          const fineChk = rowEl.querySelector<HTMLInputElement>('[data-field="gearFine"]');
+          if (fineChk) fineChk.checked = gearItem.fine;
+        }
       } else if (kind === "unlockEnhancement") {
         const ref = rowEl.querySelector<HTMLSelectElement>('[data-field="enhancementRef"]')?.value ?? "";
         const enh = catalogs.enhancements.find((e) => e.ref === ref);
@@ -754,6 +831,7 @@ function bindOptionRowEvents(
     for (const field of [
       "abilityUuid",
       "skillUuid",
+      "gearUuid",
       "enhancementRef",
       "upgradeRef",
       "improvementRef",
@@ -797,6 +875,7 @@ function bindOptionRowEvents(
         textValue: "",
         amountValue: 1,
         itemUuid: "",
+        gearFine: false,
         enhancementRef: "",
         actionRef: "insight::doctor",
         upgradeRef: "",
@@ -847,6 +926,7 @@ export async function openEventBuilderDialog(config: {
             textValue: "",
             amountValue: 1,
             itemUuid: activeCatalogs.abilities[0]?.uuid ?? "",
+            gearFine: false,
             enhancementRef: activeCatalogs.enhancements[0]?.ref ?? "",
             actionRef: "insight::doctor",
             upgradeRef: activeCatalogs.upgrades[0]?.ref ?? "",
@@ -992,6 +1072,23 @@ export async function openEventBuilderDialog(config: {
                   itemName: sk.name,
                   forceSkill: sk.forceSkill,
                   ...(sk.summary ? { summary: sk.summary } : {}),
+                });
+              }
+            } else if (rewardKind === "addGear") {
+              const uuid =
+                el.querySelector<HTMLSelectElement>('[data-field="gearUuid"]')?.value ?? "";
+              const gearItem = activeCatalogs.gear.find((g) => g.uuid === uuid);
+              const gearFine =
+                el.querySelector<HTMLInputElement>('[data-field="gearFine"]')?.checked === true;
+              if (gearItem) {
+                if (isDefaultOrBlankTitle(optTitle)) optTitle = gearItem.name;
+                if (!optDesc && gearItem.summary) optDesc = gearItem.summary;
+                rewards.push({
+                  kind: "addGear",
+                  itemUuid: gearItem.uuid,
+                  itemName: gearItem.name,
+                  ...(gearFine ? { fine: true } : {}),
+                  ...(gearItem.summary ? { summary: gearItem.summary } : {}),
                 });
               }
             } else if (rewardKind === "unlockEnhancement") {

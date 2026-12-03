@@ -1,5 +1,5 @@
 <nav class="sheet-tabs skeuo-tabs tabs" data-group="primary">
   {{#each tabs}}
-    <button type="button" data-action="tab" data-group="{{this.group}}" data-tab="{{this.id}}" class="skeuo-tab {{#if this.active}}active{{/if}}">{{this.label}}</button>
+    <a role="tab" tabindex="0" data-action="tab" data-group="{{this.group}}" data-tab="{{this.id}}" class="skeuo-tab {{#if this.active}}active{{/if}}">{{this.label}}</a>
   {{/each}}
 </nav>
