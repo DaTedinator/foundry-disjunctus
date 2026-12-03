@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 import zipfile
 
-DEFAULT_REPO = "datedinator/foundry-disjunctus"
+DEFAULT_REPO = "DaTedinator/foundry-disjunctus"
 EXCLUDED_FILE_NAMES = {".DS_Store"}
 EXCLUDED_DIR_NAMES = {"__pycache__"}
 EXCLUDED_SUFFIXES = {".map"}

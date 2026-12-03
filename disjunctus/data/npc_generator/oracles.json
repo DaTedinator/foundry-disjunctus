@@ -1,0 +1,1526 @@
+{
+  "source": "Adapted from Ironsworn: Starforged (Dataforged)",
+  "firstLook": [
+    {
+      "label": "Accented",
+      "weight": 1,
+      "tags": [
+        "noble",
+        "rebel",
+        "merchant"
+      ]
+    },
+    {
+      "label": "Accompanied by a droid or retinue",
+      "weight": 1,
+      "tags": [
+        "noble",
+        "criminal",
+        "merchant"
+      ]
+    },
+    {
+      "label": "Adorned",
+      "weight": 1,
+      "tags": [
+        "noble",
+        "light_side",
+        "dark_side"
+      ]
+    },
+    {
+      "label": "Aged",
+      "weight": 1,
+      "tags": [
+        "light_side",
+        "noble",
+        "imperial"
+      ],
+      "excludeForDroid": true
+    },
+    {
+      "label": "Alluring",
+      "weight": 1,
+      "tags": [
+        "noble",
+        "criminal"
+      ],
+      "excludeForDroid": true
+    },
+    {
+      "label": "Armed",
+      "weight": 1,
+      "tags": [
+        "bounty_hunter",
+        "rebel",
+        "imperial",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Armored",
+      "weight": 1,
+      "tags": [
+        "bounty_hunter",
+        "imperial",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Athletic",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "bounty_hunter",
+        "light_side"
+      ]
+    },
+    {
+      "label": "Attractive",
+      "weight": 1,
+      "tags": [
+        "noble",
+        "merchant"
+      ],
+      "excludeForDroid": true
+    },
+    {
+      "label": "Cybernetically augmented",
+      "weight": 1,
+      "tags": [
+        "techie",
+        "bounty_hunter",
+        "criminal"
+      ],
+      "excludeForDroid": true
+    },
+    {
+      "label": "Concealed",
+      "weight": 1,
+      "tags": [
+        "criminal",
+        "bounty_hunter",
+        "dark_side"
+      ]
+    },
+    {
+      "label": "Distracted",
+      "weight": 1,
+      "tags": [
+        "techie",
+        "merchant"
+      ]
+    },
+    {
+      "label": "Eccentric",
+      "weight": 1,
+      "tags": [
+        "techie",
+        "light_side"
+      ]
+    },
+    {
+      "label": "Energetic",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "techie"
+      ]
+    },
+    {
+      "label": "Flashy",
+      "weight": 1,
+      "tags": [
+        "noble",
+        "criminal",
+        "merchant"
+      ]
+    },
+    {
+      "label": "Graceful",
+      "weight": 1,
+      "tags": [
+        "noble",
+        "light_side"
+      ]
+    },
+    {
+      "label": "Grim",
+      "weight": 1,
+      "tags": [
+        "bounty_hunter",
+        "dark_side",
+        "imperial"
+      ]
+    },
+    {
+      "label": "Haggard",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "criminal"
+      ],
+      "excludeForDroid": true
+    },
+    {
+      "label": "Ill-equipped",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Imposing",
+      "weight": 1,
+      "tags": [
+        "imperial",
+        "bounty_hunter",
+        "dark_side"
+      ]
+    },
+    {
+      "label": "Large",
+      "weight": 1,
+      "tags": [
+        "bounty_hunter",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Blighted or scarred",
+      "weight": 1,
+      "tags": [
+        "dark_side",
+        "criminal"
+      ],
+      "excludeForDroid": true
+    },
+    {
+      "label": "Plain",
+      "weight": 1,
+      "tags": [
+        "merchant",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Poised",
+      "weight": 1,
+      "tags": [
+        "noble",
+        "imperial",
+        "light_side"
+      ]
+    },
+    {
+      "label": "Scarred",
+      "weight": 1,
+      "tags": [
+        "bounty_hunter",
+        "rebel",
+        "criminal",
+        "dark_side"
+      ]
+    },
+    {
+      "label": "Scruffy",
+      "weight": 1,
+      "tags": [
+        "criminal",
+        "rebel",
+        "techie"
+      ]
+    },
+    {
+      "label": "Shifty",
+      "weight": 1,
+      "tags": [
+        "criminal",
+        "merchant"
+      ]
+    },
+    {
+      "label": "Sickly",
+      "weight": 1,
+      "tags": [
+        "dark_side"
+      ],
+      "excludeForDroid": true
+    },
+    {
+      "label": "Slight",
+      "weight": 1,
+      "tags": [
+        "techie",
+        "noble"
+      ]
+    },
+    {
+      "label": "Swaggering",
+      "weight": 1,
+      "tags": [
+        "criminal",
+        "bounty_hunter"
+      ]
+    },
+    {
+      "label": "Tattooed",
+      "weight": 1,
+      "tags": [
+        "criminal",
+        "bounty_hunter",
+        "dark_side"
+      ],
+      "excludeForDroid": true
+    },
+    {
+      "label": "Hunted-looking",
+      "weight": 1,
+      "tags": [
+        "merchant",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Uncanny",
+      "weight": 1,
+      "tags": [
+        "light_side",
+        "dark_side"
+      ]
+    },
+    {
+      "label": "Visibly disabled",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "techie"
+      ]
+    },
+    {
+      "label": "Weathered",
+      "weight": 1,
+      "tags": [
+        "bounty_hunter",
+        "rebel",
+        "merchant"
+      ]
+    },
+    {
+      "label": "Well-equipped",
+      "weight": 1,
+      "tags": [
+        "imperial",
+        "bounty_hunter",
+        "noble"
+      ]
+    },
+    {
+      "label": "Wiry",
+      "weight": 1,
+      "tags": [
+        "bounty_hunter",
+        "criminal",
+        "techie"
+      ]
+    },
+    {
+      "label": "Wounded",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "bounty_hunter"
+      ],
+      "excludeForDroid": true
+    },
+    {
+      "label": "Youthful",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "light_side"
+      ],
+      "excludeForDroid": true
+    },
+    {
+      "label": "Sharp-eyed",
+      "weight": 1.2,
+      "tags": [
+        "bounty_hunter",
+        "imperial",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Spacer-worn",
+      "weight": 1.2,
+      "tags": [
+        "rebel",
+        "merchant",
+        "techie"
+      ]
+    },
+    {
+      "label": "Goggle-wearing",
+      "weight": 1,
+      "tags": [
+        "techie",
+        "merchant"
+      ],
+      "excludeForDroid": true
+    },
+    {
+      "label": "Ornate",
+      "weight": 1,
+      "tags": [
+        "noble",
+        "dark_side"
+      ]
+    },
+    {
+      "label": "Dust-caked",
+      "weight": 1,
+      "tags": [
+        "bounty_hunter",
+        "rebel",
+        "merchant"
+      ]
+    },
+    {
+      "label": "Battle-hardened",
+      "weight": 1.1,
+      "tags": [
+        "imperial",
+        "rebel",
+        "bounty_hunter"
+      ]
+    }
+  ],
+  "roles": [
+    {
+      "label": "Agent",
+      "weight": 1,
+      "tags": [
+        "imperial",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Artisan",
+      "weight": 1,
+      "tags": [
+        "merchant",
+        "noble"
+      ]
+    },
+    {
+      "label": "Assassin",
+      "weight": 1,
+      "tags": [
+        "dark_side",
+        "criminal",
+        "bounty_hunter"
+      ]
+    },
+    {
+      "label": "Bounty Hunter",
+      "weight": 1,
+      "tags": [
+        "bounty_hunter",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Courier",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "merchant",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Starship Crew",
+      "weight": 1,
+      "tags": [
+        "merchant",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Criminal",
+      "weight": 1,
+      "tags": [
+        "criminal"
+      ]
+    },
+    {
+      "label": "Cultist",
+      "weight": 1,
+      "tags": [
+        "dark_side"
+      ]
+    },
+    {
+      "label": "Diplomat",
+      "weight": 1,
+      "tags": [
+        "noble",
+        "rebel",
+        "imperial"
+      ]
+    },
+    {
+      "label": "Engineer",
+      "weight": 1,
+      "tags": [
+        "techie",
+        "imperial",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Entertainer",
+      "weight": 1,
+      "tags": [
+        "merchant",
+        "noble"
+      ]
+    },
+    {
+      "label": "Explorer",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "light_side"
+      ]
+    },
+    {
+      "label": "Moisture Farmer",
+      "weight": 1,
+      "tags": [
+        "merchant"
+      ]
+    },
+    {
+      "label": "Fugitive",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "criminal",
+        "light_side"
+      ]
+    },
+    {
+      "label": "Guard",
+      "weight": 1,
+      "tags": [
+        "imperial",
+        "criminal",
+        "noble"
+      ]
+    },
+    {
+      "label": "Guide",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "bounty_hunter"
+      ]
+    },
+    {
+      "label": "Healer",
+      "weight": 1,
+      "tags": [
+        "light_side",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Historian",
+      "weight": 1,
+      "tags": [
+        "light_side",
+        "noble"
+      ]
+    },
+    {
+      "label": "Hunter",
+      "weight": 1,
+      "tags": [
+        "bounty_hunter"
+      ]
+    },
+    {
+      "label": "Investigator",
+      "weight": 1,
+      "tags": [
+        "imperial",
+        "bounty_hunter",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Laborer",
+      "weight": 1,
+      "tags": [
+        "merchant"
+      ]
+    },
+    {
+      "label": "Sector Ranger",
+      "weight": 1,
+      "tags": [
+        "imperial",
+        "noble"
+      ]
+    },
+    {
+      "label": "Leader",
+      "weight": 1,
+      "tags": [
+        "imperial",
+        "rebel",
+        "noble",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Mercenary",
+      "weight": 1,
+      "tags": [
+        "bounty_hunter",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Merchant",
+      "weight": 1,
+      "tags": [
+        "merchant"
+      ]
+    },
+    {
+      "label": "Miner",
+      "weight": 1,
+      "tags": [
+        "merchant",
+        "techie"
+      ]
+    },
+    {
+      "label": "Force Mystic",
+      "weight": 1,
+      "tags": [
+        "light_side",
+        "dark_side"
+      ]
+    },
+    {
+      "label": "Navigator",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "merchant",
+        "imperial"
+      ]
+    },
+    {
+      "label": "Outcast",
+      "weight": 1,
+      "tags": [
+        "criminal",
+        "rebel",
+        "dark_side"
+      ]
+    },
+    {
+      "label": "Pilgrim",
+      "weight": 1,
+      "tags": [
+        "light_side"
+      ]
+    },
+    {
+      "label": "Pilot",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "imperial",
+        "merchant"
+      ]
+    },
+    {
+      "label": "Pirate",
+      "weight": 1,
+      "tags": [
+        "criminal"
+      ]
+    },
+    {
+      "label": "Preacher",
+      "weight": 1,
+      "tags": [
+        "light_side",
+        "dark_side"
+      ]
+    },
+    {
+      "label": "Prophet",
+      "weight": 1,
+      "tags": [
+        "light_side",
+        "dark_side"
+      ]
+    },
+    {
+      "label": "Raider",
+      "weight": 1,
+      "tags": [
+        "criminal",
+        "bounty_hunter"
+      ]
+    },
+    {
+      "label": "Researcher",
+      "weight": 1,
+      "tags": [
+        "techie",
+        "imperial"
+      ]
+    },
+    {
+      "label": "Scavenger",
+      "weight": 1,
+      "tags": [
+        "techie",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Scholar",
+      "weight": 1,
+      "tags": [
+        "light_side",
+        "noble",
+        "techie"
+      ]
+    },
+    {
+      "label": "Scout",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "bounty_hunter",
+        "imperial"
+      ]
+    },
+    {
+      "label": "Shipwright",
+      "weight": 1,
+      "tags": [
+        "techie",
+        "merchant"
+      ]
+    },
+    {
+      "label": "Smuggler",
+      "weight": 1,
+      "tags": [
+        "criminal",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Soldier",
+      "weight": 1,
+      "tags": [
+        "imperial",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Spacer",
+      "weight": 1,
+      "tags": [
+        "merchant",
+        "rebel",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Droid Technician",
+      "weight": 1,
+      "tags": [
+        "techie",
+        "rebel",
+        "imperial"
+      ]
+    },
+    {
+      "label": "Thief",
+      "weight": 1,
+      "tags": [
+        "criminal"
+      ]
+    },
+    {
+      "label": "Slicer",
+      "weight": 1.3,
+      "tags": [
+        "techie",
+        "criminal",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Spice Runner",
+      "weight": 1.1,
+      "tags": [
+        "criminal"
+      ]
+    },
+    {
+      "label": "Cantina Barkeep",
+      "weight": 1,
+      "tags": [
+        "merchant",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Information Broker",
+      "weight": 1.1,
+      "tags": [
+        "criminal",
+        "rebel",
+        "imperial"
+      ]
+    },
+    {
+      "label": "Imperial Bureaucrat",
+      "weight": 1,
+      "tags": [
+        "imperial",
+        "noble"
+      ]
+    },
+    {
+      "label": "Arms Dealer",
+      "weight": 1,
+      "tags": [
+        "merchant",
+        "criminal",
+        "bounty_hunter"
+      ]
+    },
+    {
+      "label": "Starship Mechanic",
+      "weight": 1.2,
+      "tags": [
+        "techie",
+        "rebel",
+        "merchant"
+      ]
+    },
+    {
+      "label": "Holonet Journalist",
+      "weight": 0.9,
+      "tags": [
+        "rebel",
+        "noble"
+      ]
+    }
+  ],
+  "demeanor": [
+    {
+      "label": "Helpful",
+      "weight": 1,
+      "tags": [
+        "light_side",
+        "rebel",
+        "merchant"
+      ]
+    },
+    {
+      "label": "Friendly",
+      "weight": 1,
+      "tags": [
+        "merchant",
+        "rebel",
+        "noble"
+      ]
+    },
+    {
+      "label": "Cooperative",
+      "weight": 1,
+      "tags": [
+        "merchant",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Curious",
+      "weight": 1,
+      "tags": [
+        "techie",
+        "light_side"
+      ]
+    },
+    {
+      "label": "Indifferent",
+      "weight": 1,
+      "tags": [
+        "bounty_hunter",
+        "merchant"
+      ]
+    },
+    {
+      "label": "Suspicious",
+      "weight": 1,
+      "tags": [
+        "criminal",
+        "imperial",
+        "bounty_hunter"
+      ]
+    },
+    {
+      "label": "Wanting",
+      "weight": 1,
+      "tags": [
+        "merchant",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Desperate",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Demanding",
+      "weight": 1,
+      "tags": [
+        "imperial",
+        "noble",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Unfriendly",
+      "weight": 1,
+      "tags": [
+        "imperial",
+        "bounty_hunter",
+        "dark_side"
+      ]
+    },
+    {
+      "label": "Threatening",
+      "weight": 1,
+      "tags": [
+        "dark_side",
+        "criminal",
+        "bounty_hunter"
+      ]
+    },
+    {
+      "label": "Hostile",
+      "weight": 1,
+      "tags": [
+        "dark_side",
+        "imperial",
+        "bounty_hunter"
+      ]
+    },
+    {
+      "label": "Adventurous",
+      "weight": 1,
+      "tags": [
+        "rebel"
+      ]
+    },
+    {
+      "label": "Aggressive",
+      "weight": 1,
+      "tags": [
+        "dark_side",
+        "bounty_hunter",
+        "imperial"
+      ]
+    },
+    {
+      "label": "Ambitious",
+      "weight": 1,
+      "tags": [
+        "imperial",
+        "noble",
+        "dark_side"
+      ]
+    },
+    {
+      "label": "Anxious",
+      "weight": 1,
+      "tags": [
+        "merchant"
+      ]
+    },
+    {
+      "label": "Apathetic",
+      "weight": 1,
+      "tags": [
+        "bounty_hunter"
+      ]
+    },
+    {
+      "label": "Bitter",
+      "weight": 1,
+      "tags": [
+        "dark_side",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Boastful",
+      "weight": 1,
+      "tags": [
+        "criminal",
+        "noble"
+      ]
+    },
+    {
+      "label": "Boisterous",
+      "weight": 1,
+      "tags": [
+        "criminal",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Bold",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "bounty_hunter"
+      ]
+    },
+    {
+      "label": "Brave",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "light_side"
+      ]
+    },
+    {
+      "label": "Careless",
+      "weight": 1,
+      "tags": [
+        "criminal"
+      ]
+    },
+    {
+      "label": "Cautious",
+      "weight": 1,
+      "tags": [
+        "imperial",
+        "techie",
+        "bounty_hunter"
+      ]
+    },
+    {
+      "label": "Charismatic",
+      "weight": 1,
+      "tags": [
+        "noble",
+        "rebel",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Clever",
+      "weight": 1,
+      "tags": [
+        "techie",
+        "criminal",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Conceited",
+      "weight": 1,
+      "tags": [
+        "noble",
+        "imperial"
+      ]
+    },
+    {
+      "label": "Confident",
+      "weight": 1,
+      "tags": [
+        "imperial",
+        "noble",
+        "bounty_hunter"
+      ]
+    },
+    {
+      "label": "Creative",
+      "weight": 1,
+      "tags": [
+        "techie"
+      ]
+    },
+    {
+      "label": "Critical",
+      "weight": 1,
+      "tags": [
+        "imperial",
+        "techie"
+      ]
+    },
+    {
+      "label": "Cruel",
+      "weight": 1,
+      "tags": [
+        "dark_side",
+        "imperial"
+      ]
+    },
+    {
+      "label": "Cunning",
+      "weight": 1,
+      "tags": [
+        "criminal",
+        "dark_side",
+        "imperial"
+      ]
+    },
+    {
+      "label": "Deceitful",
+      "weight": 1,
+      "tags": [
+        "criminal",
+        "dark_side"
+      ]
+    },
+    {
+      "label": "Defiant",
+      "weight": 1,
+      "tags": [
+        "rebel"
+      ]
+    },
+    {
+      "label": "Determined",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "light_side",
+        "bounty_hunter"
+      ]
+    },
+    {
+      "label": "Driven",
+      "weight": 1,
+      "tags": [
+        "imperial",
+        "bounty_hunter",
+        "dark_side"
+      ]
+    },
+    {
+      "label": "Envious",
+      "weight": 1,
+      "tags": [
+        "dark_side",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Experienced",
+      "weight": 1,
+      "tags": [
+        "bounty_hunter",
+        "imperial",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Faithful",
+      "weight": 1,
+      "tags": [
+        "light_side"
+      ]
+    },
+    {
+      "label": "Generous",
+      "weight": 1,
+      "tags": [
+        "light_side",
+        "merchant"
+      ]
+    },
+    {
+      "label": "Greedy",
+      "weight": 1,
+      "tags": [
+        "criminal",
+        "merchant"
+      ]
+    },
+    {
+      "label": "Hardhearted",
+      "weight": 1,
+      "tags": [
+        "bounty_hunter",
+        "imperial",
+        "dark_side"
+      ]
+    },
+    {
+      "label": "Haunted",
+      "weight": 1,
+      "tags": [
+        "light_side",
+        "dark_side",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Honorable",
+      "weight": 1,
+      "tags": [
+        "light_side",
+        "noble",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Hot-tempered",
+      "weight": 1,
+      "tags": [
+        "dark_side",
+        "bounty_hunter"
+      ]
+    },
+    {
+      "label": "Impulsive",
+      "weight": 1,
+      "tags": [
+        "criminal",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Independent",
+      "weight": 1,
+      "tags": [
+        "bounty_hunter",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Insightful",
+      "weight": 1,
+      "tags": [
+        "light_side",
+        "techie"
+      ]
+    },
+    {
+      "label": "Intelligent",
+      "weight": 1,
+      "tags": [
+        "techie",
+        "imperial",
+        "noble"
+      ]
+    },
+    {
+      "label": "Kind",
+      "weight": 1,
+      "tags": [
+        "light_side"
+      ]
+    },
+    {
+      "label": "Law-abiding",
+      "weight": 1,
+      "tags": [
+        "imperial",
+        "merchant"
+      ]
+    },
+    {
+      "label": "Loyal",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "imperial",
+        "light_side"
+      ]
+    },
+    {
+      "label": "Manipulative",
+      "weight": 1,
+      "tags": [
+        "dark_side",
+        "noble",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Obsessed",
+      "weight": 1,
+      "tags": [
+        "dark_side",
+        "techie",
+        "bounty_hunter"
+      ]
+    },
+    {
+      "label": "Passive",
+      "weight": 1,
+      "tags": [
+        "merchant"
+      ]
+    },
+    {
+      "label": "Proud",
+      "weight": 1,
+      "tags": [
+        "noble",
+        "imperial"
+      ]
+    },
+    {
+      "label": "Quiet",
+      "weight": 1,
+      "tags": [
+        "bounty_hunter",
+        "light_side",
+        "techie"
+      ]
+    },
+    {
+      "label": "Quirky",
+      "weight": 1,
+      "tags": [
+        "techie"
+      ]
+    },
+    {
+      "label": "Rebellious",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Reclusive",
+      "weight": 1,
+      "tags": [
+        "light_side",
+        "techie"
+      ]
+    },
+    {
+      "label": "Relaxed",
+      "weight": 1,
+      "tags": [
+        "merchant",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Resourceful",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "techie",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Secretive",
+      "weight": 1,
+      "tags": [
+        "criminal",
+        "dark_side",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Selfish",
+      "weight": 1,
+      "tags": [
+        "criminal",
+        "merchant"
+      ]
+    },
+    {
+      "label": "Sociable",
+      "weight": 1,
+      "tags": [
+        "merchant",
+        "noble"
+      ]
+    },
+    {
+      "label": "Stealthy",
+      "weight": 1,
+      "tags": [
+        "criminal",
+        "bounty_hunter",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Stern",
+      "weight": 1,
+      "tags": [
+        "imperial",
+        "light_side"
+      ]
+    },
+    {
+      "label": "Stingy",
+      "weight": 1,
+      "tags": [
+        "merchant",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Stoic",
+      "weight": 1,
+      "tags": [
+        "light_side",
+        "bounty_hunter",
+        "imperial"
+      ]
+    },
+    {
+      "label": "Stubborn",
+      "weight": 1,
+      "tags": [
+        "rebel",
+        "bounty_hunter"
+      ]
+    },
+    {
+      "label": "Talented",
+      "weight": 1,
+      "tags": [
+        "techie",
+        "noble"
+      ]
+    },
+    {
+      "label": "Technical",
+      "weight": 1,
+      "tags": [
+        "techie"
+      ]
+    },
+    {
+      "label": "Tolerant",
+      "weight": 1,
+      "tags": [
+        "light_side",
+        "merchant"
+      ]
+    },
+    {
+      "label": "Tough",
+      "weight": 1,
+      "tags": [
+        "bounty_hunter",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Vengeful",
+      "weight": 1,
+      "tags": [
+        "dark_side",
+        "bounty_hunter"
+      ]
+    },
+    {
+      "label": "Wary",
+      "weight": 1,
+      "tags": [
+        "criminal",
+        "bounty_hunter",
+        "rebel"
+      ]
+    },
+    {
+      "label": "Watchful",
+      "weight": 1,
+      "tags": [
+        "imperial",
+        "bounty_hunter"
+      ]
+    },
+    {
+      "label": "Wise",
+      "weight": 1,
+      "tags": [
+        "light_side"
+      ]
+    },
+    {
+      "label": "Calculating",
+      "weight": 1.2,
+      "tags": [
+        "imperial",
+        "dark_side",
+        "criminal",
+        "techie"
+      ]
+    },
+    {
+      "label": "Aloof",
+      "weight": 1.1,
+      "tags": [
+        "noble",
+        "imperial",
+        "light_side"
+      ]
+    },
+    {
+      "label": "Gregarious",
+      "weight": 1.1,
+      "tags": [
+        "merchant",
+        "noble",
+        "criminal"
+      ]
+    },
+    {
+      "label": "Methodical",
+      "weight": 1.1,
+      "tags": [
+        "imperial",
+        "techie",
+        "bounty_hunter"
+      ]
+    },
+    {
+      "label": "Pragmatic",
+      "weight": 1.1,
+      "tags": [
+        "bounty_hunter",
+        "rebel",
+        "merchant"
+      ]
+    }
+  ]
+}

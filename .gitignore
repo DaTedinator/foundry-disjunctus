@@ -1,6 +1,6 @@
 # Private campaign/vault markdown source (compiled vault-data.json is tracked for releases)
 obsidian_vault
-npc_generator/
+/npc_generator/
 
 # Archived planning notes
 archive/

@@ -1,0 +1,170 @@
+[
+  {
+    "species": "Bothans",
+    "id": "bothans",
+    "file": "Bothans.json",
+    "tier": "core",
+    "canon_name_count": 229,
+    "recommended_order": 3
+  },
+  {
+    "species": "Chiss",
+    "id": "chiss",
+    "file": "Chiss.json",
+    "tier": "core",
+    "canon_name_count": 190,
+    "recommended_order": 2
+  },
+  {
+    "species": "Duros",
+    "id": "duros",
+    "file": "Duros.json",
+    "tier": "core",
+    "canon_name_count": 253,
+    "recommended_order": 3
+  },
+  {
+    "species": "Humans",
+    "id": "humans",
+    "file": "Humans.json",
+    "tier": "core",
+    "canon_name_count": 13277,
+    "recommended_order": 3
+  },
+  {
+    "species": "Hutts",
+    "id": "hutts",
+    "file": "Hutts.json",
+    "tier": "core",
+    "canon_name_count": 313,
+    "recommended_order": 3
+  },
+  {
+    "species": "Ithorians",
+    "id": "ithorians",
+    "file": "Ithorians.json",
+    "tier": "core",
+    "canon_name_count": 201,
+    "recommended_order": 3
+  },
+  {
+    "species": "Mon Calamari",
+    "id": "mon_calamari",
+    "file": "Mon Calamari.json",
+    "tier": "core",
+    "canon_name_count": 261,
+    "recommended_order": 3
+  },
+  {
+    "species": "Rodians",
+    "id": "rodians",
+    "file": "Rodians.json",
+    "tier": "core",
+    "canon_name_count": 618,
+    "recommended_order": 3
+  },
+  {
+    "species": "Sullustans",
+    "id": "sullustans",
+    "file": "Sullustans.json",
+    "tier": "core",
+    "canon_name_count": 318,
+    "recommended_order": 3
+  },
+  {
+    "species": "Trandoshans",
+    "id": "trandoshans",
+    "file": "Trandoshans.json",
+    "tier": "core",
+    "canon_name_count": 293,
+    "recommended_order": 3
+  },
+  {
+    "species": "Twi'leks",
+    "id": "twi_leks",
+    "file": "Twi'leks.json",
+    "tier": "core",
+    "canon_name_count": 847,
+    "recommended_order": 3
+  },
+  {
+    "species": "Wookiees",
+    "id": "wookiees",
+    "file": "Wookiees.json",
+    "tier": "core",
+    "canon_name_count": 361,
+    "recommended_order": 3
+  },
+  {
+    "species": "Bith",
+    "id": "bith",
+    "file": "Bith.json",
+    "tier": "core",
+    "canon_name_count": 135,
+    "recommended_order": 2
+  },
+  {
+    "species": "Devaronians",
+    "id": "devaronians",
+    "file": "Devaronians.json",
+    "tier": "core",
+    "canon_name_count": 173,
+    "recommended_order": 2
+  },
+  {
+    "species": "Ewoks",
+    "id": "ewoks",
+    "file": "Ewoks.json",
+    "tier": "core",
+    "canon_name_count": 110,
+    "recommended_order": 2
+  },
+  {
+    "species": "Jawas",
+    "id": "jawas",
+    "file": "Jawas.json",
+    "tier": "core",
+    "canon_name_count": 130,
+    "recommended_order": 2
+  },
+  {
+    "species": "Kel Dor",
+    "id": "kel_dor",
+    "file": "Kel Dor.json",
+    "tier": "core",
+    "canon_name_count": 59,
+    "recommended_order": 2
+  },
+  {
+    "species": "Nautolans",
+    "id": "nautolans",
+    "file": "Nautolans.json",
+    "tier": "core",
+    "canon_name_count": 152,
+    "recommended_order": 2
+  },
+  {
+    "species": "Togruta",
+    "id": "togruta",
+    "file": "Togruta.json",
+    "tier": "core",
+    "canon_name_count": 101,
+    "recommended_order": 2
+  },
+  {
+    "species": "Exotic",
+    "id": "exotic",
+    "file": "Exotic.json",
+    "tier": "exotic",
+    "canon_name_count": 2032,
+    "recommended_order": 2
+  },
+  {
+    "species": "Zabrak",
+    "id": "zabrak",
+    "file": "Zabrak.json",
+    "tier": "core",
+    "canon_name_count": 397,
+    "recommended_order": 2
+  }
+]

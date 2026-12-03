@@ -4,11 +4,11 @@ Foundry VTT **V14** game system for Disjunctus.
 
 ## Installing in Foundry VTT
 
-1. Make sure the GitHub repository (`datedinator/foundry-disjunctus`) is **public** (so Foundry can download release files without authentication) and has at least one published `v*` release.
+1. Make sure the GitHub repository (`DaTedinator/foundry-disjunctus`) is **public** (so Foundry can download release files without authentication) and has at least one published `v*` release.
 2. In Foundry VTT Setup, go to **Game Systems → Install System**.
 3. Paste the **Manifest URL** at the bottom:
    ```text
-   https://github.com/datedinator/foundry-disjunctus/releases/latest/download/system.json
+   https://github.com/DaTedinator/foundry-disjunctus/releases/latest/download/system.json
    ```
 4. Click **Install**.
 5. Create a new World using **Disjunctus — Star Wars: Blades in the Dark (Deep Cuts)** and launch it as GM.

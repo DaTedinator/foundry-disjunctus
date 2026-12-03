@@ -1,0 +1,380 @@
+[
+  {
+    "id": "human",
+    "name": "Human",
+    "markovFile": "Humans.json",
+    "homeworld": "Coruscant",
+    "selectionWeight": 32,
+    "heightCm": { "min": 152, "max": 200, "mean": 175 },
+    "skin": {
+      "label": "Skin",
+      "colors": ["Fair", "Light", "Olive", "Tan", "Brown", "Dark Brown", "Bronze", "Pale"]
+    },
+    "hair": {
+      "hasHair": true,
+      "colors": ["Black", "Dark Brown", "Brown", "Auburn", "Blonde", "Red", "Gray", "White", "Silver"],
+      "lengths": ["Close-cropped", "Cropped", "Short", "Shoulder-length", "Long", "Braided"]
+    },
+    "eyeColors": ["Brown", "Hazel", "Blue", "Green", "Gray", "Amber"]
+  },
+  {
+    "id": "twilek",
+    "name": "Twi'lek",
+    "markovFile": "Twi'leks.json",
+    "homeworld": "Ryloth",
+    "selectionWeight": 10,
+    "heightCm": { "min": 160, "max": 210, "mean": 180 },
+    "skin": {
+      "label": "Skin",
+      "colors": ["Blue", "Green", "Red", "Yellow", "Purple", "Orange", "White", "Tan", "Turquoise", "Pink"]
+    },
+    "hair": {
+      "hasHair": false,
+      "featureLabel": "Lekku",
+      "colors": ["Matches Skin", "Patterned/Striped", "Mottled"],
+      "lengths": ["Mid-back", "Waist-length", "Draped over shoulders", "Wrapped around neck"]
+    },
+    "eyeColors": ["Blue", "Green", "Amber", "Pink", "Brown", "Black", "Yellow"]
+  },
+  {
+    "id": "rodian",
+    "name": "Rodian",
+    "markovFile": "Rodians.json",
+    "homeworld": "Rodia",
+    "selectionWeight": 7,
+    "heightCm": { "min": 148, "max": 182, "mean": 165 },
+    "skin": {
+      "label": "Skin",
+      "colors": ["Green", "Teal", "Olive", "Turquoise", "Yellow-Green", "Blue-Green", "Violet"]
+    },
+    "hair": null,
+    "eyeColors": ["Black", "Deep Violet", "Dark Red", "Iridescent Blue"]
+  },
+  {
+    "id": "wookiee",
+    "name": "Wookiee",
+    "markovFile": "Wookiees.json",
+    "homeworld": "Kashyyyk",
+    "selectionWeight": 5,
+    "heightCm": { "min": 195, "max": 245, "mean": 218 },
+    "skin": {
+      "label": "Fur",
+      "colors": ["Chestnut Brown", "Dark Brown", "Russet", "Black", "Sandy Blonde", "Silver-Streaked", "White"]
+    },
+    "hair": {
+      "hasHair": false,
+      "featureLabel": "Mane",
+      "colors": ["Matches Fur", "Darker Trim", "Silver-Tipped"],
+      "lengths": ["Shaggy", "Braided", "Long", "Tied back"]
+    },
+    "eyeColors": ["Blue", "Amber", "Brown", "Hazel", "Green"]
+  },
+  {
+    "id": "bothan",
+    "name": "Bothan",
+    "markovFile": "Bothans.json",
+    "homeworld": "Bothawui",
+    "selectionWeight": 4,
+    "heightCm": { "min": 145, "max": 175, "mean": 160 },
+    "skin": {
+      "label": "Fur",
+      "colors": ["Tawny", "Golden Brown", "Chestnut", "Gray", "Cream", "Black", "Russet"]
+    },
+    "hair": {
+      "hasHair": false,
+      "featureLabel": "Mane",
+      "colors": ["Matches Fur", "Dark Brown", "Silver-Streaked", "White"],
+      "lengths": ["Trimmed", "Bushy", "Long Beard & Mane", "Braided"]
+    },
+    "eyeColors": ["Amber", "Brown", "Gold", "Green"]
+  },
+  {
+    "id": "chiss",
+    "name": "Chiss",
+    "markovFile": "Chiss.json",
+    "homeworld": "Csilla",
+    "selectionWeight": 3,
+    "heightCm": { "min": 165, "max": 198, "mean": 180 },
+    "skin": {
+      "label": "Skin",
+      "colors": ["Cerulean Blue", "Cobalt Blue", "Pale Blue", "Slate Blue", "Deep Blue"]
+    },
+    "hair": {
+      "hasHair": true,
+      "colors": ["Blue-Black", "Jet Black", "Midnight Blue", "Silver-Streaked Black"],
+      "lengths": ["Cropped", "Regulation Short", "Shoulder-length", "Swept back"]
+    },
+    "eyeColors": ["Glowing Red", "Crimson"]
+  },
+  {
+    "id": "duros",
+    "name": "Duros",
+    "markovFile": "Duros.json",
+    "homeworld": "Duro",
+    "selectionWeight": 6,
+    "heightCm": { "min": 168, "max": 195, "mean": 182 },
+    "skin": {
+      "label": "Skin",
+      "colors": ["Blue-Gray", "Steel Blue", "Pale Cyan", "Teal-Gray", "Slate Green"]
+    },
+    "hair": null,
+    "eyeColors": ["Crimson", "Red", "Orange-Red"]
+  },
+  {
+    "id": "hutt",
+    "name": "Hutt",
+    "markovFile": "Hutts.json",
+    "homeworld": "Nal Hutta",
+    "selectionWeight": 2,
+    "heightCm": { "min": 280, "max": 390, "mean": 330 },
+    "skin": {
+      "label": "Hide",
+      "colors": ["Olive Green", "Mottled Tan", "Swamp Green", "Slate Gray", "Bronze-Brown", "Pale Ochre"]
+    },
+    "hair": null,
+    "eyeColors": ["Yellow", "Orange", "Red", "Pale Gold"]
+  },
+  {
+    "id": "ithorian",
+    "name": "Ithorian",
+    "markovFile": "Ithorians.json",
+    "homeworld": "Ithor",
+    "selectionWeight": 3,
+    "heightCm": { "min": 185, "max": 230, "mean": 208 },
+    "skin": {
+      "label": "Skin",
+      "colors": ["Brown", "Tan", "Gray-Brown", "Russet", "Ochre"]
+    },
+    "hair": null,
+    "eyeColors": ["Brown", "Black", "Amber", "Deep Blue"]
+  },
+  {
+    "id": "mon_calamari",
+    "name": "Mon Calamari",
+    "markovFile": "Mon Calamari.json",
+    "homeworld": "Mon Cala",
+    "selectionWeight": 5,
+    "heightCm": { "min": 160, "max": 195, "mean": 176 },
+    "skin": {
+      "label": "Skin",
+      "colors": ["Salmon", "Coral Orange", "Rust Red", "Mottled Brown", "Ivory-Spotted", "Crimson"]
+    },
+    "hair": null,
+    "eyeColors": ["Gold", "Amber", "Orange", "Pale Yellow"]
+  },
+  {
+    "id": "sullustan",
+    "name": "Sullustan",
+    "markovFile": "Sullustans.json",
+    "homeworld": "Sullust",
+    "selectionWeight": 5,
+    "heightCm": { "min": 135, "max": 165, "mean": 150 },
+    "skin": {
+      "label": "Skin",
+      "colors": ["Pale Pink", "Gray-Tan", "Ash Gray", "Dusky Rose", "Charcoal"]
+    },
+    "hair": null,
+    "eyeColors": ["Black", "Dark Brown"]
+  },
+  {
+    "id": "trandoshan",
+    "name": "Trandoshan",
+    "markovFile": "Trandoshans.json",
+    "homeworld": "Trandosha",
+    "selectionWeight": 5,
+    "heightCm": { "min": 185, "max": 225, "mean": 205 },
+    "skin": {
+      "label": "Scales",
+      "colors": ["Olive Green", "Forest Green", "Rust Red", "Sandy Yellow", "Gray-Green", "Bronze"]
+    },
+    "hair": {
+      "hasHair": false,
+      "featureLabel": "Crest",
+      "colors": ["Matches Scales", "Darker Ridge", "Ochre"],
+      "lengths": ["Low", "Ridged", "Prominent"]
+    },
+    "eyeColors": ["Yellow", "Orange", "Red", "Gold"]
+  },
+  {
+    "id": "togruta",
+    "name": "Togruta",
+    "markovFile": "Togruta.json",
+    "homeworld": "Shili",
+    "selectionWeight": 5,
+    "heightCm": { "min": 158, "max": 195, "mean": 175 },
+    "skin": {
+      "label": "Skin",
+      "colors": ["Orange-Red", "Crimson", "Coral", "Ochre", "Teal", "Rust"]
+    },
+    "hair": {
+      "hasHair": false,
+      "featureLabel": "Montrals & Lekku",
+      "colors": ["White with Blue Stripes", "White with Indigo Bands", "Cream with Slate Stripes", "White with Crimson Bands"],
+      "lengths": ["Short (Youth)", "Shoulder-length", "Mid-back", "Full-grown Tall"]
+    },
+    "eyeColors": ["Blue", "Amber", "Gold", "Violet", "Green"]
+  },
+  {
+    "id": "nautolan",
+    "name": "Nautolan",
+    "markovFile": "Nautolans.json",
+    "homeworld": "Glee Anselm",
+    "selectionWeight": 4,
+    "heightCm": { "min": 165, "max": 198, "mean": 180 },
+    "skin": {
+      "label": "Skin",
+      "colors": ["Sea Green", "Teal", "Cobalt Blue", "Olive", "Turquoise", "Slate"]
+    },
+    "hair": {
+      "hasHair": false,
+      "featureLabel": "Head-tails",
+      "colors": ["Matches Skin", "Mottled", "Dark-Tipped"],
+      "lengths": ["Shoulder-length", "Mid-back", "Banded"]
+    },
+    "eyeColors": ["Solid Black"]
+  },
+  {
+    "id": "kel_dor",
+    "name": "Kel Dor",
+    "markovFile": "Kel Dor.json",
+    "homeworld": "Dorin",
+    "selectionWeight": 3,
+    "heightCm": { "min": 165, "max": 200, "mean": 182 },
+    "skin": {
+      "label": "Skin",
+      "colors": ["Burnt Orange", "Peach", "Ochre", "Crimson-Brown", "Sand"]
+    },
+    "hair": null,
+    "eyeColors": ["Silver-Gray (Behind Goggles)", "Black (Behind Goggles)"]
+  },
+  {
+    "id": "bith",
+    "name": "Bith",
+    "markovFile": "Bith.json",
+    "homeworld": "Clak'dor VII",
+    "selectionWeight": 3,
+    "heightCm": { "min": 158, "max": 185, "mean": 172 },
+    "skin": {
+      "label": "Skin",
+      "colors": ["Pale Pink", "Beige", "Ivory", "Yellow-Tan", "Ash"]
+    },
+    "hair": null,
+    "eyeColors": ["Solid Black"]
+  },
+  {
+    "id": "devaronian",
+    "name": "Devaronian",
+    "markovFile": "Devaronians.json",
+    "homeworld": "Devaron",
+    "selectionWeight": 4,
+    "heightCm": { "min": 168, "max": 202, "mean": 184 },
+    "skin": {
+      "label": "Skin",
+      "colors": ["Crimson", "Burgundy", "Pale Pink", "Rust Red", "Charcoal-Red"]
+    },
+    "hair": {
+      "hasHair": false,
+      "featureLabel": "Horns",
+      "colors": ["Ebony", "Ivory", "Bone-Gray", "Obsidian"],
+      "lengths": ["Stubby", "Curved", "Tall", "Broken Tip"]
+    },
+    "eyeColors": ["Yellow", "Amber", "Black", "Red"]
+  },
+  {
+    "id": "jawa",
+    "name": "Jawa",
+    "markovFile": "Jawas.json",
+    "homeworld": "Tatooine",
+    "selectionWeight": 3,
+    "heightCm": { "min": 90, "max": 118, "mean": 102 },
+    "skin": {
+      "label": "Attire",
+      "colors": ["Coarse Brown Robes", "Weathered Rust Robes", "Sand-Stained Cloak", "Dark Umber Robes"]
+    },
+    "hair": {
+      "hasHair": false,
+      "featureLabel": "Hood",
+      "colors": ["Shadowed Brown", "Tattered Ochre", "Patched Canvas"],
+      "lengths": ["Deeply Coweled", "Bandolier-Pinned"]
+    },
+    "eyeColors": ["Glowing Yellow", "Glowing Amber"]
+  },
+  {
+    "id": "ewok",
+    "name": "Ewok",
+    "markovFile": "Ewoks.json",
+    "homeworld": "Endor",
+    "selectionWeight": 2,
+    "heightCm": { "min": 85, "max": 115, "mean": 100 },
+    "skin": {
+      "label": "Fur",
+      "colors": ["Brown", "Tan & Cream", "Charcoal", "Auburn", "Silver-Tipped", "Piebald"]
+    },
+    "hair": {
+      "hasHair": false,
+      "featureLabel": "Hood",
+      "colors": ["Stitched Leather", "Woven Moss-Cloth", "Hide & Feather"],
+      "lengths": ["Snug", "Tasselled", "Bone-Adorned"]
+    },
+    "eyeColors": ["Dark Brown", "Black", "Amber"]
+  },
+  {
+    "id": "zabrak",
+    "name": "Zabrak",
+    "markovFile": "Zabrak.json",
+    "homeworld": "Iridonia",
+    "selectionWeight": 7,
+    "heightCm": { "min": 162, "max": 200, "mean": 180 },
+    "skin": {
+      "label": "Skin",
+      "colors": ["Tan with Tattoos", "Crimson with Black Tattoos", "Pale with Facial Markings", "Yellow-Ochre", "Bronze", "Brown"]
+    },
+    "hair": {
+      "hasHair": false,
+      "featureLabel": "Cranial Horns",
+      "colors": ["Bone White", "Obsidian", "Gray-Brown"],
+      "lengths": ["Crown Ring", "Swept Back", "Filed Short", "Asymmetric"]
+    },
+    "eyeColors": ["Yellow", "Amber", "Brown", "Blue", "Red"]
+  },
+  {
+    "id": "droid",
+    "name": "Droid",
+    "markovFile": null,
+    "isDroid": true,
+    "homeworld": null,
+    "selectionWeight": 8,
+    "genders": ["Masculine Programming", "Feminine Programming", "Neutral Programming"],
+    "heightCm": { "min": 85, "max": 210, "mean": 162 },
+    "skin": {
+      "label": "Plating",
+      "colors": ["Brushed Steel", "Matte White", "Weathered Chrome", "Imperial Black", "Industrial Yellow", "Rust Red", "Cobalt Blue", "Olive Drab"]
+    },
+    "hair": {
+      "hasHair": false,
+      "featureLabel": "Chassis",
+      "colors": ["Scorch-Marked", "Factory Clean", "Mismatched Panels", "Oil-Stained", "Reinforced"],
+      "lengths": ["Bipedal Protocol", "Dome-Headed Astromech", "Heavy Tactical", "Slender Recon", "Track-Mounted"]
+    },
+    "eyeColors": ["Amber Photoreceptor", "Crimson Optic", "Cyan Sensor", "White Photoreceptor", "Green Optics"]
+  },
+  {
+    "id": "exotic",
+    "name": "Exotic",
+    "markovFile": "Exotic.json",
+    "homeworld": null,
+    "selectionWeight": 10,
+    "heightCm": { "min": 115, "max": 225, "mean": 175 },
+    "skin": {
+      "label": "Skin/Hide",
+      "colors": ["Indigo", "Emerald", "Pale Lavender", "Ochre", "Slate Gray", "Crimson", "Copper", "Ivory", "Mottled Teal", "Obsidian"]
+    },
+    "hair": {
+      "hasHair": false,
+      "featureLabel": "Exotic Feature",
+      "colors": ["Matches Skin", "Bone-Colored", "Iridescent", "Dark-Tipped", "Striped"],
+      "lengths": ["Cranial Ridges", "Sensory Tendrils", "Swept Quills", "Short Horns", "Neck Frills", "Spotted Crest"]
+    },
+    "eyeColors": ["Gold", "Black", "Silver", "Amber", "Violet", "Red", "Teal"]
+  }
+]

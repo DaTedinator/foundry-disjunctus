@@ -1,0 +1,92 @@
+{
+  "baseChance": 0.12,
+  "tagChanceBoost": {
+    "imperial": 0.55,
+    "noble": 0.65,
+    "rebel": 0.35,
+    "criminal": 0.25,
+    "light_side": 0.60,
+    "dark_side": 0.65
+  },
+  "professionChanceBoost": {
+    "Leader": 0.45,
+    "Soldier": 0.30,
+    "Diplomat": 0.45,
+    "Imperial Bureaucrat": 0.45,
+    "Force Mystic": 0.35,
+    "Agent": 0.35,
+    "Investigator": 0.25,
+    "Sector Ranger": 0.30,
+    "Pirate": 0.25
+  },
+  "combos": [
+    {
+      "requires": ["imperial", "dark_side"],
+      "chance": 0.85,
+      "titles": [
+        { "label": "Inquisitor", "weight": 4 },
+        { "label": "Grand Inquisitor", "weight": 1 }
+      ]
+    },
+    {
+      "requires": ["imperial", "noble"],
+      "chance": 0.80,
+      "titles": [
+        { "label": "Moff", "weight": 3 },
+        { "label": "Governor", "weight": 2 },
+        { "label": "Grand Moff", "weight": 0.6 },
+        { "label": "Admiral", "weight": 1.5 }
+      ]
+    }
+  ],
+  "byTag": {
+    "imperial": [
+      { "label": "Lieutenant", "weight": 3 },
+      { "label": "Captain", "weight": 3 },
+      { "label": "Commander", "weight": 2.2 },
+      { "label": "Agent", "weight": 2.2 },
+      { "label": "Major", "weight": 1.5 },
+      { "label": "Colonel", "weight": 1 },
+      { "label": "Director", "weight": 0.8 }
+    ],
+    "rebel": [
+      { "label": "Lieutenant", "weight": 3 },
+      { "label": "Captain", "weight": 3 },
+      { "label": "Commander", "weight": 2 },
+      { "label": "Operative", "weight": 2.5 },
+      { "label": "General", "weight": 0.8 }
+    ],
+    "noble": [
+      { "male": "Lord", "female": "Lady", "neutral": "Archon", "weight": 3 },
+      { "male": "Baron", "female": "Baroness", "neutral": "Baron", "weight": 2 },
+      { "male": "Count", "female": "Countess", "neutral": "Count", "weight": 2 },
+      { "label": "Senator", "weight": 2.2 },
+      { "label": "Governor", "weight": 1.8 },
+      { "label": "Magistrate", "weight": 1.5 }
+    ],
+    "criminal": [
+      { "label": "Boss", "weight": 2 },
+      { "label": "Vigo", "weight": 1.5 },
+      { "label": "Captain", "weight": 2.5 },
+      { "label": "Enforcer", "weight": 2 },
+      { "label": "Underboss", "weight": 1 }
+    ],
+    "light_side": [
+      { "label": "Padawan", "weight": 2.5 },
+      { "label": "Knight", "weight": 3 },
+      { "label": "Master", "weight": 2 }
+    ],
+    "dark_side": [
+      { "label": "Acolyte", "weight": 2.5 },
+      { "label": "Darth", "weight": 2 },
+      { "male": "Lord", "female": "Lady", "neutral": "Dark Lord", "weight": 2 }
+    ]
+  },
+  "fallbackTitles": [
+    { "label": "Captain", "weight": 2 },
+    { "label": "Chief", "weight": 1.5 },
+    { "label": "Doctor", "weight": 1.5 },
+    { "label": "Marshal", "weight": 1 },
+    { "label": "Professor", "weight": 1 }
+  ]
+}
