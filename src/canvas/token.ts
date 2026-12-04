@@ -2,6 +2,7 @@ import {
   CLOCK_TOKEN_BG_COLOR,
   CLOCK_TOKEN_OUTLINE_COLOR,
   CLOCK_TOKEN_STROKE_COLOR,
+  STATUS_CARD_DISPLAY_FONT,
   STATUS_CARD_THEME,
   buildStatusCardSnapshot,
   buildWedgePolygonPoints,
@@ -9,8 +10,26 @@ import {
   computeStatusCardLayout,
   isTokenStatusCard,
   type StatusCardLayout,
+  type StatusCardPipRowLayout,
 } from "../logic/tokens.js";
 import { getClockSystem } from "../types/system.js";
+
+let displayFontLoadStarted = false;
+
+function ensureDisplayFontLoaded(onReady: () => void): void {
+  if (displayFontLoadStarted || typeof document === "undefined") return;
+  const fonts = (document as unknown as {
+    fonts?: { load?: (font: string) => Promise<unknown> };
+  }).fonts;
+  if (typeof fonts?.load !== "function") return;
+  displayFontLoadStarted = true;
+  void Promise.allSettled([
+    fonts.load('700 24px "Bruno Ace SC"'),
+    fonts.load('700 24px "Bruno Ace"'),
+  ]).then(() => {
+    onReady();
+  });
+}
 
 function drawFilledStrokedCircle(
   gfx: PixiGraphicsInstance,
@@ -69,6 +88,61 @@ function drawFilledStrokedRect(
   gfx.beginFill?.(fillColor, 1);
   gfx.drawRect?.(x, y, width, height);
   gfx.endFill?.();
+}
+
+function drawFilledStrokedRoundedRect(
+  gfx: PixiGraphicsInstance,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+  fillColor: number,
+  strokeColor: number | null,
+  strokeWidth: number,
+): void {
+  if (typeof gfx.roundRect === "function" && typeof gfx.fill === "function") {
+    const chain = gfx.roundRect(x, y, width, height, radius)?.fill?.({ color: fillColor });
+    if (strokeColor !== null && strokeWidth > 0 && typeof gfx.stroke === "function") {
+      chain?.stroke?.({ width: strokeWidth, color: strokeColor });
+    }
+    return;
+  }
+  gfx.lineStyle?.(strokeColor !== null ? strokeWidth : 0, strokeColor ?? fillColor, strokeColor !== null ? 1 : 0);
+  gfx.beginFill?.(fillColor, 1);
+  if (typeof gfx.drawRoundedRect === "function") {
+    gfx.drawRoundedRect(x, y, width, height, radius);
+  } else {
+    gfx.drawRect?.(x, y, width, height);
+  }
+  gfx.endFill?.();
+}
+
+function drawStrokedRoundedRect(
+  gfx: PixiGraphicsInstance,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+  strokeColor: number,
+  strokeWidth: number,
+  strokeAlpha: number,
+): void {
+  if (typeof gfx.roundRect === "function" && typeof gfx.stroke === "function") {
+    gfx.roundRect(x, y, width, height, radius)?.stroke?.({
+      width: strokeWidth,
+      color: strokeColor,
+      alpha: strokeAlpha,
+    });
+    return;
+  }
+  gfx.lineStyle?.(strokeWidth, strokeColor, strokeAlpha);
+  if (typeof gfx.drawRoundedRect === "function") {
+    gfx.drawRoundedRect(x, y, width, height, radius);
+  } else {
+    gfx.drawRect?.(x, y, width, height);
+  }
 }
 
 function drawLineSegment(
@@ -205,6 +279,70 @@ export function renderClockTokenGraphics(
   }
 }
 
+function drawStatusCardPipRow(
+  container: PixiContainerInstance,
+  gfx: PixiGraphicsInstance,
+  labelText: string,
+  row: StatusCardPipRowLayout,
+): void {
+  const lbl = createCanvasText(
+    labelText,
+    {
+      fontFamily: "Signika, sans-serif",
+      fontSize: row.labelFontSize,
+      fontWeight: "700",
+      fill: STATUS_CARD_THEME.textMuted,
+    },
+    0,
+    0.5,
+    row.labelX,
+    row.labelY,
+  );
+  if (lbl) container.addChild(lbl);
+
+  for (const box of row.boxes) {
+    if (!box.filled && row.unfilledGlow) {
+      drawStrokedRoundedRect(
+        gfx,
+        box.x - 1,
+        box.y - 1,
+        box.width + 2,
+        box.height + 2,
+        row.pipRadius + 0.5,
+        row.unfilledBorderColor,
+        row.pipBorderWidth + 1.5,
+        0.42,
+      );
+    }
+    drawFilledStrokedRoundedRect(
+      gfx,
+      box.x,
+      box.y,
+      box.width,
+      box.height,
+      row.pipRadius,
+      box.filled ? row.filledColor : row.unfilledFillColor,
+      box.filled ? row.filledBorderColor : row.unfilledBorderColor,
+      row.pipBorderWidth,
+    );
+  }
+
+  const counter = createCanvasText(
+    row.counterText,
+    {
+      fontFamily: "monospace",
+      fontSize: row.labelFontSize,
+      fontWeight: "700",
+      fill: STATUS_CARD_THEME.text,
+    },
+    1,
+    0.5,
+    row.counterX,
+    row.counterY,
+  );
+  if (counter) container.addChild(counter);
+}
+
 function drawStatusCardVectorAndText(
   container: PixiContainerInstance,
   layout: StatusCardLayout,
@@ -213,159 +351,8 @@ function drawStatusCardVectorAndText(
   const gfx = new PIXI.Graphics();
   container.addChild(gfx);
 
-  // Outer light-mode card background + border
-  drawFilledStrokedRect(
-    gfx,
-    layout.cardRect.x,
-    layout.cardRect.y,
-    layout.cardRect.width,
-    layout.cardRect.height,
-    STATUS_CARD_THEME.surface,
-    layout.cardRect.borderColor,
-    layout.cardRect.borderWidth,
-  );
-
-  // Dark header bar matching light-mode sheet headers
-  drawFilledStrokedRect(
-    gfx,
-    layout.headerRect.x,
-    layout.headerRect.y,
-    layout.headerRect.width,
-    layout.headerRect.height,
-    STATUS_CARD_THEME.barBg,
-    null,
-    0,
-  );
-
-  // Optional portrait frame backdrop (omitted automatically for SVG/default tokens)
-  if (layout.portraitRect) {
-    drawFilledStrokedRect(
-      gfx,
-      layout.portraitRect.x,
-      layout.portraitRect.y,
-      layout.portraitRect.size,
-      layout.portraitRect.size,
-      STATUS_CARD_THEME.surfaceAlt,
-      STATUS_CARD_THEME.border,
-      1,
-    );
-  }
-
-  // Optional Tempted / Actualized status badge
-  if (layout.badge) {
-    drawFilledStrokedRect(
-      gfx,
-      layout.badge.rect.x,
-      layout.badge.rect.y,
-      layout.badge.rect.width,
-      layout.badge.rect.height,
-      layout.badge.color,
-      null,
-      0,
-    );
-    const badgeText = createCanvasText(
-      layout.badge.label,
-      {
-        fontFamily: "Signika, sans-serif",
-        fontSize: layout.badge.fontSize,
-        fontWeight: "700",
-        fill: STATUS_CARD_THEME.barText,
-      },
-      0.5,
-      0.5,
-      layout.badge.textX,
-      layout.badge.textY,
-    );
-    if (badgeText) container.addChild(badgeText);
-  }
-
-  // Stress track & label
-  const stressLbl = createCanvasText(
-    "STRESS",
-    {
-      fontFamily: "Signika, sans-serif",
-      fontSize: layout.stressRow.labelFontSize,
-      fontWeight: "700",
-      fill: STATUS_CARD_THEME.textMuted,
-    },
-    0,
-    0.5,
-    layout.stressRow.labelX,
-    layout.stressRow.labelY,
-  );
-  if (stressLbl) container.addChild(stressLbl);
-
-  for (const box of layout.stressRow.boxes) {
-    drawFilledStrokedRect(
-      gfx,
-      box.x,
-      box.y,
-      box.width,
-      box.height,
-      box.filled ? layout.stressRow.fillColor : STATUS_CARD_THEME.surfaceAlt,
-      box.filled ? layout.stressRow.fillColor : STATUS_CARD_THEME.border,
-      1,
-    );
-  }
-
-  const stressCount = createCanvasText(
-    layout.stressRow.counterText,
-    {
-      fontFamily: "monospace",
-      fontSize: layout.stressRow.labelFontSize,
-      fontWeight: "700",
-      fill: STATUS_CARD_THEME.text,
-    },
-    1,
-    0.5,
-    layout.stressRow.counterX,
-    layout.stressRow.counterY,
-  );
-  if (stressCount) container.addChild(stressCount);
-
-  // Trauma pips & label
-  const traumaLbl = createCanvasText(
-    "TRAUMA",
-    {
-      fontFamily: "Signika, sans-serif",
-      fontSize: layout.traumaRow.labelFontSize,
-      fontWeight: "700",
-      fill: STATUS_CARD_THEME.textMuted,
-    },
-    0,
-    0.5,
-    layout.traumaRow.labelX,
-    layout.traumaRow.labelY,
-  );
-  if (traumaLbl) container.addChild(traumaLbl);
-
-  for (const box of layout.traumaRow.boxes) {
-    drawFilledStrokedRect(
-      gfx,
-      box.x,
-      box.y,
-      box.width,
-      box.height,
-      box.filled ? layout.traumaRow.fillColor : STATUS_CARD_THEME.surfaceAlt,
-      box.filled ? layout.traumaRow.fillColor : STATUS_CARD_THEME.border,
-      1,
-    );
-  }
-
-  const traumaCount = createCanvasText(
-    layout.traumaRow.counterText,
-    {
-      fontFamily: "monospace",
-      fontSize: layout.traumaRow.labelFontSize,
-      fontWeight: "700",
-      fill: STATUS_CARD_THEME.text,
-    },
-    1,
-    0.5,
-    layout.traumaRow.counterX,
-    layout.traumaRow.counterY,
-  );
-  if (traumaCount) container.addChild(traumaCount);
+  drawStatusCardPipRow(container, gfx, "STRESS", layout.stressRow);
+  drawStatusCardPipRow(container, gfx, "TRAUMA", layout.traumaRow);
 
   // Harm label & tallies
   const harmLbl = createCanvasText(
@@ -406,7 +393,7 @@ function drawStatusCardVectorAndText(
           fontFamily: "monospace",
           fontSize: layout.harmRow.labelFontSize,
           fontWeight: "700",
-          fill: grp.color,
+          fill: grp.labelColor,
         },
         0,
         0.5,
@@ -416,7 +403,7 @@ function drawStatusCardVectorAndText(
       if (lvlTxt) container.addChild(lvlTxt);
 
       for (const stroke of grp.tallies) {
-        drawLineSegment(gfx, stroke.x1, stroke.y1, stroke.x2, stroke.y2, grp.color, strokeW);
+        drawLineSegment(gfx, stroke.x1, stroke.y1, stroke.x2, stroke.y2, grp.tallyColor, strokeW);
       }
     }
   }
@@ -430,10 +417,10 @@ function addCardTitleText(
   const titleText = createCanvasText(
     characterName,
     {
-      fontFamily: "Signika, sans-serif",
+      fontFamily: STATUS_CARD_DISPLAY_FONT,
       fontSize: layout.nameFontSize,
       fontWeight: "700",
-      fill: STATUS_CARD_THEME.barText,
+      fill: STATUS_CARD_THEME.text,
     },
     0,
     0.5,
@@ -522,7 +509,17 @@ export function registerDisjunctusTokenClass(): void {
       sprite.scale.set(scale, scale);
 
       const mask = new PIXI.Graphics();
-      drawFilledStrokedRect(mask, rect.x, rect.y, rect.size, rect.size, 0xffffff, null, 0);
+      drawFilledStrokedRoundedRect(
+        mask,
+        rect.x,
+        rect.y,
+        rect.size,
+        rect.size,
+        rect.radius,
+        0xffffff,
+        null,
+        0,
+      );
       sprite.mask = mask;
       container.addChild(mask);
       container.addChild(sprite);
@@ -568,6 +565,15 @@ export function registerDisjunctusTokenClass(): void {
         if (!container) return;
         clearContainerChildren(container);
         container.visible = true;
+
+        ensureDisplayFontLoaded(() => {
+          const placeables = typeof canvas !== "undefined" ? canvas?.tokens?.placeables ?? [] : [];
+          for (const tok of placeables) {
+            if (isTokenStatusCard(tok.document)) {
+              tok.refreshStatusCardGraphic?.();
+            }
+          }
+        });
 
         const { widthPx, heightPx } = this.#getPixelDimensions();
         const data = buildStatusCardSnapshot(

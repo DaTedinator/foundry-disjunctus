@@ -33,9 +33,15 @@ export const STATUS_CARD_WIDTH = 3 as const;
 export const STATUS_CARD_HEIGHT = 1 as const;
 
 /**
+ * Display font family matching `--dj-font-display` in `src/styles/tokens.css`.
+ */
+export const STATUS_CARD_DISPLAY_FONT = '"Bruno Ace SC", "Bruno Ace", "Signika", sans-serif' as const;
+
+/**
  * Light-mode sheet palette matching `:root / .theme-light` in `src/styles/tokens.css`.
  */
 export const STATUS_CARD_THEME = {
+  bg: 0xe6e9ed,
   surface: 0xf1f4f8,
   surfaceAlt: 0xd8dee6,
   barBg: 0x1b222c,
@@ -424,48 +430,43 @@ export interface StatusCardTallyStroke {
 export interface StatusCardHarmGroupLayout {
   readonly level: 1 | 2 | 3 | 4;
   readonly label: string;
-  readonly color: number;
+  readonly labelColor: number;
+  readonly tallyColor: number;
   readonly labelX: number;
   readonly labelY: number;
   readonly tallies: readonly StatusCardTallyStroke[];
 }
 
+export interface StatusCardPipRowLayout {
+  readonly labelX: number;
+  readonly labelY: number;
+  readonly labelFontSize: number;
+  readonly filledColor: number;
+  readonly filledBorderColor: number;
+  readonly unfilledFillColor: number;
+  readonly unfilledBorderColor: number;
+  readonly unfilledGlow: boolean;
+  readonly pipRadius: number;
+  readonly pipBorderWidth: number;
+  readonly counterText: string;
+  readonly counterX: number;
+  readonly counterY: number;
+  readonly boxes: readonly StatusCardBoxRect[];
+}
+
 export interface StatusCardLayout {
-  readonly cardRect: StatusCardRect & { readonly borderColor: number; readonly borderWidth: number };
-  readonly headerRect: StatusCardRect;
   readonly nameX: number;
   readonly nameY: number;
   readonly nameFontSize: number;
   readonly nameMaxWidth: number;
-  readonly badge: {
-    readonly label: string;
-    readonly color: number;
-    readonly rect: StatusCardRect;
-    readonly textX: number;
-    readonly textY: number;
-    readonly fontSize: number;
+  readonly portraitRect: {
+    readonly x: number;
+    readonly y: number;
+    readonly size: number;
+    readonly radius: number;
   } | null;
-  readonly portraitRect: { readonly x: number; readonly y: number; readonly size: number } | null;
-  readonly stressRow: {
-    readonly labelX: number;
-    readonly labelY: number;
-    readonly labelFontSize: number;
-    readonly fillColor: number;
-    readonly counterText: string;
-    readonly counterX: number;
-    readonly counterY: number;
-    readonly boxes: readonly StatusCardBoxRect[];
-  };
-  readonly traumaRow: {
-    readonly labelX: number;
-    readonly labelY: number;
-    readonly labelFontSize: number;
-    readonly fillColor: number;
-    readonly counterText: string;
-    readonly counterX: number;
-    readonly counterY: number;
-    readonly boxes: readonly StatusCardBoxRect[];
-  };
+  readonly stressRow: StatusCardPipRowLayout;
+  readonly traumaRow: StatusCardPipRowLayout;
   readonly harmRow: {
     readonly labelX: number;
     readonly labelY: number;
@@ -606,11 +607,13 @@ function buildTallyStrokes(
 }
 
 /**
- * Compute proportional light-mode vector geometry for rendering a PC Status Card
+ * Compute proportional transparent-background vector geometry for rendering a PC Status Card
  * inside `[0..widthPx] × [0..heightPx]`.
  *
- * Automatically omits `portraitRect` and expands the Stress/Trauma/Harm rows across the
- * full card width when `data.portraitSrc === null`.
+ * Portrait spans the bulk of the left side (or is omitted automatically for SVG/default images,
+ * expanding the name and tracks across the full token width), name spans the top band,
+ * Stress & Trauma use sheet-accurate tall rounded pips (with Temptation shown solely via pip
+ * coloring), and Harm tallies render red `L#` severity labels.
  *
  * @param widthPx - Token width in canvas pixels.
  * @param heightPx - Token height in canvas pixels.
@@ -624,102 +627,125 @@ export function computeStatusCardLayout(
 ): StatusCardLayout {
   const w = Math.max(60, widthPx);
   const h = Math.max(40, heightPx);
-  const outerPad = Math.max(2, h * 0.03);
-  const cardX = outerPad;
-  const cardY = outerPad;
-  const cardW = w - outerPad * 2;
-  const cardH = h - outerPad * 2;
-  const borderColor = data.tempted
-    ? STATUS_CARD_THEME.stress
-    : data.actualized
-      ? STATUS_CARD_THEME.force
-      : STATUS_CARD_THEME.border;
-  const borderWidth = data.tempted || data.actualized ? Math.max(2, h * 0.024) : Math.max(1.5, h * 0.015);
-
-  const headerH = Math.max(14, cardH * 0.27);
-  const nameFontSize = Math.max(8, Math.round(headerH * 0.56));
-  const innerPadX = Math.max(5, cardW * 0.03);
-  const innerPadY = Math.max(3, cardH * 0.05);
-
-  let badge: StatusCardLayout["badge"] = null;
-  if (data.tempted || data.actualized) {
-    const label = data.tempted ? "TEMPTED" : "ACTUALIZED";
-    const color = data.tempted ? STATUS_CARD_THEME.stress : STATUS_CARD_THEME.force;
-    const badgeFontSize = Math.max(7, Math.round(headerH * 0.4));
-    const badgeW = Math.min(cardW * 0.36, label.length * badgeFontSize * 0.72 + badgeFontSize);
-    const badgeH = Math.max(10, headerH * 0.66);
-    const badgeX = cardX + cardW - innerPadX - badgeW;
-    const badgeY = cardY + (headerH - badgeH) / 2;
-    badge = {
-      label,
-      color,
-      rect: { x: badgeX, y: badgeY, width: badgeW, height: badgeH },
-      textX: badgeX + badgeW / 2,
-      textY: cardY + headerH / 2,
-      fontSize: badgeFontSize,
-    };
-  }
-
-  const nameX = cardX + innerPadX;
-  const nameY = cardY + headerH / 2;
-  const nameMaxWidth = Math.max(
-    24,
-    (badge ? badge.rect.x - innerPadX * 0.6 : cardX + cardW - innerPadX) - nameX,
-  );
-
-  const bodyY = cardY + headerH + innerPadY;
-  const bodyH = Math.max(20, cardH - headerH - innerPadY * 2);
+  const pad = Math.max(2, h * 0.03);
 
   let portraitRect: StatusCardLayout["portraitRect"] = null;
-  let contentX = cardX + innerPadX;
+  let rightX = pad;
   if (data.portraitSrc !== null) {
-    const portraitSize = Math.max(16, Math.min(bodyH, w * 0.25));
-    const portraitY = bodyY + (bodyH - portraitSize) / 2;
-    portraitRect = { x: cardX + innerPadX, y: portraitY, size: portraitSize };
-    contentX = portraitRect.x + portraitSize + Math.max(5, cardW * 0.025);
+    const portraitSize = Math.max(20, Math.min(h - pad * 2, w * 0.34));
+    portraitRect = {
+      x: pad,
+      y: (h - portraitSize) / 2,
+      size: portraitSize,
+      radius: Math.max(2, Math.round(portraitSize * 0.06)),
+    };
+    rightX = portraitRect.x + portraitSize + Math.max(6, w * 0.025);
   }
-  const contentW = Math.max(40, cardX + cardW - innerPadX - contentX);
+  const rightW = Math.max(40, w - pad - rightX);
 
+  const topH = Math.max(16, (h - pad * 2) * 0.34);
+  const nameFontSize = Math.max(11, Math.round(topH * 0.72));
+  const nameX = rightX;
+  const nameY = pad + topH / 2;
+  const nameMaxWidth = rightW;
+
+  const bodyGap = Math.max(2, h * 0.02);
+  const bodyY = pad + topH + bodyGap;
+  const bodyH = Math.max(24, h - pad - bodyY);
   const rowH = bodyH / 3;
-  const labelFontSize = Math.max(7, Math.round(rowH * 0.45));
-  const labelColW = Math.max(30, labelFontSize * 5.2);
-  const counterColW = Math.max(18, labelFontSize * 2.8);
-  const boxesStartX = contentX + labelColW;
-  const boxesAvailW = Math.max(20, contentW - labelColW - counterColW);
-  const counterX = contentX + contentW;
 
-  const buildRowBoxes = (
+  const labelFontSize = Math.max(7, Math.round(rowH * 0.45));
+  const labelColW = Math.max(30, labelFontSize * 5.0);
+  const counterColW = Math.max(18, labelFontSize * 2.7);
+  const boxesStartX = rightX + labelColW;
+  const boxesAvailW = Math.max(20, rightW - labelColW - counterColW);
+  const counterX = rightX + rightW;
+
+  const buildPipRow = (
     filledCount: number,
     totalCount: number,
     rowIndex: number,
-  ): { readonly boxes: StatusCardBoxRect[]; readonly rowCenterY: number } => {
+    colors: {
+      readonly filledColor: number;
+      readonly filledBorderColor: number;
+      readonly unfilledFillColor: number;
+      readonly unfilledBorderColor: number;
+      readonly unfilledGlow: boolean;
+    },
+    counterText: string,
+  ): StatusCardPipRowLayout => {
     const rowY = bodyY + rowIndex * rowH;
     const rowCenterY = rowY + rowH / 2;
     const boxCount = Math.max(1, totalCount);
-    const gap = Math.max(1.5, Math.min(4, boxesAvailW * 0.02));
-    const boxH = Math.max(5, rowH * 0.56);
-    const maxSquareW = rowH * 0.72;
-    const boxW = Math.max(4, Math.min(maxSquareW, (boxesAvailW - gap * (boxCount - 1)) / boxCount));
-    const boxY = rowCenterY - boxH / 2;
-    const boxes = Array.from({ length: boxCount }, (_, i) => ({
-      x: boxesStartX + i * (boxW + gap),
-      y: boxY,
-      width: boxW,
-      height: boxH,
+    const pipH = Math.max(8, rowH * 0.78);
+    // Match the 22×38 tall vertical pip proportions from `src/styles/character.css`
+    const idealPipW = pipH * (22 / 38);
+    const gap = Math.max(2, Math.min(4, boxesAvailW * 0.022));
+    const pipW = Math.max(4, Math.min(idealPipW, (boxesAvailW - gap * (boxCount - 1)) / boxCount));
+    const pipRadius = Math.max(1.5, Math.min(3, pipW * 0.25));
+    const pipBorderWidth = Math.max(1.25, Math.min(2, pipH * 0.11));
+    const pipY = rowCenterY - pipH / 2;
+    const boxes: StatusCardBoxRect[] = Array.from({ length: boxCount }, (_, i) => ({
+      x: boxesStartX + i * (pipW + gap),
+      y: pipY,
+      width: pipW,
+      height: pipH,
       filled: i < filledCount,
     }));
-    return { boxes, rowCenterY };
+    return {
+      labelX: rightX,
+      labelY: rowCenterY,
+      labelFontSize,
+      filledColor: colors.filledColor,
+      filledBorderColor: colors.filledBorderColor,
+      unfilledFillColor: colors.unfilledFillColor,
+      unfilledBorderColor: colors.unfilledBorderColor,
+      unfilledGlow: colors.unfilledGlow,
+      pipRadius,
+      pipBorderWidth,
+      counterText,
+      counterX,
+      counterY: rowCenterY,
+      boxes,
+    };
   };
 
-  const stressBoxes = buildRowBoxes(data.stressValue, data.stressMax, 0);
-  const stressColor = data.tempted
-    ? STATUS_CARD_THEME.stress
-    : data.actualized
-      ? STATUS_CARD_THEME.force
-      : STATUS_CARD_THEME.accent;
+  const stressRow = buildPipRow(
+    data.stressValue,
+    data.stressMax,
+    0,
+    data.tempted
+      ? {
+          filledColor: STATUS_CARD_THEME.force,
+          filledBorderColor: STATUS_CARD_THEME.force,
+          unfilledFillColor: STATUS_CARD_THEME.bg,
+          unfilledBorderColor: STATUS_CARD_THEME.stress,
+          unfilledGlow: true,
+        }
+      : {
+          filledColor: STATUS_CARD_THEME.stress,
+          filledBorderColor: STATUS_CARD_THEME.stress,
+          unfilledFillColor: STATUS_CARD_THEME.bg,
+          unfilledBorderColor: STATUS_CARD_THEME.stress,
+          unfilledGlow: false,
+        },
+    `${data.stressValue}/${data.stressMax}`,
+  );
 
   const traumaTotal = Math.max(data.traumaMax, data.traumaCount);
-  const traumaBoxes = buildRowBoxes(data.traumaCount, traumaTotal, 1);
+  const traumaRow = buildPipRow(
+    data.traumaCount,
+    traumaTotal,
+    1,
+    {
+      filledColor: STATUS_CARD_THEME.stress,
+      filledBorderColor: STATUS_CARD_THEME.stress,
+      unfilledFillColor: STATUS_CARD_THEME.bg,
+      unfilledBorderColor: STATUS_CARD_THEME.stress,
+      unfilledGlow: false,
+    },
+    `${data.traumaCount}/${traumaTotal}`,
+  );
 
   const harmRowY = bodyY + 2 * rowH;
   const harmCenterY = harmRowY + rowH / 2;
@@ -730,12 +756,12 @@ export function computeStatusCardLayout(
   const harmLevels: ReadonlyArray<{
     readonly level: 1 | 2 | 3 | 4;
     readonly count: number;
-    readonly color: number;
+    readonly tallyColor: number;
   }> = [
-    { level: 4, count: data.harmCounts.l4, color: STATUS_CARD_THEME.harmL3 },
-    { level: 3, count: data.harmCounts.l3, color: STATUS_CARD_THEME.harmL3 },
-    { level: 2, count: data.harmCounts.l2, color: STATUS_CARD_THEME.accent },
-    { level: 1, count: data.harmCounts.l1, color: STATUS_CARD_THEME.textMuted },
+    { level: 4, count: data.harmCounts.l4, tallyColor: STATUS_CARD_THEME.harmL3 },
+    { level: 3, count: data.harmCounts.l3, tallyColor: STATUS_CARD_THEME.harmL3 },
+    { level: 2, count: data.harmCounts.l2, tallyColor: STATUS_CARD_THEME.accent },
+    { level: 1, count: data.harmCounts.l1, tallyColor: STATUS_CARD_THEME.textMuted },
   ];
 
   const groups: StatusCardHarmGroupLayout[] = [];
@@ -749,7 +775,8 @@ export function computeStatusCardLayout(
     groups.push({
       level: item.level,
       label,
-      color: item.color,
+      labelColor: STATUS_CARD_THEME.stress,
+      tallyColor: item.tallyColor,
       labelX,
       labelY: harmCenterY,
       tallies: strokes,
@@ -758,36 +785,15 @@ export function computeStatusCardLayout(
   }
 
   return {
-    cardRect: { x: cardX, y: cardY, width: cardW, height: cardH, borderColor, borderWidth },
-    headerRect: { x: cardX, y: cardY, width: cardW, height: headerH },
     nameX,
     nameY,
     nameFontSize,
     nameMaxWidth,
-    badge,
     portraitRect,
-    stressRow: {
-      labelX: contentX,
-      labelY: stressBoxes.rowCenterY,
-      labelFontSize,
-      fillColor: stressColor,
-      counterText: `${data.stressValue}/${data.stressMax}`,
-      counterX,
-      counterY: stressBoxes.rowCenterY,
-      boxes: stressBoxes.boxes,
-    },
-    traumaRow: {
-      labelX: contentX,
-      labelY: traumaBoxes.rowCenterY,
-      labelFontSize,
-      fillColor: STATUS_CARD_THEME.stress,
-      counterText: `${data.traumaCount}/${traumaTotal}`,
-      counterX,
-      counterY: traumaBoxes.rowCenterY,
-      boxes: traumaBoxes.boxes,
-    },
+    stressRow,
+    traumaRow,
     harmRow: {
-      labelX: contentX,
+      labelX: rightX,
       labelY: harmCenterY,
       labelFontSize,
       isEmpty: groups.length === 0,

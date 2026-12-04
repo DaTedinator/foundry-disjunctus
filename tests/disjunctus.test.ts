@@ -190,7 +190,9 @@ import {
   isRichTextEmpty,
 } from "../src/logic/text.js";
 import {
+  STATUS_CARD_DISPLAY_FONT,
   STATUS_CARD_HEIGHT,
+  STATUS_CARD_THEME,
   STATUS_CARD_WIDTH,
   TOKEN_DISPLAY_NAME_ALWAYS,
   TOKEN_DISPLAY_NAME_NONE,
@@ -6335,22 +6337,53 @@ test("tokens: clock dimensions & vector layout, relation-based dispositions, syn
 
     const layoutNoImg = computeStatusCardLayout(300, 100, snapNoPortrait);
     const layoutWithImg = computeStatusCardLayout(300, 100, snapWithPortrait);
+    assert.ok(STATUS_CARD_DISPLAY_FONT.includes("Bruno Ace SC"));
     assert.equal(layoutNoImg.portraitRect, null);
     assert.ok(layoutWithImg.portraitRect !== null);
+    assert.ok(
+      (layoutWithImg.portraitRect?.size ?? 0) >= 85,
+      "Portrait occupies the bulk of the left side of a 300×100 card",
+    );
+    assert.ok(
+      layoutNoImg.nameX < layoutWithImg.nameX,
+      "Without a portrait, the top title shifts left to use full card width",
+    );
     assert.ok(
       layoutNoImg.stressRow.labelX < layoutWithImg.stressRow.labelX,
       "Without a portrait, rows expand left to use full card width",
     );
-    assert.equal(layoutNoImg.badge?.label, "TEMPTED");
-    assert.equal(layoutWithImg.badge?.label, "ACTUALIZED");
     assert.equal(layoutNoImg.stressRow.boxes.length, 6);
     assert.equal(layoutNoImg.stressRow.boxes.filter((b) => b.filled).length, 4);
+    assert.ok(
+      (layoutNoImg.stressRow.boxes[0]?.height ?? 0) > (layoutNoImg.stressRow.boxes[0]?.width ?? 0),
+      "Stress pips use sheet-style tall vertical proportions",
+    );
+    assert.equal(layoutNoImg.stressRow.filledColor, STATUS_CARD_THEME.force);
+    assert.equal(layoutNoImg.stressRow.unfilledFillColor, STATUS_CARD_THEME.bg);
+    assert.equal(layoutNoImg.stressRow.unfilledBorderColor, STATUS_CARD_THEME.stress);
+    assert.equal(layoutNoImg.stressRow.unfilledGlow, true);
+
     assert.equal(layoutWithImg.stressRow.boxes.length, 9);
+    assert.equal(layoutWithImg.stressRow.filledColor, STATUS_CARD_THEME.stress);
+    assert.equal(layoutWithImg.stressRow.unfilledGlow, false);
+
     assert.equal(layoutWithImg.traumaRow.boxes.filter((b) => b.filled).length, 2);
+    assert.ok(
+      (layoutWithImg.traumaRow.boxes[0]?.height ?? 0) > (layoutWithImg.traumaRow.boxes[0]?.width ?? 0),
+      "Trauma pips use sheet-style tall vertical proportions",
+    );
+    assert.equal(layoutWithImg.traumaRow.filledColor, STATUS_CARD_THEME.stress);
+    assert.equal(layoutWithImg.traumaRow.unfilledFillColor, STATUS_CARD_THEME.bg);
+    assert.equal(layoutWithImg.traumaRow.unfilledBorderColor, STATUS_CARD_THEME.stress);
+
     assert.equal(layoutNoImg.harmRow.isEmpty, false);
     assert.equal(layoutNoImg.harmRow.groups[0]?.label, "L2");
+    assert.equal(layoutNoImg.harmRow.groups[0]?.labelColor, STATUS_CARD_THEME.stress);
+    assert.equal(layoutNoImg.harmRow.groups[0]?.tallyColor, STATUS_CARD_THEME.accent);
     assert.equal(layoutNoImg.harmRow.groups[0]?.tallies.length, 1);
     assert.equal(layoutNoImg.harmRow.groups[1]?.label, "L1");
+    assert.equal(layoutNoImg.harmRow.groups[1]?.labelColor, STATUS_CARD_THEME.stress);
+    assert.equal(layoutNoImg.harmRow.groups[1]?.tallyColor, STATUS_CARD_THEME.textMuted);
     assert.equal(layoutNoImg.harmRow.groups[1]?.tallies.length, 2);
     assert.equal(layoutWithImg.harmRow.isEmpty, true);
 
