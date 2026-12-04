@@ -38,21 +38,23 @@ export const STATUS_CARD_HEIGHT = 1 as const;
 export const STATUS_CARD_DISPLAY_FONT = '"Bruno Ace SC", "Bruno Ace", "Signika", sans-serif' as const;
 
 /**
- * Light-mode sheet palette matching `:root / .theme-light` in `src/styles/tokens.css`.
+ * Holo-blue-on-dark palette tailored for the transparent holo-glass tabletop
+ * (`#def4f8` / `#a8d8e6` cyan-blue text matching the tabletop Characters display, paired
+ * with `.theme-dark` sheet pip accents from `src/styles/tokens.css`).
  */
 export const STATUS_CARD_THEME = {
-  bg: 0xe6e9ed,
-  surface: 0xf1f4f8,
-  surfaceAlt: 0xd8dee6,
-  barBg: 0x1b222c,
-  barText: 0xf1f4f8,
-  text: 0x161b22,
-  textMuted: 0x525e6e,
+  bg: 0x1d222a,
+  surface: 0x252b35,
+  surfaceAlt: 0x2e3644,
+  barBg: 0x151920,
+  barText: 0xdef4f8,
+  text: 0xdef4f8,
+  textMuted: 0xa8d8e6,
   border: 0x5c6b80,
-  accent: 0xd4881e,
-  stress: 0xc9353a,
-  harmL3: 0x9c2227,
-  force: 0x8447d6,
+  accent: 0xe09f3e,
+  stress: 0xe04f54,
+  harmL3: 0xff7c80,
+  force: 0xa56ef0,
 } as const;
 
 /**

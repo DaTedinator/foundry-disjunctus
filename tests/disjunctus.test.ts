@@ -6338,6 +6338,8 @@ test("tokens: clock dimensions & vector layout, relation-based dispositions, syn
     const layoutNoImg = computeStatusCardLayout(300, 100, snapNoPortrait);
     const layoutWithImg = computeStatusCardLayout(300, 100, snapWithPortrait);
     assert.ok(STATUS_CARD_DISPLAY_FONT.includes("Bruno Ace SC"));
+    assert.equal(STATUS_CARD_THEME.text, 0xdef4f8);
+    assert.equal(STATUS_CARD_THEME.textMuted, 0xa8d8e6);
     assert.equal(layoutNoImg.portraitRect, null);
     assert.ok(layoutWithImg.portraitRect !== null);
     assert.ok(

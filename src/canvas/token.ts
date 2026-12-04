@@ -100,16 +100,20 @@ function drawFilledStrokedRoundedRect(
   fillColor: number,
   strokeColor: number | null,
   strokeWidth: number,
+  fillAlpha = 1,
 ): void {
   if (typeof gfx.roundRect === "function" && typeof gfx.fill === "function") {
-    const chain = gfx.roundRect(x, y, width, height, radius)?.fill?.({ color: fillColor });
+    const chain = gfx.roundRect(x, y, width, height, radius)?.fill?.({
+      color: fillColor,
+      alpha: fillAlpha,
+    });
     if (strokeColor !== null && strokeWidth > 0 && typeof gfx.stroke === "function") {
       chain?.stroke?.({ width: strokeWidth, color: strokeColor });
     }
     return;
   }
   gfx.lineStyle?.(strokeColor !== null ? strokeWidth : 0, strokeColor ?? fillColor, strokeColor !== null ? 1 : 0);
-  gfx.beginFill?.(fillColor, 1);
+  gfx.beginFill?.(fillColor, fillAlpha);
   if (typeof gfx.drawRoundedRect === "function") {
     gfx.drawRoundedRect(x, y, width, height, radius);
   } else {
@@ -311,7 +315,7 @@ function drawStatusCardPipRow(
         row.pipRadius + 0.5,
         row.unfilledBorderColor,
         row.pipBorderWidth + 1.5,
-        0.42,
+        0.55,
       );
     }
     drawFilledStrokedRoundedRect(
@@ -324,6 +328,7 @@ function drawStatusCardPipRow(
       box.filled ? row.filledColor : row.unfilledFillColor,
       box.filled ? row.filledBorderColor : row.unfilledBorderColor,
       row.pipBorderWidth,
+      box.filled ? 1 : 0.65,
     );
   }
 
