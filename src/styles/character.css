@@ -903,6 +903,19 @@
         border-color: var(--dj-accent);
       }
 
+      &.is-overindulge {
+        background: var(--dj-stress);
+        color: var(--dj-bar-text);
+        border-color: var(--dj-stress);
+
+        &:hover:not(:disabled) {
+          background: var(--dj-stress);
+          color: var(--dj-bar-text);
+          border-color: var(--dj-bar-text);
+          box-shadow: 0 0 8px var(--dj-stress-glow);
+        }
+      }
+
       &:disabled {
         opacity: 0.45;
         cursor: not-allowed;

@@ -3,6 +3,7 @@ import {
   ATTRIBUTE_ACTIONS,
   ATTRIBUTE_KEYS,
   SYSTEM_ID,
+  ZONE_MAX_HEAT,
   matchesActorRef,
   type AttributeKey,
 } from "../data/constants.js";
@@ -10,6 +11,7 @@ import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
 import { getGmPendingEvents, setGmPendingEvents, type LogCategory } from "../logging/settings.js";
 import { getTotalClockCapacity } from "../logic/clocks.js";
 import {
+  DEEP_CUTS_OVERINDULGE_CHOICES,
   buildBreakTemptationEventBlueprint,
   buildEnterTemptationEventBlueprint,
   buildFinalActualizationEventBlueprint,
@@ -27,6 +29,7 @@ import {
   removePendingEvent,
   resolveClockCompletionRecipient,
   setEventDecider,
+  shouldAutoOpenActorEvent,
   type DynamicCategoryDrawSpec,
   type EventBlueprint,
   type EventOption,
@@ -34,6 +37,7 @@ import {
   type PendingEvent,
   type PendingEventKind,
 } from "../logic/events.js";
+import { upsertFactionRelation } from "../logic/relations.js";
 import { capitalizeLabel, escapeHtml } from "../logic/text.js";
 import {
   generateCategoryDrawEvent,
@@ -50,6 +54,7 @@ import {
   completeClassDropSetup,
   completeHeritageDropSetup,
 } from "../sheets/character-drops.js";
+import { openEntanglementsForCrewZone } from "../sheets/entanglements-dialog.js";
 import { EventWindow } from "../sheets/event-window.js";
 import {
   getAbilitySystem,
@@ -57,6 +62,7 @@ import {
   getCharacterSystem,
   getClockSystem,
   getCrewSystem,
+  getFactionSystem,
   getHeritageSystem,
   getNpcSystem,
   getSkillSystem,
@@ -64,7 +70,7 @@ import {
   getZoneSystem,
 } from "../types/system.js";
 import type { DisjunctusActor } from "./actor.js";
-import { createCategorizedClock } from "./clock.js";
+import { advanceWorldClock, createCategorizedClock } from "./clock.js";
 import { callerOwnsActor, dispatchGmQuery } from "./gm-queries.js";
 
 export const DISPATCH_CLOCK_EVENT_QUERY = `${SYSTEM_ID}.dispatchClockEvent` as const;
@@ -271,7 +277,10 @@ export async function queueBlueprintEventToActor(
   });
   if (!event) return null;
   await pushPendingEventToActor(actor, event, options?.prepend === true);
-  if (options?.openWindow && actor.isOwner) {
+  if (
+    options?.openWindow &&
+    shouldAutoOpenActorEvent(game.user?.isGM === true, actor.isOwner, event)
+  ) {
     await EventWindow.openForActor(actor, event.id);
   }
   return event;
@@ -417,10 +426,15 @@ export async function triggerOverindulgeEvent(
   wasTempted: boolean,
 ): Promise<PendingEvent | null> {
   if (actor.type !== "character") return null;
+  const factions = game.actors.contents
+    .filter((a) => a.type === "faction")
+    .map((a) => ({ uuid: a.uuid, name: a.name }))
+    .sort((a, b) => a.name.localeCompare(b.name));
   const blueprint = buildOverindulgeEventBlueprint({
     actorName: actor.name,
     currentStress,
     wasTempted,
+    factions,
   });
   return queueBlueprintEventToActor(actor, blueprint, "ad-hoc", {
     idPrefix: "over",
@@ -689,6 +703,25 @@ async function resolveWorldAnyItem(ref: string, expectedType?: string): Promise<
         (i.uuid === trimmed || i.id === trimmed || i.name.trim().toLowerCase() === needle),
     ) ?? null
   );
+}
+
+function resolveLinkedCrewAndZone(actor: DisjunctusActor): {
+  readonly crewDoc: Actor | undefined;
+  readonly zoneDoc: Actor | undefined;
+} {
+  const crewDoc =
+    actor.type === "crew"
+      ? actor
+      : actor.type === "character"
+        ? game.actors.contents.find(
+            (a) => a.type === "crew" && matchesActorRef(getCharacterSystem(actor).crewUuid, a),
+          )
+        : undefined;
+  const activeZoneUuid = crewDoc ? getCrewSystem(crewDoc).activeZoneUuid.trim() : "";
+  const zoneDoc = activeZoneUuid
+    ? game.actors.contents.find((a) => a.type === "zone" && matchesActorRef(activeZoneUuid, a))
+    : undefined;
+  return { crewDoc, zoneDoc };
 }
 
 async function executeSingleReward(
@@ -1253,6 +1286,113 @@ async function executeSingleReward(
       }
       await completeHeritageDropSetup(actor, heritageDoc, reward.powerRef || null);
       return `Completed Heritage Setup: ${heritageDoc.name}`;
+    }
+
+    case "adjustZoneHeat": {
+      const { zoneDoc } = resolveLinkedCrewAndZone(actor);
+      if (!zoneDoc) {
+        return `No active Zone linked (+${reward.delta} Heat pending)`;
+      }
+      const prev = getZoneSystem(zoneDoc).heat;
+      const next = Math.max(0, Math.min(ZONE_MAX_HEAT, prev + reward.delta));
+      const zoneUpdates: Record<string, unknown> = { "system.heat": next };
+      if (next >= ZONE_MAX_HEAT && !getZoneSystem(zoneDoc).known) {
+        zoneUpdates["system.known"] = true;
+      }
+      await zoneDoc.update(zoneUpdates);
+      return `${zoneDoc.name} Heat: ${prev} → ${next}`;
+    }
+
+    case "bigSpender": {
+      if (actor.type === "character") {
+        const prevCoin = getCharacterSystem(actor).coin;
+        if (prevCoin >= 1) {
+          const nextCoin = prevCoin - 1;
+          await actor.update({ "system.coin": nextCoin });
+          await recordSheetChange("coinStash", actor, `Coin: ${prevCoin} → ${nextCoin}`, "system.coin", prevCoin, nextCoin);
+          return `Spent 1 Coin (${prevCoin} → ${nextCoin})`;
+        }
+      }
+      const clockRefs =
+        actor.type === "character"
+          ? getCharacterSystem(actor).clocks
+          : actor.type === "crew"
+            ? getCrewSystem(actor).clocks
+            : [];
+      let debtClock = clockRefs
+        .map((ref) =>
+          game.actors.contents.find((a) => a.type === "clock" && matchesActorRef(ref, a)),
+        )
+        .find((c): c is Actor => Boolean(c && c.name.trim().toLowerCase() === "in debt"));
+      if (!debtClock) {
+        debtClock =
+          (await createCategorizedClock("other", actor, "In Debt", {
+            max: 8,
+            description:
+              "Reversing the clock costs 1 Coin per tick. If it fills, face some real trouble.",
+          })) ?? undefined;
+      }
+      if (!debtClock) {
+        return "Big Spender: start an 8-clock 'In Debt' at +2 ticks";
+      }
+      await advanceWorldClock(debtClock, 2);
+      return `No Coin — ${debtClock.name}: +2 ticks`;
+    }
+
+    case "loseDowntimeAction": {
+      if (actor.type !== "character") return describeEventReward(reward);
+      const prev = getCharacterSystem(actor).downtime.actionsTaken;
+      const next = Math.max(0, prev + reward.amount);
+      await actor.update({ "system.downtime.actionsTaken": next });
+      return `Lost ${reward.amount} Downtime action${reward.amount === 1 ? "" : "s"} (${prev} → ${next} taken)`;
+    }
+
+    case "adjustFactionStatus": {
+      const rawFaction =
+        (reward.factionInputName ? inputValues[reward.factionInputName] : undefined)?.trim() ||
+        reward.factionUuid?.trim() ||
+        "";
+      const factionDoc = rawFaction
+        ? game.actors.contents.find((a) => a.type === "faction" && matchesActorRef(rawFaction, a))
+        : undefined;
+      const { crewDoc } = resolveLinkedCrewAndZone(actor);
+      if (!factionDoc || !crewDoc) {
+        return `Faction status ${reward.delta >= 0 ? "+" : ""}${reward.delta} (choose Faction manually)`;
+      }
+      const existing = getCrewSystem(crewDoc).relations.find((r) =>
+        matchesActorRef(r.actorUuid, factionDoc),
+      );
+      const prevStatus = existing?.status ?? 0;
+      const nextStatus = Math.max(-3, Math.min(3, prevStatus + reward.delta));
+      const crewUpsert = upsertFactionRelation(getCrewSystem(crewDoc).relations, factionDoc, nextStatus);
+      const facUpsert = upsertFactionRelation(getFactionSystem(factionDoc).relations, crewDoc, nextStatus);
+      if (crewUpsert.changed) await crewDoc.update({ "system.relations": crewUpsert.relations });
+      if (facUpsert.changed) await factionDoc.update({ "system.relations": facUpsert.relations });
+      return `${factionDoc.name} Status: ${prevStatus} → ${nextStatus}`;
+    }
+
+    case "openEntanglements": {
+      const { crewDoc, zoneDoc } = resolveLinkedCrewAndZone(actor);
+      if (!crewDoc || !zoneDoc) {
+        return "Face an Entanglement (link Crew & active Zone first)";
+      }
+      await openEntanglementsForCrewZone(crewDoc as DisjunctusActor, zoneDoc as DisjunctusActor);
+      return `Opened Entanglements (${crewDoc.name} in ${zoneDoc.name})`;
+    }
+
+    case "randomOverindulge": {
+      const idx = Math.floor(Math.random() * DEEP_CUTS_OVERINDULGE_CHOICES.length);
+      const picked = DEEP_CUTS_OVERINDULGE_CHOICES[idx] ?? DEEP_CUTS_OVERINDULGE_CHOICES[0]!;
+      const resolvedReward =
+        picked.reward.kind === "adjustFactionStatus" && reward.factionInputName
+          ? { ...picked.reward, factionInputName: reward.factionInputName }
+          : picked.reward;
+      const outcomeDetail = await executeSingleReward(actor, resolvedReward, inputValues, followUpsOut);
+      await ChatMessage.create({
+        speaker: ChatMessage.getSpeaker({ actor }),
+        content: `<p><strong>${escapeHtml(actor.name)} Overindulged (Random → ${escapeHtml(picked.title)}):</strong> ${escapeHtml(picked.desc)} <em>(${escapeHtml(outcomeDetail)})</em></p>`,
+      });
+      return `Random → ${picked.title}: ${outcomeDetail}`;
     }
   }
 }

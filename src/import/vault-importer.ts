@@ -23,7 +23,7 @@ import {
 /**
  * Shape of a single serialized Foundry document entry in `vault-data.json`.
  */
-interface VaultDocEntry {
+export interface VaultDocEntry {
   readonly name: string;
   readonly type: string;
   readonly img: string;
@@ -37,7 +37,7 @@ interface VaultDocEntry {
 /**
  * Shape of the compiled `systems/disjunctus/data/vault-data.json` bundle.
  */
-interface VaultDataBundle {
+export interface VaultDataBundle {
   readonly abilities: VaultDocEntry[];
   readonly forcePowers: VaultDocEntry[];
   readonly crewAbilities?: VaultDocEntry[];

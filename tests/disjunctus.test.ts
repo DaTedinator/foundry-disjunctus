@@ -86,6 +86,7 @@ import {
   pickRandomContactsByTags,
   resolveCharacterXpTriggers,
   resolveCrewXpTriggers,
+  willOverindulge,
 } from "../src/logic/downtime.js";
 import {
   computeDarkCallsToYouUpdates,
@@ -121,11 +122,14 @@ import {
   adjustSelectedClocks,
 } from "../src/documents/clock.js";
 import {
+  getDesiredTokenPatchForActor,
   syncAllActorTokens,
   toggleStatusCardTokens,
   toggleTokenStatusCard,
 } from "../src/documents/tokens.js";
+import { buildVaultExportBundle } from "../src/import/vault-exporter.js";
 import {
+  DEEP_CUTS_OVERINDULGE_CHOICES,
   buildBreakTemptationEventBlueprint,
   buildClassSetupEventBlueprint,
   buildEnterTemptationEventBlueprint,
@@ -139,12 +143,28 @@ import {
   appendPendingEvent,
   describeEventReward,
   normalizeEventBlueprint,
+  normalizePendingEvent,
   normalizePendingEvents,
   pickRandomCrewDecider,
   removePendingEvent,
   resolveClockCompletionRecipient,
   setEventDecider,
+  shouldAutoOpenActorEvent,
 } from "../src/logic/events.js";
+import {
+  BODY_FONT_OPTIONS,
+  DEFAULT_FONT_SELECTION,
+  FONT_PRESETS,
+  LABEL_FONT_OPTIONS,
+  TITLE_FONT_OPTIONS,
+  buildFontStack,
+  buildGoogleFontsStylesheetUrl,
+  getActiveFontStacks,
+  getAllCuratedFontFamilies,
+  getFontSettingChoices,
+  normalizeFontSelection,
+  setActiveFontSelection,
+} from "../src/logic/fonts.js";
 import {
   RARITY_WEIGHTS,
   TUTOR_RARITY_WEIGHTS,
@@ -200,15 +220,25 @@ import {
   TOKEN_DISPOSITION_FRIENDLY,
   TOKEN_DISPOSITION_HOSTILE,
   TOKEN_DISPOSITION_NEUTRAL,
+  buildFactionStatusCardSnapshot,
+  buildNpcStatusCardSnapshot,
   buildStatusCardSnapshot,
   buildWedgePolygonPoints,
+  buildZoneStatusCardSnapshot,
   computeActorTokenDisposition,
   computeClockTokenDimensions,
   computeClockTokenDisposition,
   computeClockTokenLayout,
+  computeFactionStatusCardLayout,
+  computeNpcStatusCardLayout,
   computeStatusCardLayout,
+  computeZoneStatusCardLayout,
+  getDefaultStatusCardCreatePatch,
   isTokenStatusCard,
+  resolveFactionCrewStatus,
+  resolveNpcBestStanding,
   resolveStatusCardPortraitSrc,
+  supportsStatusCard,
 } from "../src/logic/tokens.js";
 import {
   getActiveUpgradeEffect,
@@ -465,6 +495,10 @@ test("downtime: coin/stash payments, indulge vice, work project, recovery, XP & 
     stashSpent: 2,
   });
   assert.equal(computeCoinPayment(0, 1, 1).canAfford, false);
+
+  assert.equal(willOverindulge(5, false), false);
+  assert.equal(willOverindulge(6, false), true);
+  assert.equal(willOverindulge(2, true), true);
 
   const indulge = computeIndulgeVice({
     stress: 4,
@@ -5804,7 +5838,9 @@ test("TODO fixes batch: NPC slugs, Crew level-ups, Overindulge clearTempted, Act
 
   // 5. Overindulge clearTempted + ClassSetup bold fine items + Final Actualization +3 max Stress
   const overTempted = buildOverindulgeEventBlueprint({ actorName: "Kael", currentStress: 6, wasTempted: true });
-  const overCard = overTempted.options.find((o) => o.id === "brag");
+  assert.equal(overTempted.gmOnly, true);
+  assert.equal(overTempted.options[0]?.id, "random");
+  const overCard = overTempted.options.find((o) => o.id === "loose-lips");
   assert.ok(overCard?.rewards.some((r) => r.kind === "clearTempted"));
   const skipCard = overTempted.options.find((o) => o.id === "skip-overindulge");
   assert.equal(skipCard?.rewards.some((r) => r.kind === "clearTempted"), false);
@@ -6242,10 +6278,12 @@ test("tokens: clock dimensions & vector layout, relation-based dispositions, syn
 
   const firstPassUpdates = await syncAllActorTokens();
   assert.equal(firstPassUpdates, 5); // clk4 proto, clkTok scene token, npcAlly proto, facSync proto, crewSync proto (actorLink)
+  assert.equal(clk4.prototypeToken.name, "clk4");
   assert.equal(clk4.prototypeToken.width, 2);
   assert.equal(clk4.prototypeToken.height, 2);
   assert.equal(clk4.prototypeToken.displayName, TOKEN_DISPLAY_NAME_ALWAYS);
   assert.equal(clk4.prototypeToken.disposition, TOKEN_DISPOSITION_HOSTILE);
+  assert.equal(clkTok.name, "clk4");
   assert.equal(clkTok.width, 2);
   assert.equal(clkTok.height, 2);
   assert.equal(clkTok.actorLink, true);
@@ -6256,6 +6294,13 @@ test("tokens: clock dimensions & vector layout, relation-based dispositions, syn
 
   const secondPassUpdates = await syncAllActorTokens();
   assert.equal(secondPassUpdates, 0);
+
+  // Renaming a linked clock propagates immediately to prototypeToken.name & placed token.name
+  clk4.name = "Imperial Patrol";
+  const renameUpdates = await syncAllActorTokens();
+  assert.equal(renameUpdates, 2);
+  assert.equal(clk4.prototypeToken.name, "Imperial Patrol");
+  assert.equal(clkTok.name, "Imperial Patrol");
 
   // 6. adjustSelectedClocks macro helper increments & decrements unique selected clock tokens
   const g = globalThis as { canvas?: unknown };
@@ -6335,8 +6380,11 @@ test("tokens: clock dimensions & vector layout, relation-based dispositions, syn
     );
     assert.equal(snapWithPortrait.portraitSrc, "worlds/custom/mara.webp");
 
-    const layoutNoImg = computeStatusCardLayout(300, 100, snapNoPortrait);
-    const layoutWithImg = computeStatusCardLayout(300, 100, snapWithPortrait);
+    const layoutNoImg = computeStatusCardLayout(600, 100, snapNoPortrait);
+    const layoutWithImg = computeStatusCardLayout(600, 100, snapWithPortrait);
+    const layoutSmall = computeStatusCardLayout(300, 50, snapWithPortrait);
+    assert.equal(STATUS_CARD_WIDTH, 6);
+    assert.equal(STATUS_CARD_HEIGHT, 1);
     assert.ok(STATUS_CARD_DISPLAY_FONT.includes("Bruno Ace SC"));
     assert.equal(STATUS_CARD_THEME.text, 0xdef4f8);
     assert.equal(STATUS_CARD_THEME.textMuted, 0xa8d8e6);
@@ -6344,8 +6392,21 @@ test("tokens: clock dimensions & vector layout, relation-based dispositions, syn
     assert.ok(layoutWithImg.portraitRect !== null);
     assert.ok(
       (layoutWithImg.portraitRect?.size ?? 0) >= 85,
-      "Portrait occupies the bulk of the left side of a 300×100 card",
+      "Portrait occupies the bulk of the left side of a 600×100 card",
     );
+    assert.ok(
+      (layoutSmall.portraitRect?.size ?? 0) >= 42,
+      "Portrait occupies the bulk of the left side of a smaller 300×50 card",
+    );
+    assert.ok(layoutWithImg.nameFontSize >= 32);
+    assert.ok(layoutSmall.nameFontSize >= 16);
+    assert.ok(layoutWithImg.stressRow.labelFontSize >= 20);
+    assert.ok(layoutSmall.stressRow.labelFontSize >= 10);
+    assert.equal(layoutWithImg.stressRow.labelY, layoutWithImg.traumaRow.labelY);
+    assert.ok(layoutWithImg.traumaRow.labelX > layoutWithImg.stressRow.labelX);
+    assert.ok(layoutWithImg.stressRow.labelY > layoutWithImg.nameY);
+    assert.equal(layoutWithImg.harmRow.labelY, layoutWithImg.nameY);
+    assert.ok(layoutWithImg.harmRow.labelX > layoutWithImg.nameX);
     assert.ok(
       layoutNoImg.nameX < layoutWithImg.nameX,
       "Without a portrait, the top title shifts left to use full card width",
@@ -6413,8 +6474,8 @@ test("tokens: clock dimensions & vector layout, relation-based dispositions, syn
     const enabledState = await toggleTokenStatusCard(pcTokDoc as never);
     assert.equal(enabledState, true);
     assert.equal(isTokenStatusCard(pcTokDoc), true);
-    assert.equal(pcTokDoc.width, STATUS_CARD_WIDTH);
-    assert.equal(pcTokDoc.height, STATUS_CARD_HEIGHT);
+    assert.equal(pcTokDoc.width, 6);
+    assert.equal(pcTokDoc.height, 1);
     assert.equal(pcTokDoc.displayName, TOKEN_DISPLAY_NAME_NONE);
     assert.equal(pcTokDoc.disposition, TOKEN_DISPOSITION_FRIENDLY);
 
@@ -6422,7 +6483,7 @@ test("tokens: clock dimensions & vector layout, relation-based dispositions, syn
       tokens: {
         controlled: [
           { actor: { id: "pc-card", type: "character" }, document: pcTokDoc },
-          { actor: npcAlly, document: { id: "tok-npc" } },
+          { actor: clk4, document: { id: "tok-clk" } },
         ],
       },
     };
@@ -6432,7 +6493,483 @@ test("tokens: clock dimensions & vector layout, relation-based dispositions, syn
     assert.equal(pcTokDoc.width, 1);
     assert.equal(pcTokDoc.height, 1);
     assert.equal(pcTokDoc.displayName, TOKEN_DISPLAY_NAME_OWNER_HOVER);
+
+    // 8. Multi-type Status Cards (NPC, Faction, Zone) & default-on placement patches
+    assert.equal(supportsStatusCard("character"), true);
+    assert.equal(supportsStatusCard("npc"), true);
+    assert.equal(supportsStatusCard("faction"), true);
+    assert.equal(supportsStatusCard("zone"), true);
+    assert.equal(supportsStatusCard("clock"), false);
+    assert.equal(supportsStatusCard("crew"), false);
+
+    assert.deepEqual(getDefaultStatusCardCreatePatch("npc", undefined, true), {
+      "prototypeToken.flags.disjunctus.statusCard": true,
+      "prototypeToken.width": 6,
+      "prototypeToken.height": 1,
+      "prototypeToken.displayName": TOKEN_DISPLAY_NAME_NONE,
+    });
+    assert.deepEqual(getDefaultStatusCardCreatePatch("zone", {}, false), {
+      "flags.disjunctus.statusCard": true,
+      width: 6,
+      height: 1,
+      displayName: TOKEN_DISPLAY_NAME_NONE,
+    });
+    assert.equal(getDefaultStatusCardCreatePatch("npc", { disjunctus: { statusCard: true } }, false), null);
+    assert.equal(getDefaultStatusCardCreatePatch("npc", { disjunctus: { statusCard: false } }, false), null);
+    assert.equal(getDefaultStatusCardCreatePatch("clock", undefined, false), null);
+
+    // NPC best standing out of all PCs and Crews
+    assert.equal(
+      resolveNpcBestStanding({ id: "n1", uuid: "Actor.n1" }, [
+        [{ actorUuid: "Actor.other", standing: 1 }],
+      ]),
+      0,
+    );
+    assert.equal(
+      resolveNpcBestStanding({ id: "n1", uuid: "Actor.n1" }, [
+        [{ actorUuid: "Actor.n1", standing: -1 }],
+        [{ actorUuid: "Actor.n1", standing: 1 }],
+      ]),
+      1,
+    );
+    assert.equal(
+      resolveNpcBestStanding({ id: "n1", uuid: "Actor.n1" }, [
+        [{ actorUuid: "Actor.n1", standing: -1 }],
+        [{ actorUuid: "Actor.n1", standing: 0 }],
+      ]),
+      0,
+    );
+    assert.equal(
+      resolveNpcBestStanding({ id: "n1", uuid: "Actor.n1" }, [
+        [{ actorUuid: "Actor.n1", standing: -1 }],
+      ]),
+      -1,
+    );
+
+    const cardWorld = {
+      characters: [
+        { id: "c1", uuid: "Actor.c1", contacts: [{ actorUuid: "Actor.nReg", standing: -1 as const }] },
+        { id: "c2", uuid: "Actor.c2", contacts: [{ actorUuid: "Actor.nReg", standing: 1 as const }] },
+      ],
+      crews: [
+        {
+          id: "cr1",
+          uuid: "Actor.cr1",
+          contacts: [
+            { actorUuid: "Actor.nBad", standing: -1 as const },
+            { actorUuid: "Actor.nCoh", standing: 0 as const },
+          ],
+          relations: [{ actorUuid: "Actor.fCard", status: 2 }],
+        },
+      ],
+      factions: [
+        { id: "fCard", uuid: "Actor.fCard", name: "Crimson Dawn" },
+        { id: "fParent", uuid: "Actor.fParent", name: "Black Sun Syndicate" },
+      ],
+    };
+
+    const npcRegularSnap = buildNpcStatusCardSnapshot(
+      {
+        id: "nReg",
+        uuid: "Actor.nReg",
+        name: "Serra",
+        img: "worlds/custom/serra.webp",
+        system: {
+          factionUuid: "Actor.fCard",
+          factionRole: "Enforcer",
+          species: "Togruta",
+          slug: "Smuggler's Fixer",
+          isCohort: false,
+        },
+      },
+      cardWorld,
+    );
+    assert.equal(npcRegularSnap.standing, 1);
+    assert.equal(npcRegularSnap.factionName, "Crimson Dawn");
+    const npcRegularLayout = computeNpcStatusCardLayout(600, 100, npcRegularSnap);
+    assert.ok(npcRegularLayout.portraitRect !== null);
+    assert.equal(npcRegularLayout.standingTriangle?.color, STATUS_CARD_THEME.good);
+    assert.ok(npcRegularLayout.nameX > npcRegularLayout.portraitRect!.x + npcRegularLayout.portraitRect!.size + 10);
+    assert.equal(npcRegularLayout.topRightText?.text, "Crimson Dawn (Enforcer)");
+    assert.equal(npcRegularLayout.subtitleText?.text, "Togruta  •  Smuggler's Fixer");
+    assert.equal(npcRegularLayout.cohortHarmRow, null);
+
+    const npcCohortSnap = buildNpcStatusCardSnapshot(
+      {
+        id: "nCoh",
+        uuid: "Actor.nCoh",
+        name: "R4-T8",
+        img: "worlds/custom/r4.webp",
+        system: {
+          factionUuid: "Actor.fCard",
+          factionRole: "",
+          species: "Astromech",
+          slug: "",
+          isCohort: true,
+          cohortHarm: 1,
+          cohortArmor: true,
+        },
+      },
+      cardWorld,
+    );
+    assert.equal(npcCohortSnap.standing, 0);
+    const npcCohortLayout = computeNpcStatusCardLayout(600, 100, npcCohortSnap);
+    assert.equal(npcCohortLayout.standingTriangle, null);
+    assert.equal(npcCohortLayout.topRightText, null);
+    assert.equal(npcCohortLayout.cohortHarmRow?.boxes.length, 2);
+    assert.equal(npcCohortLayout.cohortHarmRow?.boxes.filter((b) => b.filled).length, 1);
+    assert.equal(npcCohortLayout.cohortArmorRow?.boxes.length, 1);
+    assert.equal(npcCohortLayout.cohortArmorRow?.boxes[0]?.filled, true);
+    assert.equal(npcCohortLayout.subtitleText?.text, "Crimson Dawn  •  Astromech");
+
+    const npcSparseSnap = buildNpcStatusCardSnapshot(
+      {
+        id: "nBad",
+        uuid: "Actor.nBad",
+        name: "Bounty Hunter",
+        img: "icons/svg/mystery-man.svg",
+        system: { factionName: "", factionRole: "", species: "", slug: "", isCohort: false },
+      },
+      cardWorld,
+    );
+    const npcSparseLayout = computeNpcStatusCardLayout(600, 100, npcSparseSnap);
+    assert.equal(npcSparseLayout.portraitRect, null);
+    assert.equal(npcSparseLayout.standingTriangle?.color, STATUS_CARD_THEME.stress);
+    assert.equal(npcSparseLayout.topRightText, null);
+    assert.equal(npcSparseLayout.subtitleText, null);
+    assert.equal(npcSparseLayout.nameY, 50, "Name centers vertically when NPC has no subtitle");
+
+    // Faction card layout & empty field omission
+    assert.equal(resolveFactionCrewStatus({ id: "fCard", uuid: "Actor.fCard" }, [], cardWorld.crews), 2);
+    const facSnap = buildFactionStatusCardSnapshot(
+      {
+        id: "fCard",
+        uuid: "Actor.fCard",
+        name: "Crimson Dawn",
+        img: "icons/svg/combat.svg",
+        system: {
+          tier: 4,
+          category: "criminal",
+          parentUuid: "Actor.fParent",
+          slug: "Syndicate",
+          relations: [],
+        },
+      },
+      cardWorld,
+    );
+    const facLayout = computeFactionStatusCardLayout(600, 100, facSnap);
+    assert.equal(facLayout.portraitRect, null);
+    assert.equal(facLayout.tierText.text, "TIER 4");
+    assert.equal(facLayout.statusText?.text, "+2");
+    assert.equal(facLayout.statusText?.color, STATUS_CARD_THEME.good);
+    assert.equal(facLayout.subtitleText?.text, "Criminal  •  Black Sun Syndicate  •  Syndicate");
+
+    const facEmptySnap = buildFactionStatusCardSnapshot(
+      {
+        id: "fPlain",
+        uuid: "Actor.fPlain",
+        name: "Miners Guild",
+        system: { tier: 1, category: "other", parentUuid: "", slug: "", relations: [] },
+      },
+      cardWorld,
+    );
+    const facEmptyLayout = computeFactionStatusCardLayout(600, 100, facEmptySnap);
+    assert.equal(facEmptyLayout.statusText, null);
+    assert.equal(facEmptyLayout.subtitleText, null);
+    assert.equal(facEmptyLayout.nameY, 50, "Faction Name centers cleanly when no subtitle exists");
+
+    // Zone card layout
+    const zoneSnap = buildZoneStatusCardSnapshot({
+      name: "Ord Mantell",
+      img: "worlds/custom/ord.webp",
+      system: { location: "Mid Rim", slug: "Scrapyards", heat: 5, known: true, rep: 3 },
+    });
+    const zoneLayout = computeZoneStatusCardLayout(600, 100, zoneSnap);
+    assert.ok(zoneLayout.portraitRect !== null);
+    assert.equal(zoneLayout.knownText?.text, "KNOWN");
+    assert.equal(zoneLayout.metaText?.text, "Mid Rim  •  Scrapyards");
+    assert.equal(zoneLayout.heatRow.boxes.length, 8);
+    assert.equal(zoneLayout.heatRow.boxes.filter((b) => b.filled).length, 5);
+    assert.equal(zoneLayout.heatRow.filledColor, STATUS_CARD_THEME.stress);
+    assert.equal(zoneLayout.repRow.boxes.length, 6);
+    assert.equal(zoneLayout.repRow.boxes.filter((b) => b.filled).length, 3);
+    assert.equal(zoneLayout.repRow.filledColor, STATUS_CARD_THEME.good);
+
+    // Toggling an NPC token preserves relation-based Hostile disposition rather than forcing Friendly
+    const hostileFac = makeSyncActor("facEnemy", "faction", { relations: [{ actorUuid: "Actor.crewSync", status: -3 }] }, {});
+    const hostileNpc = makeSyncActor("npcEnemy", "npc", { factionUuid: "Actor.facEnemy" }, {});
+    mockState.actorStore.push(hostileFac, hostileNpc);
+    const hostileNpcTok = {
+      id: "tok-npc-enemy",
+      actorId: "npcEnemy",
+      actor: hostileNpc as unknown as Actor,
+      actorLink: false,
+      displayName: TOKEN_DISPLAY_NAME_OWNER_HOVER,
+      width: 1,
+      height: 1,
+      disposition: 0,
+      flags: {} as Record<string, unknown>,
+      async update(payload: Record<string, unknown>) {
+        for (const [k, v] of Object.entries(payload)) {
+          if (k === "flags.disjunctus.statusCard") {
+            const cur = (hostileNpcTok.flags.disjunctus as Record<string, unknown> | undefined) ?? {};
+            hostileNpcTok.flags.disjunctus = { ...cur, statusCard: v };
+          } else {
+            (hostileNpcTok as Record<string, unknown>)[k] = v;
+          }
+        }
+        return hostileNpcTok as never;
+      },
+    };
+    await toggleTokenStatusCard(hostileNpcTok as never);
+    assert.equal(isTokenStatusCard(hostileNpcTok), true);
+    assert.equal(hostileNpcTok.width, 6);
+    assert.equal(hostileNpcTok.disposition, TOKEN_DISPOSITION_HOSTILE);
   } finally {
     g.canvas = prevCanvas;
+  }
+});
+
+test("fonts: curated catalog normalization, Google Fonts URLs, presets, and active stacks", () => {
+  assert.ok(STATUS_CARD_DISPLAY_FONT.includes("Orbitron"));
+  assert.deepEqual(normalizeFontSelection(undefined), DEFAULT_FONT_SELECTION);
+  assert.deepEqual(normalizeFontSelection({ title: "michroma", label: "share tech mono", body: "jura" }), {
+    title: "Michroma",
+    label: "Share Tech Mono",
+    body: "Jura",
+  });
+  assert.deepEqual(normalizeFontSelection({ title: "BogusFont", label: "Rajdhani" }), {
+    title: DEFAULT_FONT_SELECTION.title,
+    label: "Rajdhani",
+    body: DEFAULT_FONT_SELECTION.body,
+  });
+
+  // Every preset maps strictly to valid curated options
+  const titleSet = new Set<string>(TITLE_FONT_OPTIONS.map((o) => o.family));
+  const labelSet = new Set<string>(LABEL_FONT_OPTIONS.map((o) => o.family));
+  const bodySet = new Set<string>(BODY_FONT_OPTIONS.map((o) => o.family));
+  for (const preset of FONT_PRESETS) {
+    assert.ok(titleSet.has(preset.fonts.title), `${preset.id} title valid`);
+    assert.ok(labelSet.has(preset.fonts.label), `${preset.id} label valid`);
+    assert.ok(bodySet.has(preset.fonts.body), `${preset.id} body valid`);
+    assert.deepEqual(normalizeFontSelection(preset.id), preset.fonts);
+  }
+
+  // Single-weight 400-only fonts omit `:wght@`; multi-weight fonts include exact weights; duplicates collapse
+  const url = buildGoogleFontsStylesheetUrl([
+    "Bruno Ace SC",
+    "Orbitron",
+    "Share Tech Mono",
+    "Orbitron",
+    "Exo 2",
+  ]);
+  assert.ok(url.includes("family=Bruno+Ace+SC&"));
+  assert.ok(url.includes("family=Share+Tech+Mono&"));
+  assert.ok(url.includes("family=Orbitron:wght@600;700"));
+  assert.ok(url.includes("family=Exo+2:wght@400;600;700"));
+  assert.equal(url.match(/Orbitron/g)?.length, 1);
+
+  const allUrl = buildGoogleFontsStylesheetUrl(getAllCuratedFontFamilies());
+  assert.ok(allUrl.startsWith("https://fonts.googleapis.com/css2?"));
+
+  const titleChoices = getFontSettingChoices("title");
+  assert.ok("Orbitron" in titleChoices && "Cinzel" in titleChoices);
+  assert.ok(buildFontStack("Cinzel", "title").includes("serif"));
+  assert.ok(buildFontStack("Share Tech Mono", "label").includes("monospace"));
+
+  setActiveFontSelection({ title: "Michroma", label: "Share Tech Mono", body: "Jura" });
+  const updatedStacks = getActiveFontStacks();
+  assert.ok(updatedStacks.title.includes("Michroma"));
+  assert.ok(updatedStacks.label.includes("Share Tech Mono"));
+  assert.ok(updatedStacks.body.includes("Jura"));
+
+  // Restore defaults
+  setActiveFontSelection(DEFAULT_FONT_SELECTION);
+  assert.ok(getActiveFontStacks().title.includes(DEFAULT_FONT_SELECTION.title));
+});
+
+test("TODO batch: Deep Cuts overindulge, GM-only event routing, linked token name sync, and reverse Vault export", async () => {
+  mockState.reset();
+  const g = globalThis as Record<string, unknown>;
+  const prevActorCreate = (g.Actor as { create: unknown }).create;
+
+  try {
+    // 1. Auto-open routing: player events stay suppressed for GM, while gmOnly events open only for GM
+    assert.equal(shouldAutoOpenActorEvent(true, true, { gmOnly: false }), false);
+    assert.equal(shouldAutoOpenActorEvent(false, true, { gmOnly: false }), true);
+    assert.equal(shouldAutoOpenActorEvent(true, true, { gmOnly: true }), true);
+    assert.equal(shouldAutoOpenActorEvent(false, true, { gmOnly: true }), false);
+
+    // 2. Deep Cuts Overindulge blueprint & live execution
+    assert.deepEqual(
+      DEEP_CUTS_OVERINDULGE_CHOICES.map((c) => c.id),
+      ["lucky-break", "loose-lips", "big-spender", "wander-off", "get-wild", "attract-trouble"],
+    );
+    const overBp = buildOverindulgeEventBlueprint({
+      actorName: "Kael",
+      currentStress: 5,
+      wasTempted: true,
+      factions: [{ uuid: "Actor.fac1", name: "Black Sun" }],
+    });
+    assert.equal(overBp.gmOnly, true);
+    assert.equal(overBp.options[0]?.id, "random");
+    assert.equal(overBp.options[0]?.badge, "Default");
+    assert.equal(overBp.options.length, 8); // Random + 6 Deep Cuts + Don't Overindulge
+
+    const applyUpdate = (target: Record<string, unknown>, payload: Record<string, unknown>): void => {
+      for (const [k, v] of Object.entries(payload)) {
+        const parts = k.split(".");
+        let curr: Record<string, unknown> = target;
+        for (let i = 0; i < parts.length - 1; i += 1) {
+          const part = parts[i]!;
+          if (typeof curr[part] !== "object" || curr[part] === null) curr[part] = {};
+          curr = curr[part] as Record<string, unknown>;
+        }
+        curr[parts[parts.length - 1]!] = v;
+      }
+    };
+
+    const makeMockActor = (
+      id: string,
+      type: string,
+      name: string,
+      system: Record<string, unknown>,
+    ) => {
+      const doc: Record<string, unknown> = {
+        id,
+        uuid: `Actor.${id}`,
+        name,
+        type,
+        img: "icons/svg/mystery-man.svg",
+        isOwner: true,
+        items: makeMockItems([]),
+        system,
+        async update(payload: Record<string, unknown>) {
+          applyUpdate(doc, payload);
+          return doc;
+        },
+        async linkClock(clockUuid: string) {
+          const clocks = Array.isArray((doc.system as { clocks?: unknown }).clocks)
+            ? ([...(doc.system as { clocks: string[] }).clocks] as string[])
+            : [];
+          if (!clocks.includes(clockUuid)) clocks.push(clockUuid);
+          (doc.system as { clocks: string[] }).clocks = clocks;
+        },
+      };
+      return doc;
+    };
+
+    const zone = makeMockActor("z1", "zone", "Ord Mantell", { heat: 3, known: false, rep: 2 });
+    const faction = makeMockActor("fac1", "faction", "Black Sun", { relations: [{ actorUuid: "Actor.crew1", status: 1 }] });
+    const crew = makeMockActor("crew1", "crew", "Kestrel", {
+      activeZoneUuid: "Actor.z1",
+      relations: [{ actorUuid: "Actor.fac1", status: 1 }],
+      pendingEvents: [],
+    });
+    const overEv = normalizePendingEvent({
+      ...overBp,
+      id: "ev-over-1",
+      kind: "ad-hoc",
+      createdAt: 1,
+    })!;
+    const pc = makeMockActor("pc1", "character", "Kael", {
+      crewUuid: "Actor.crew1",
+      coin: 1,
+      tempted: true,
+      clocks: [],
+      downtime: { actionsTaken: 0, spendCoin: false },
+      pendingEvents: [overEv],
+    });
+    mockState.actorStore.push(zone as never, faction as never, crew as never, pc as never);
+
+    // Loose Lips (+1 Heat)
+    await applyEventOption(pc as never, "ev-over-1", "loose-lips");
+    assert.equal((zone.system as { heat: number }).heat, 4);
+
+    // Big Spender with Coin >= 1 (-1 Coin -> 0)
+    (pc.system as { pendingEvents: unknown[] }).pendingEvents = [overEv];
+    await applyEventOption(pc as never, "ev-over-1", "big-spender");
+    assert.equal((pc.system as { coin: number }).coin, 0);
+
+    // Big Spender with Coin === 0 -> starts 8-clock "In Debt" at +2 ticks
+    (g.Actor as { create: unknown }).create = async (data: Record<string, unknown>) => {
+      const id = `clk-${mockState.actorStore.length + 1}`;
+      const clkDoc = makeMockActor(id, "clock", String(data.name ?? "Clock"), {
+        ...(data.system as Record<string, unknown>),
+      });
+      mockState.actorStore.push(clkDoc as never);
+      return clkDoc;
+    };
+    (pc.system as { pendingEvents: unknown[] }).pendingEvents = [overEv];
+    await applyEventOption(pc as never, "ev-over-1", "big-spender");
+    const debtClock = mockState.actorStore.find((a) => a.type === "clock" && a.name === "In Debt");
+    assert.ok(debtClock);
+    assert.equal((debtClock.system as { max: number }).max, 8);
+    assert.equal((debtClock.system as { category: string }).category, "other");
+    assert.equal((debtClock.system as { value: number }).value, 2);
+
+    // Wander Off (+1 downtime.actionsTaken)
+    (pc.system as { pendingEvents: unknown[] }).pendingEvents = [overEv];
+    await applyEventOption(pc as never, "ev-over-1", "wander-off");
+    assert.equal((pc.system as { downtime: { actionsTaken: number } }).downtime.actionsTaken, 1);
+
+    // Get Wild (-1 symmetric status with Black Sun)
+    (pc.system as { pendingEvents: unknown[] }).pendingEvents = [overEv];
+    await applyEventOptions(pc as never, "ev-over-1", [
+      { optionId: "get-wild", inputValues: { factionUuid: "Actor.fac1" } },
+    ]);
+    assert.equal(
+      ((crew.system as { relations: Array<{ status: number }> }).relations[0]?.status ?? 99),
+      0,
+    );
+    assert.equal(
+      ((faction.system as { relations: Array<{ status: number }> }).relations[0]?.status ?? 99),
+      0,
+    );
+
+    // 3. Linked token name sync patch includes actor.name
+    const desiredClock = getDesiredTokenPatchForActor(debtClock as never);
+    assert.equal(desiredClock.name, "In Debt");
+    assert.equal(desiredClock.actorLink, true);
+
+    // 4. Reverse Vault Exporter: resolves UUIDs back to names and omits PCs/Crews/Clocks
+    const expItems = [
+      { id: "i1", uuid: "Item.i1", name: "Smooth Talker", type: "ability", img: "ab.svg", parent: undefined, system: { forcePower: false, crewAbility: false, category: "Smuggler", rarity: "common", summary: "<p>Edge</p>", longDesc: "", enhancements: [{ label: "Extra", effect: "+1d", unlocked: true }] } },
+      { id: "i2", uuid: "Item.i2", name: "Force Leap", type: "ability", img: "fp.svg", parent: undefined, system: { forcePower: true, crewAbility: false, category: "Control", rarity: "rare", summary: "<p>Jump</p>", longDesc: "", enhancements: [] } },
+      { id: "i3", uuid: "Item.i3", name: "Heavy Blaster", type: "gear", img: "g.svg", parent: undefined, system: { fine: false, load: 2, summary: "<p>Pew</p>", longDesc: "", dependsOn: "Item.i4", itemTags: ["Weapon"], rarity: "common", carried: true } },
+      { id: "i4", uuid: "Item.i4", name: "Blaster Pistol", type: "gear", img: "g.svg", parent: undefined, system: { fine: false, load: 1, summary: "", longDesc: "", dependsOn: "", itemTags: [], rarity: "common", carried: false } },
+      { id: "i5", uuid: "Item.i5", name: "Isolated Base", type: "upgrade", img: "u.svg", parent: undefined, system: { scope: "zone", upgradeType: "base", unlocked: true, fine: false, summary: "", description: "", options: [], selectedOption: 0, improvements: [], enhancements: [] } },
+      { id: "i6", uuid: "Item.i6", name: "Smuggler", type: "class", img: "c.svg", parent: undefined, system: { insight: [], prowess: [], resolve: [], nature: [], startingAbilities: ["Item.i1"], startingItems: [{ item: "Item.i4", fine: true }], contactTags: [], kits: [{ name: "Pilot", actions: [{ action: "pilot", pips: 2 }], startingItems: [{ item: "Item.i3", fine: false }] }] } },
+      { id: "i7", uuid: "Item.i7", name: "Embedded PC Item", type: "gear", img: "g.svg", parent: { id: "pc1" }, system: {} },
+    ];
+    const expActors = [
+      { id: "pcX", uuid: "Actor.pcX", name: "Should Exclude PC", type: "character", img: "", items: makeMockItems([]), system: {} },
+      { id: "crewX", uuid: "Actor.crewX", name: "Should Exclude Crew", type: "crew", img: "", items: makeMockItems([]), system: {} },
+      { id: "clkX", uuid: "Actor.clkX", name: "Should Exclude Clock", type: "clock", img: "", items: makeMockItems([]), system: {} },
+      { id: "fP", uuid: "Actor.fP", name: "Black Sun", type: "faction", img: "f.svg", items: makeMockItems([]), system: { tier: 4, category: "criminal", slug: "Syndicate", parentUuid: "", relations: [], description: "<p>Crime</p>" } },
+      { id: "fC", uuid: "Actor.fC", name: "Pyke Wing", type: "faction", img: "f.svg", items: makeMockItems([]), system: { tier: 2, category: "criminal", slug: "", parentUuid: "Actor.fP", relations: [{ actorUuid: "Actor.crewX", status: -2 }], description: "" } },
+      { id: "nG", uuid: "Actor.nG", name: "Jax", type: "npc", img: "n.svg", items: makeMockItems([]), system: { slug: "Fixer", species: "Human", factionUuid: "Actor.fP", factionRole: "Broker", isCohort: false, isTutor: false, contactTags: ["Smuggler"] } },
+      { id: "nT", uuid: "Actor.nT", name: "Master Vex", type: "npc", img: "n.svg", items: makeMockItems([]), system: { slug: "Mentor", species: "Miraluka", isCohort: false, isTutor: true, tutorAbilities: ["Item.i2"], tutorActions: ["pilot"], description: "" } },
+      { id: "zE", uuid: "Actor.zE", name: "Ord Mantell", type: "zone", img: "z.svg", items: makeMockItems([{ id: "zu1", name: "Isolated Base", type: "upgrade", system: {} }]), system: { slug: "Scrapyards", location: "Mid Rim", heat: 6, known: true, rep: 3, tutors: [{ actorUuid: "Actor.nT", unlocked: true }], description: "<p>Junk</p>" } },
+    ];
+    const exported = buildVaultExportBundle({
+      items: expItems as unknown as Item[],
+      actors: expActors as unknown as Actor[],
+    });
+    assert.equal(exported.abilities.length, 1);
+    assert.equal((exported.abilities[0]?.system.enhancements as Array<{ unlocked: boolean }>)[0]?.unlocked, false);
+    assert.equal(exported.forcePowers.length, 1);
+    assert.equal(exported.gear.find((x) => x.name === "Heavy Blaster")?.system.dependsOn, "Blaster Pistol");
+    assert.deepEqual(exported.classes[0]?.system.startingAbilities, ["Smooth Talker"]);
+    assert.deepEqual(exported.classes[0]?.system.startingItems, [{ item: "Blaster Pistol", fine: true }]);
+    assert.equal(exported.factions?.find((f) => f.name === "Pyke Wing")?.parentFactionName, "Black Sun");
+    assert.deepEqual(exported.factions?.find((f) => f.name === "Pyke Wing")?.system.relations, []);
+    assert.equal(exported.generalNpcs?.[0]?.system.factionName, "Black Sun");
+    assert.deepEqual(exported.tutors?.[0]?.system.tutorAbilities, ["Force Leap"]);
+    assert.deepEqual(exported.zones?.[0]?.zoneUpgrades, ["Isolated Base"]);
+    assert.deepEqual(exported.zones?.[0]?.zoneTutors, ["Master Vex"]);
+    assert.equal(exported.zones?.[0]?.system.heat, 0);
+  } finally {
+    (g.Actor as { create: unknown }).create = prevActorCreate;
   }
 });

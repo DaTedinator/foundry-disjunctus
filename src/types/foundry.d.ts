@@ -74,6 +74,9 @@ declare namespace foundry {
     function getProperty(object: unknown, key: string): unknown;
     function duplicate<T>(original: T): T;
     function randomID(length?: number): string;
+    const saveDataToFile:
+      | ((data: string, type: string, filename: string) => void)
+      | undefined;
   }
 
   namespace applications {
@@ -286,6 +289,7 @@ declare namespace foundry {
         actor?: Actor | null;
         document?: TokenDocument;
         mesh?: { renderable?: boolean; alpha?: number } | null;
+        ruler?: { visible?: boolean; renderable?: boolean } | null;
         w?: number;
         h?: number;
         destroyed?: boolean;
@@ -296,6 +300,9 @@ declare namespace foundry {
         _refreshMesh?(): void;
         _refreshVisibility?(): void;
         _refreshState?(): void;
+        _refreshRulerDisplay?(): void;
+        _onDragLeftStart?(event: unknown): void;
+        _onDragLeftMove?(event: unknown): void;
         destroy?(options?: unknown): void;
       }
     }
@@ -314,11 +321,13 @@ declare class Actor {
   isToken?: boolean;
   token?: TokenDocument | null;
   prototypeToken?: {
+    name?: string;
     actorLink?: boolean;
     displayName?: number;
     width?: number;
     height?: number;
     disposition?: number;
+    flags?: Record<string, unknown>;
   };
   flags?: Record<string, unknown>;
   system: Record<string, unknown>;
@@ -386,6 +395,7 @@ declare class Folder {
 
 interface TokenDocument {
   id: string;
+  name?: string;
   actorId: string | null;
   actorLink: boolean;
   displayName?: number;
@@ -502,6 +512,8 @@ declare const game: {
         config: boolean;
         type: unknown;
         default: unknown;
+        choices?: Record<string, string>;
+        onChange?: (value: unknown) => void;
       },
     ): void;
     get(namespace: string, key: string): unknown;
@@ -518,11 +530,15 @@ declare const game: {
   };
   disjunctus?: {
     importVaultData: () => Promise<unknown>;
+    exportVaultData?: () => Promise<unknown>;
     deleteEverything: () => Promise<void>;
     syncLinkedTokens?: () => Promise<number>;
     syncAllTokens?: () => Promise<number>;
     adjustSelectedClocks?: (delta: number) => Promise<number>;
     toggleStatusCardTokens?: () => Promise<number>;
+    openFontPicker?: () => Promise<unknown>;
+    setFonts?: (input: string | Record<string, unknown>) => Promise<unknown>;
+    FONT_OPTIONS?: Record<string, unknown>;
     openGmPendingEvents?: () => unknown;
     generateNpc?: (options?: Record<string, unknown>) => Promise<Actor | null>;
     openGenerateNpcDialog?: (options?: Record<string, unknown>) => Promise<Actor | null>;

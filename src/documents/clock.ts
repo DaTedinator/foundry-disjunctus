@@ -134,6 +134,7 @@ export async function createCategorizedClock(
   name?: string,
   options?: {
     readonly max?: number;
+    readonly description?: string;
     readonly completionEvent?: EventBlueprint | null;
     readonly deleteOnComplete?: boolean;
   },
@@ -174,7 +175,7 @@ export async function createCategorizedClock(
       count: 1,
       type: "clock",
       category,
-      description: "",
+      description: options?.description ?? "",
       completionEvent: options?.completionEvent ?? null,
       completionTriggered: false,
       deleteOnComplete: options?.deleteOnComplete ?? (category === "supply" || category === "project"),

@@ -5,7 +5,7 @@ import {
   type Alignment,
   type AttributeKey,
 } from "../data/constants.js";
-import type { EventBlueprint, EventInputField, EventOption } from "./events.js";
+import type { EventBlueprint, EventInputField, EventOption, EventReward } from "./events.js";
 import { capitalizeLabel, escapeHtml } from "./text.js";
 import type { UpgradeOption } from "./upgrades.js";
 import type { ClassKitEntry, HeritageTenet, StartingItemEntry } from "../types/system.js";
@@ -318,50 +318,83 @@ export function buildFinalActualizationEventBlueprint(params: {
   };
 }
 
+export interface DeepCutsOverindulgeChoice {
+  readonly id:
+    | "lucky-break"
+    | "loose-lips"
+    | "big-spender"
+    | "wander-off"
+    | "get-wild"
+    | "attract-trouble";
+  readonly title: string;
+  readonly subtitle: string;
+  readonly desc: string;
+  readonly reward: EventReward;
+}
+
 /**
- * Build the **Overindulge** `EventBlueprint` triggered when Indulge Vice causes an overindulgence,
- * including a muted `"Don't Overindulge"` option for mitigating character/crew abilities.
+ * Canonical Deep Cuts Overindulgence outcomes (used both for individual GM choice cards
+ * and for the default `"Random"` roll).
+ */
+export const DEEP_CUTS_OVERINDULGE_CHOICES: readonly DeepCutsOverindulgeChoice[] = [
+  {
+    id: "lucky-break",
+    title: "Lucky Break",
+    subtitle: "No Extra Penalty",
+    desc: "You don't embarrass yourself; no extra penalties.",
+    reward: { kind: "customText", text: "Overindulged: Lucky Break (no extra penalty)" },
+  },
+  {
+    id: "loose-lips",
+    title: "Loose Lips",
+    subtitle: "+1 Heat",
+    desc: "+1 Heat in the current Zone.",
+    reward: { kind: "adjustZoneHeat", delta: 1 },
+  },
+  {
+    id: "big-spender",
+    title: "Big Spender",
+    subtitle: "-1 Coin / In Debt",
+    desc: "Lose 1 Coin. If you have no Coin, start or advance an In Debt clock (Other category 8-clock) with 2 ticks. Reversing the clock costs 1 Coin per tick. If it fills, face some real trouble.",
+    reward: { kind: "bigSpender" },
+  },
+  {
+    id: "wander-off",
+    title: "Wander Off",
+    subtitle: "-1 Downtime",
+    desc: "Lose 1 Downtime action.",
+    reward: { kind: "loseDowntimeAction", amount: 1 },
+  },
+  {
+    id: "get-wild",
+    title: "Get Wild",
+    subtitle: "-1 Faction Status",
+    desc: "Lose 1 Status with a Faction (GM's choice).",
+    reward: { kind: "adjustFactionStatus", delta: -1, factionInputName: "factionUuid" },
+  },
+  {
+    id: "attract-trouble",
+    title: "Attract Trouble",
+    subtitle: "Entanglement",
+    desc: "Face an Entanglement.",
+    reward: { kind: "openEntanglements" },
+  },
+] as const;
+
+/**
+ * Build the GM-decided **Overindulge** `EventBlueprint` (Deep Cuts rules) triggered when Indulge
+ * Vice causes an overindulgence. **Random** is placed first as the default option, followed by all
+ * six Deep Cuts outcomes and a muted `"Don't Overindulge"` override for mitigating abilities.
  *
- * @param params - Character name, Stress before Indulge Vice, and Temptation state.
- * @returns Normalized `EventBlueprint`.
+ * @param params - Character name, Stress before Indulge Vice, Temptation state, and optional world Factions.
+ * @returns Normalized `EventBlueprint` flagged `gmOnly: true`.
  */
 export function buildOverindulgeEventBlueprint(params: {
   readonly actorName: string;
   readonly currentStress: number;
   readonly wasTempted: boolean;
+  readonly factions?: ReadonlyArray<{ readonly uuid: string; readonly name: string }>;
 }): EventBlueprint {
-  const overindulgeChoices: ReadonlyArray<{
-    readonly id: string;
-    readonly title: string;
-    readonly subtitle: string;
-    readonly desc: string;
-  }> = [
-    {
-      id: "attract-trouble",
-      title: "Attract Trouble",
-      subtitle: "Entanglement",
-      desc: "Select or roll an additional entanglement against the Crew.",
-    },
-    {
-      id: "brag",
-      title: "Brag",
-      subtitle: "+2 Heat",
-      desc: "Boast about your exploits, raising Heat by +2 in the active Zone.",
-    },
-    {
-      id: "lost",
-      title: "Lost",
-      subtitle: "Out of Action",
-      desc: "Vanish on a bender or obsession for weeks; play a different character or bring them back late.",
-    },
-    {
-      id: "tapped",
-      title: "Tapped",
-      subtitle: "Cut Off",
-      desc: "Your current purveyor, contact, or vice source cuts you off.",
-    },
-  ];
-
   const detailInput = (placeholder: string): EventInputField[] => [
     {
       kind: "text",
@@ -371,18 +404,50 @@ export function buildOverindulgeEventBlueprint(params: {
     },
   ];
 
-  const cards: EventOption[] = overindulgeChoices.map((choice) => ({
+  const factionOptions = (params.factions ?? []).map((f) => ({ value: f.uuid, label: f.name }));
+  const factionSelectInput = (): EventInputField[] =>
+    factionOptions.length > 0
+      ? [
+          {
+            kind: "select",
+            name: "factionUuid",
+            label: "Faction (for Get Wild)",
+            options: [{ value: "", label: "— Choose / Resolve Later —" }, ...factionOptions],
+            defaultValue: "",
+          },
+        ]
+      : [];
+
+  const temptedSuffix = params.wasTempted ? " Also clears Tempted." : "";
+
+  const randomCard: EventOption = {
+    id: "random",
+    title: "Random Overindulgence",
+    subtitle: "GM Default",
+    badge: "Default",
+    tone: "default",
+    buttonLabel: "Roll Random Effect",
+    description: `Roll randomly among Lucky Break, Loose Lips, Big Spender, Wander Off, Get Wild, or Attract Trouble.${temptedSuffix}`,
+    inputs: [...factionSelectInput(), ...detailInput("Optional notes...")],
+    rewards: [
+      { kind: "randomOverindulge", ...(factionOptions.length > 0 ? { factionInputName: "factionUuid" } : {}) },
+      ...(params.wasTempted ? ([{ kind: "clearTempted" }] as const) : []),
+    ],
+  };
+
+  const cards: EventOption[] = DEEP_CUTS_OVERINDULGE_CHOICES.map((choice) => ({
     id: choice.id,
     title: choice.title,
     subtitle: choice.subtitle,
-    badge: "Overindulgence",
+    badge: "GM Choice",
     tone: "default",
-    description: params.wasTempted
-      ? `${choice.desc} Also clears Tempted.`
-      : choice.desc,
-    inputs: detailInput(`Details for ${choice.title}...`),
+    description: `${choice.desc}${temptedSuffix}`,
+    inputs:
+      choice.id === "get-wild"
+        ? [...factionSelectInput(), ...detailInput(`Details for ${choice.title}...`)]
+        : detailInput(`Details for ${choice.title}...`),
     rewards: [
-      { kind: "customText", text: `Overindulged: ${choice.title}` },
+      choice.reward,
       ...(params.wasTempted ? ([{ kind: "clearTempted" }] as const) : []),
     ],
   }));
@@ -411,8 +476,9 @@ export function buildOverindulgeEventBlueprint(params: {
     tone: "warning",
     layout: "compact",
     dismissible: false,
-    description: `${params.actorName} overindulged while clearing Stress. Choose an overindulgence effect—or skip if mitigated by an ability.`,
-    options: [...cards, skipCard],
+    gmOnly: true,
+    description: `${params.actorName} overindulged while clearing Stress. GM chooses the outcome (Random is the default).`,
+    options: [randomCard, ...cards, skipCard],
   };
 }
 

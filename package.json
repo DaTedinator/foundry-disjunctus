@@ -1,6 +1,6 @@
 {
   "name": "disjunctus",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,6 +11,7 @@
     "watch": "node tools/watch.mjs",
     "test": "node tests/run-tests.mjs",
     "packs:build": "python3 tools/build_compendiums.py",
+    "packs:export": "python3 tools/export_to_obsidian.py",
     "release:zip": "npm run build && python3 tools/package_release.py"
   },
   "devDependencies": {

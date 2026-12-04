@@ -81,6 +81,19 @@ export function computeCoinPayment(
 }
 
 /**
+ * Determine whether clicking "Indulge Vice" will trigger Overindulge.
+ * Under Deep Cuts rules, Overindulge triggers when Stress is 6 or higher,
+ * or when the character is currently Tempted.
+ *
+ * @param stress - Current Stress value (`0..9`).
+ * @param tempted - Whether the character is currently Tempted.
+ * @returns `true` if indulging vice will trigger Overindulge.
+ */
+export function willOverindulge(stress: number, tempted: boolean): boolean {
+  return stress >= 6 || tempted;
+}
+
+/**
  * Compute the result of Clicking "Indulge Vice" under Deep Cuts rules:
  * Spend 1 Coin (or 2 Stash if out of Coin) to clear all Stress; plus +1 Coin
  * if paying for an extra Downtime action. Triggers Overindulge if Stress >= 6
@@ -98,7 +111,7 @@ export function computeIndulgeVice(params: {
 }): IndulgeViceResult {
   const totalCost = 1 + (params.spendCoinForAction ? 1 : 0);
   const payment = computeCoinPayment(params.coin, params.stash, totalCost);
-  const overindulged = params.stress >= 6 || params.tempted;
+  const overindulged = willOverindulge(params.stress, params.tempted);
 
   return {
     ...payment,

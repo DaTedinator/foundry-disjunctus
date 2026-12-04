@@ -6,9 +6,9 @@
    -------------------------------------------------------------------------- */
 :root,
 .theme-light {
-  --dj-font-display: "Bruno Ace SC", "Bruno Ace", sans-serif;
-  --dj-font-body: "Signika", ui-sans-serif, sans-serif;
-  --dj-font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Consolas, "Liberation Mono", Menlo, monospace;
+  --dj-font-display: "Orbitron", "Bruno Ace SC", sans-serif;
+  --dj-font-body: "Exo 2", "Signika", ui-sans-serif, sans-serif;
+  --dj-font-mono: "Chakra Petch", ui-monospace, "SFMono-Regular", "JetBrains Mono", Consolas, monospace;
   --dj-font-force: "Modesto Condensed", Georgia, "Times New Roman", serif;
 
   --dj-bg: #e6e9ed;

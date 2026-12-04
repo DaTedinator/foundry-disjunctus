@@ -18,7 +18,7 @@ import {
   getWorldNumberSetting,
   getWorldStringSetting,
 } from "../logging/settings.js";
-import { resolveCharacterXpTriggers } from "../logic/downtime.js";
+import { resolveCharacterXpTriggers, willOverindulge } from "../logic/downtime.js";
 import { transformCharacterSubmitData } from "../logic/sheet-submit.js";
 import { collectAvailableTutorUuids } from "../logic/relations.js";
 import { getUnlockedEnhancements } from "../logic/upgrades.js";
@@ -429,6 +429,7 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       tabs: this._prepareTabs("primary"),
       attributes,
       stressValue: stressVal,
+      willOverindulge: willOverindulge(stressVal, sys.tempted),
       stressMax,
       stressBoxes,
       traumaBoxes,

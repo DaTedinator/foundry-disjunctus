@@ -1,7 +1,7 @@
 <section class="tab sheet-body {{#if tabs.downtime.active}}active{{/if}}" data-group="primary" data-tab="downtime">
   <section class="downtime-tab-panel">
     <div class="dt-top-block">
-      <button type="button" class="section-bar-btn-full" data-action="indulgeVice">Indulge Vice</button>
+      <button type="button" class="section-bar-btn-full {{#if willOverindulge}}is-overindulge{{/if}}" data-action="indulgeVice">{{#if willOverindulge}}Overindulge{{else}}Indulge Vice{{/if}}</button>
       <div class="dt-readout-lines">
         <div class="dt-stat-line">
           <span>Stress: <strong>{{stressValue}}/{{stressMax}}</strong></span>

@@ -1,32 +1,68 @@
+import { getWorldBooleanSetting } from "../logging/settings.js";
+import {
+  getActiveFontSelection,
+  getActiveFontStacks,
+  getFontWeights,
+} from "../logic/fonts.js";
+import {
+  STATUS_CARD_THEME,
+  buildFactionStatusCardSnapshot,
+  buildNpcStatusCardSnapshot,
+  buildStatusCardSnapshot,
+  buildZoneStatusCardSnapshot,
+  computeFactionStatusCardLayout,
+  computeNpcStatusCardLayout,
+  computeStatusCardLayout,
+  computeZoneStatusCardLayout,
+  isTokenStatusCard,
+  supportsStatusCard,
+  type FactionStatusCardLayout,
+  type NpcStatusCardLayout,
+  type StatusCardLayout,
+  type StatusCardPipRowLayout,
+  type StatusCardPortraitRect,
+  type StatusCardTextSlot,
+  type StatusCardWorldSnapshot,
+} from "../logic/status-cards.js";
 import {
   CLOCK_TOKEN_BG_COLOR,
   CLOCK_TOKEN_OUTLINE_COLOR,
   CLOCK_TOKEN_STROKE_COLOR,
-  STATUS_CARD_DISPLAY_FONT,
-  STATUS_CARD_THEME,
-  buildStatusCardSnapshot,
   buildWedgePolygonPoints,
   computeClockTokenLayout,
-  computeStatusCardLayout,
-  isTokenStatusCard,
-  type StatusCardLayout,
-  type StatusCardPipRowLayout,
 } from "../logic/tokens.js";
-import { getClockSystem } from "../types/system.js";
+import {
+  getCharacterSystem,
+  getClockSystem,
+  getCrewSystem,
+  getFactionSystem,
+  getNpcSystem,
+  getZoneSystem,
+} from "../types/system.js";
 
-let displayFontLoadStarted = false;
+const loadedFontSignatures = new Set<string>();
 
 function ensureDisplayFontLoaded(onReady: () => void): void {
-  if (displayFontLoadStarted || typeof document === "undefined") return;
+  if (typeof document === "undefined") return;
   const fonts = (document as unknown as {
     fonts?: { load?: (font: string) => Promise<unknown> };
   }).fonts;
   if (typeof fonts?.load !== "function") return;
-  displayFontLoadStarted = true;
-  void Promise.allSettled([
-    fonts.load('700 24px "Bruno Ace SC"'),
-    fonts.load('700 24px "Bruno Ace"'),
-  ]).then(() => {
+  const sel = getActiveFontSelection();
+  const sig = `${sel.title}|${sel.label}|${sel.body}`;
+  if (loadedFontSignatures.has(sig)) return;
+  loadedFontSignatures.add(sig);
+
+  const loads: Array<Promise<unknown>> = [];
+  for (const fam of new Set([sel.title, sel.label, sel.body])) {
+    const weights = getFontWeights(fam);
+    const w = weights.includes(700) ? 700 : (weights[weights.length - 1] ?? 400);
+    loads.push(fonts.load(`${w} 24px "${fam}"`));
+    if (weights.includes(400) && w !== 400) {
+      loads.push(fonts.load(`400 16px "${fam}"`));
+    }
+  }
+  void Promise.allSettled(loads).then(() => {
     onReady();
   });
 }
@@ -289,10 +325,11 @@ function drawStatusCardPipRow(
   labelText: string,
   row: StatusCardPipRowLayout,
 ): void {
+  const { label: labelFont } = getActiveFontStacks();
   const lbl = createCanvasText(
     labelText,
     {
-      fontFamily: "Signika, sans-serif",
+      fontFamily: labelFont,
       fontSize: row.labelFontSize,
       fontWeight: "700",
       fill: STATUS_CARD_THEME.textMuted,
@@ -331,21 +368,6 @@ function drawStatusCardPipRow(
       box.filled ? 1 : 0.65,
     );
   }
-
-  const counter = createCanvasText(
-    row.counterText,
-    {
-      fontFamily: "monospace",
-      fontSize: row.labelFontSize,
-      fontWeight: "700",
-      fill: STATUS_CARD_THEME.text,
-    },
-    1,
-    0.5,
-    row.counterX,
-    row.counterY,
-  );
-  if (counter) container.addChild(counter);
 }
 
 function drawStatusCardVectorAndText(
@@ -359,11 +381,13 @@ function drawStatusCardVectorAndText(
   drawStatusCardPipRow(container, gfx, "STRESS", layout.stressRow);
   drawStatusCardPipRow(container, gfx, "TRAUMA", layout.traumaRow);
 
+  const { label: labelFont, body: bodyFont } = getActiveFontStacks();
+
   // Harm label & tallies
   const harmLbl = createCanvasText(
     "HARM",
     {
-      fontFamily: "Signika, sans-serif",
+      fontFamily: labelFont,
       fontSize: layout.harmRow.labelFontSize,
       fontWeight: "700",
       fill: STATUS_CARD_THEME.textMuted,
@@ -379,7 +403,7 @@ function drawStatusCardVectorAndText(
     const dash = createCanvasText(
       "—",
       {
-        fontFamily: "Signika, sans-serif",
+        fontFamily: bodyFont,
         fontSize: layout.harmRow.labelFontSize,
         fill: STATUS_CARD_THEME.textMuted,
       },
@@ -395,7 +419,7 @@ function drawStatusCardVectorAndText(
       const lvlTxt = createCanvasText(
         grp.label,
         {
-          fontFamily: "monospace",
+          fontFamily: labelFont,
           fontSize: layout.harmRow.labelFontSize,
           fontWeight: "700",
           fill: grp.labelColor,
@@ -414,37 +438,175 @@ function drawStatusCardVectorAndText(
   }
 }
 
+function buildCanvasWorldSnapshot(): StatusCardWorldSnapshot {
+  const characters: Array<{
+    id: string;
+    uuid: string;
+    contacts: ReturnType<typeof getCharacterSystem>["contacts"];
+  }> = [];
+  const crews: Array<{
+    id: string;
+    uuid: string;
+    contacts: ReturnType<typeof getCrewSystem>["contacts"];
+    relations: ReturnType<typeof getCrewSystem>["relations"];
+  }> = [];
+  const factions: Array<{ id: string; uuid: string; name: string }> = [];
+
+  const actors = typeof game !== "undefined" ? game?.actors?.contents ?? [] : [];
+  for (const actor of actors) {
+    if (actor.type === "character") {
+      characters.push({
+        id: actor.id,
+        uuid: actor.uuid,
+        contacts: getCharacterSystem(actor).contacts,
+      });
+    } else if (actor.type === "crew") {
+      const crewSys = getCrewSystem(actor);
+      crews.push({
+        id: actor.id,
+        uuid: actor.uuid,
+        contacts: crewSys.contacts,
+        relations: crewSys.relations,
+      });
+    } else if (actor.type === "faction") {
+      factions.push({ id: actor.id, uuid: actor.uuid, name: actor.name });
+    }
+  }
+
+  return { characters, crews, factions };
+}
+
 function addCardTitleText(
   container: PixiContainerInstance,
-  characterName: string,
-  layout: StatusCardLayout,
+  title: string,
+  opts: {
+    readonly nameX: number;
+    readonly nameY: number;
+    readonly nameFontSize: number;
+    readonly nameMaxWidth: number;
+  },
 ): void {
+  const { title: titleFont } = getActiveFontStacks();
   const titleText = createCanvasText(
-    characterName,
+    title,
     {
-      fontFamily: STATUS_CARD_DISPLAY_FONT,
-      fontSize: layout.nameFontSize,
+      fontFamily: titleFont,
+      fontSize: opts.nameFontSize,
       fontWeight: "700",
       fill: STATUS_CARD_THEME.text,
     },
     0,
     0.5,
-    layout.nameX,
-    layout.nameY,
+    opts.nameX,
+    opts.nameY,
   );
   if (!titleText) return;
-  if (titleText.width > layout.nameMaxWidth && layout.nameMaxWidth > 0) {
-    const ratio = layout.nameMaxWidth / titleText.width;
+  if (titleText.width > opts.nameMaxWidth && opts.nameMaxWidth > 0) {
+    const ratio = opts.nameMaxWidth / titleText.width;
     titleText.scale.set(ratio, ratio);
   }
   container.addChild(titleText);
 }
 
+function addScaledCanvasText(container: PixiContainerInstance, slot: StatusCardTextSlot): void {
+  const stacks = getActiveFontStacks();
+  const fontFamily = slot.role === "label" ? stacks.label : stacks.body;
+  const txt = createCanvasText(
+    slot.text,
+    {
+      fontFamily,
+      fontSize: slot.fontSize,
+      fontWeight: slot.bold ? "700" : "400",
+      fill: slot.color,
+    },
+    slot.align === "right" ? 1 : 0,
+    0.5,
+    slot.x,
+    slot.y,
+  );
+  if (!txt) return;
+  if (txt.width > slot.maxWidth && slot.maxWidth > 0) {
+    const ratio = slot.maxWidth / txt.width;
+    txt.scale.set(ratio, ratio);
+  }
+  container.addChild(txt);
+}
+
+function drawNpcStatusCard(
+  container: PixiContainerInstance,
+  layout: NpcStatusCardLayout,
+  name: string,
+): void {
+  if (typeof PIXI === "undefined" || !PIXI?.Graphics) return;
+  const gfx = new PIXI.Graphics();
+  container.addChild(gfx);
+
+  if (layout.standingTriangle) {
+    drawFilledStrokedPoly(
+      gfx,
+      [...layout.standingTriangle.points],
+      layout.standingTriangle.color,
+      layout.standingTriangle.color,
+      0.75,
+    );
+  }
+
+  addCardTitleText(container, name, layout);
+
+  if (layout.cohortHarmRow) {
+    drawStatusCardPipRow(container, gfx, "HARM", layout.cohortHarmRow);
+  }
+  if (layout.cohortArmorRow) {
+    drawStatusCardPipRow(container, gfx, "ARMOR", layout.cohortArmorRow);
+  }
+  if (layout.topRightText) {
+    addScaledCanvasText(container, layout.topRightText);
+  }
+  if (layout.subtitleText) {
+    addScaledCanvasText(container, layout.subtitleText);
+  }
+}
+
+function drawFactionStatusCard(
+  container: PixiContainerInstance,
+  layout: FactionStatusCardLayout,
+  name: string,
+): void {
+  addCardTitleText(container, name, layout);
+  addScaledCanvasText(container, layout.tierText);
+  if (layout.statusText) {
+    addScaledCanvasText(container, layout.statusText);
+  }
+  if (layout.subtitleText) {
+    addScaledCanvasText(container, layout.subtitleText);
+  }
+}
+
+function drawZoneStatusCard(
+  container: PixiContainerInstance,
+  layout: ReturnType<typeof computeZoneStatusCardLayout>,
+  name: string,
+): void {
+  if (typeof PIXI === "undefined" || !PIXI?.Graphics) return;
+  const gfx = new PIXI.Graphics();
+  container.addChild(gfx);
+
+  addCardTitleText(container, name, layout);
+  if (layout.knownText) {
+    addScaledCanvasText(container, layout.knownText);
+  }
+  if (layout.metaText) {
+    addScaledCanvasText(container, layout.metaText);
+  }
+  drawStatusCardPipRow(container, gfx, "HEAT", layout.heatRow);
+  drawStatusCardPipRow(container, gfx, "REP", layout.repRow);
+}
+
 /**
  * Extend Foundry's canvas `Token` placeable class so:
  * - `clock` Actor tokens render crisp, live-updating vector Clocks/Tracks.
- * - `character` tokens with `flags.disjunctus.statusCard = true` render light-mode
- *   PC Status Cards (Name, Stress, Trauma, Harm tallies, and optional raster portrait).
+ * - `character`, `npc`, `faction`, and `zone` tokens with `flags.disjunctus.statusCard = true`
+ *   render transparent `6:1` holo-blue Tabletop Status Cards.
  *
  * Safe no-op in headless Node unit tests where `foundry.canvas` / `PIXI` are absent.
  */
@@ -502,7 +664,7 @@ export function registerDisjunctusTokenClass(): void {
 
     #attachPortraitSprite(
       container: PixiContainerInstance,
-      rect: NonNullable<StatusCardLayout["portraitRect"]>,
+      rect: StatusCardPortraitRect,
       texture: PixiTextureLike,
     ): void {
       if (typeof PIXI === "undefined" || !PIXI?.Sprite || !PIXI?.Graphics) return;
@@ -530,13 +692,19 @@ export function registerDisjunctusTokenClass(): void {
       container.addChild(sprite);
     }
 
+    #isStatusCardActive(): boolean {
+      return Boolean(
+        this.actor && supportsStatusCard(this.actor.type) && isTokenStatusCard(this.document),
+      );
+    }
+
     /**
-     * Redraw Clock vectors or PC Status Card overlay according to the linked Actor & token flags.
+     * Redraw Clock vectors or PC/NPC/Faction/Zone Status Card overlay according to the linked Actor & token flags.
      */
     refreshVisualOverlay(): void {
       const actor = this.actor;
       const isClock = actor?.type === "clock";
-      const isStatusCard = actor?.type === "character" && isTokenStatusCard(this.document);
+      const isStatusCard = this.#isStatusCardActive();
       const generation = ++this.#renderGeneration;
 
       if (!isClock && this.#clockGraphic) {
@@ -581,26 +749,74 @@ export function registerDisjunctusTokenClass(): void {
         });
 
         const { widthPx, heightPx } = this.#getPixelDimensions();
-        const data = buildStatusCardSnapshot(
-          actor as Parameters<typeof buildStatusCardSnapshot>[0],
-          this.document?.texture?.src,
-        );
-        const layout = computeStatusCardLayout(widthPx, heightPx, data);
-        drawStatusCardVectorAndText(container, layout);
-        addCardTitleText(container, data.name, layout);
+        const tokenSrc = this.document?.texture?.src;
+        let pRect: StatusCardPortraitRect | null = null;
+        let pSrc: string | null = null;
 
-        const pRect = layout.portraitRect;
-        const pSrc = data.portraitSrc;
+        if (actor.type === "character") {
+          const data = buildStatusCardSnapshot(
+            { name: actor.name, img: actor.img, system: getCharacterSystem(actor) },
+            tokenSrc,
+          );
+          const layout = computeStatusCardLayout(widthPx, heightPx, data);
+          drawStatusCardVectorAndText(container, layout);
+          addCardTitleText(container, data.name, layout);
+          pRect = layout.portraitRect;
+          pSrc = data.portraitSrc;
+        } else if (actor.type === "npc") {
+          const data = buildNpcStatusCardSnapshot(
+            {
+              id: actor.id,
+              uuid: actor.uuid,
+              name: actor.name,
+              img: actor.img,
+              system: getNpcSystem(actor),
+            },
+            buildCanvasWorldSnapshot(),
+            tokenSrc,
+          );
+          const layout = computeNpcStatusCardLayout(widthPx, heightPx, data);
+          drawNpcStatusCard(container, layout, data.name);
+          pRect = layout.portraitRect;
+          pSrc = data.portraitSrc;
+        } else if (actor.type === "faction") {
+          const data = buildFactionStatusCardSnapshot(
+            {
+              id: actor.id,
+              uuid: actor.uuid,
+              name: actor.name,
+              img: actor.img,
+              system: getFactionSystem(actor),
+            },
+            buildCanvasWorldSnapshot(),
+            tokenSrc,
+          );
+          const layout = computeFactionStatusCardLayout(widthPx, heightPx, data);
+          drawFactionStatusCard(container, layout, data.name);
+          pRect = layout.portraitRect;
+          pSrc = data.portraitSrc;
+        } else if (actor.type === "zone") {
+          const data = buildZoneStatusCardSnapshot(
+            { name: actor.name, img: actor.img, system: getZoneSystem(actor) },
+            tokenSrc,
+          );
+          const layout = computeZoneStatusCardLayout(widthPx, heightPx, data);
+          drawZoneStatusCard(container, layout, data.name);
+          pRect = layout.portraitRect;
+          pSrc = data.portraitSrc;
+        }
+
         if (pRect && pSrc) {
+          const targetRect = pRect;
           const cached = this.#portraitTextures.get(pSrc);
           if (cached) {
-            this.#attachPortraitSprite(container, pRect, cached);
+            this.#attachPortraitSprite(container, targetRect, cached);
           } else {
             void resolveCanvasTexture(pSrc).then((tex) => {
               if (!tex || this.destroyed || generation !== this.#renderGeneration) return;
               this.#portraitTextures.set(pSrc, tex);
               if (this.#statusCardContainer) {
-                this.#attachPortraitSprite(this.#statusCardContainer, pRect, tex);
+                this.#attachPortraitSprite(this.#statusCardContainer, targetRect, tex);
               }
             });
           }
@@ -622,9 +838,17 @@ export function registerDisjunctusTokenClass(): void {
       this.refreshVisualOverlay();
     }
 
+    #suppressRulerIfDisabled(): void {
+      if (this.ruler && getWorldBooleanSetting("disableTokenAnimationsAndRuler")) {
+        this.ruler.visible = false;
+        this.ruler.renderable = false;
+      }
+    }
+
     override async _draw(options?: Record<string, unknown>): Promise<void> {
       await super._draw?.(options);
       this.refreshVisualOverlay();
+      this.#suppressRulerIfDisabled();
     }
 
     override _refreshSize(): void {
@@ -639,26 +863,35 @@ export function registerDisjunctusTokenClass(): void {
 
     override _refreshVisibility(): void {
       super._refreshVisibility?.();
-      if (
-        (this.actor?.type === "clock" ||
-          (this.actor?.type === "character" && isTokenStatusCard(this.document))) &&
-        this.mesh
-      ) {
+      if ((this.actor?.type === "clock" || this.#isStatusCardActive()) && this.mesh) {
         this.mesh.renderable = false;
         this.mesh.alpha = 0;
       }
+      this.#suppressRulerIfDisabled();
     }
 
     override _refreshState(): void {
       super._refreshState?.();
-      if (
-        (this.actor?.type === "clock" ||
-          (this.actor?.type === "character" && isTokenStatusCard(this.document))) &&
-        this.mesh
-      ) {
+      if ((this.actor?.type === "clock" || this.#isStatusCardActive()) && this.mesh) {
         this.mesh.renderable = false;
         this.mesh.alpha = 0;
       }
+      this.#suppressRulerIfDisabled();
+    }
+
+    override _refreshRulerDisplay(): void {
+      super._refreshRulerDisplay?.();
+      this.#suppressRulerIfDisabled();
+    }
+
+    override _onDragLeftStart(event: unknown): void {
+      super._onDragLeftStart?.(event);
+      this.#suppressRulerIfDisabled();
+    }
+
+    override _onDragLeftMove(event: unknown): void {
+      super._onDragLeftMove?.(event);
+      this.#suppressRulerIfDisabled();
     }
 
     override destroy(options?: unknown): void {
@@ -696,10 +929,10 @@ export function refreshClockTokenGraphics(actorId: string): void {
 }
 
 /**
- * Trigger an immediate redraw on any placed PC Status Card tokens linked to `actorId`
- * (called locally on all clients whenever a `character` Actor updates).
+ * Trigger an immediate redraw on any placed Status Card tokens linked to `actorId`
+ * (called locally on all clients whenever a Character, NPC, Faction, or Zone updates).
  *
- * @param actorId - Updated Character Actor ID.
+ * @param actorId - Updated Actor ID.
  */
 export function refreshStatusCardTokenGraphics(actorId: string): void {
   const placeables = typeof canvas !== "undefined" ? canvas?.tokens?.placeables ?? [] : [];
@@ -708,6 +941,22 @@ export function refreshStatusCardTokenGraphics(actorId: string): void {
       (token.actor?.id === actorId || token.document?.actorId === actorId) &&
       isTokenStatusCard(token.document)
     ) {
+      token.refreshStatusCardGraphic?.();
+    }
+  }
+}
+
+/**
+ * Trigger an immediate redraw on placed Status Card tokens matching any Actor type in `actorTypes`
+ * (used when a PC/Crew contact standing or relation change affects NPC or Faction tokens).
+ *
+ * @param actorTypes - Target Actor types whose placed Status Card tokens should redraw.
+ */
+export function refreshStatusCardTokensByType(actorTypes: readonly string[]): void {
+  const placeables = typeof canvas !== "undefined" ? canvas?.tokens?.placeables ?? [] : [];
+  for (const token of placeables) {
+    const actorType = token.actor?.type;
+    if (actorType && actorTypes.includes(actorType) && isTokenStatusCard(token.document)) {
       token.refreshStatusCardGraphic?.();
     }
   }

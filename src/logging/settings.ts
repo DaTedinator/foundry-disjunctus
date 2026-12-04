@@ -1,5 +1,7 @@
 import { DEFAULT_XP_PER_LEVEL, SYSTEM_ID } from "../data/constants.js";
+import { syncFontsFromSettings } from "../documents/fonts.js";
 import { normalizePendingEvents, type PendingEvent } from "../logic/events.js";
+import { DEFAULT_FONT_SELECTION, getFontSettingChoices } from "../logic/fonts.js";
 
 /**
  * Categories of character sheet edits that can be individually toggled
@@ -82,6 +84,15 @@ export function registerSystemSettings(): void {
     default: false,
   });
 
+  game.settings.register(SYSTEM_ID, "disableTokenAnimationsAndRuler", {
+    name: "Disable Token Animations & Drag Rulers",
+    hint: "Snaps tokens immediately on drag/move without sliding animations or distance tracker overlays.",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true,
+  });
+
   // 2. Progression
   game.settings.register(SYSTEM_ID, "xpPerLevel", {
     name: "XP Required Per Level",
@@ -90,6 +101,46 @@ export function registerSystemSettings(): void {
     config: true,
     type: Number,
     default: DEFAULT_XP_PER_LEVEL,
+  });
+
+  // 2b. Typography (World Display, HUD Label, & Body Fonts)
+  game.settings.register(SYSTEM_ID, "fontTitle", {
+    name: "Title / Display Font",
+    hint: "Font used for character names, tabletop status card titles, and major sheet headers. Run game.disjunctus.openFontPicker() for a live previewer.",
+    scope: "world",
+    config: true,
+    type: String,
+    choices: getFontSettingChoices("title"),
+    default: DEFAULT_FONT_SELECTION.title,
+    onChange: () => {
+      void syncFontsFromSettings();
+    },
+  });
+
+  game.settings.register(SYSTEM_ID, "fontLabel", {
+    name: "HUD Label & Tag Font",
+    hint: "Font used for tactical tags, counters, STRESS/HARM/TIER labels, and mono badges.",
+    scope: "world",
+    config: true,
+    type: String,
+    choices: getFontSettingChoices("label"),
+    default: DEFAULT_FONT_SELECTION.label,
+    onChange: () => {
+      void syncFontsFromSettings();
+    },
+  });
+
+  game.settings.register(SYSTEM_ID, "fontBody", {
+    name: "Body & Subtitle Font",
+    hint: "Font used for subtitles, species/slug metadata, descriptions, and sheet body text.",
+    scope: "world",
+    config: true,
+    type: String,
+    choices: getFontSettingChoices("body"),
+    default: DEFAULT_FONT_SELECTION.body,
+    onChange: () => {
+      void syncFontsFromSettings();
+    },
   });
 
   // 3. Chat Change Log

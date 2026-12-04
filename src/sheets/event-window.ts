@@ -292,7 +292,8 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
                 : false,
             }))
         : [];
-    const canAct = isGmTarget ? isGM : this.#target.isOwner === true;
+    const canAct =
+      isGmTarget || activeEvent?.gmOnly === true ? isGM : this.#target.isOwner === true;
     const canDismiss = isGM || (canAct && activeEvent?.dismissible !== false);
 
     const eventTabs = events.map((ev) => ({

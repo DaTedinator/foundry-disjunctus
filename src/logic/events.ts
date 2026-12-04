@@ -286,6 +286,30 @@ export type EventReward =
       readonly heritageItemName: string;
       readonly powerRef?: string;
       readonly powerName?: string;
+    }
+  | {
+      readonly kind: "adjustZoneHeat";
+      readonly delta: number;
+    }
+  | {
+      readonly kind: "bigSpender";
+    }
+  | {
+      readonly kind: "loseDowntimeAction";
+      readonly amount: number;
+    }
+  | {
+      readonly kind: "adjustFactionStatus";
+      readonly delta: number;
+      readonly factionInputName?: string;
+      readonly factionUuid?: string;
+    }
+  | {
+      readonly kind: "openEntanglements";
+    }
+  | {
+      readonly kind: "randomOverindulge";
+      readonly factionInputName?: string;
     };
 
 /**
@@ -321,6 +345,7 @@ export interface EventBlueprint {
   readonly layout?: EventLayout;
   readonly pickCount?: number;
   readonly dismissible?: boolean;
+  readonly gmOnly?: boolean;
   readonly deleteSourceClock?: boolean;
   readonly bonusGrants?: readonly EventReward[];
   readonly options: readonly EventOption[];
@@ -680,6 +705,38 @@ export function normalizeEventReward(raw: unknown): EventReward | null {
           : {}),
       };
     }
+    case "adjustZoneHeat":
+      return {
+        kind: "adjustZoneHeat",
+        delta: asFiniteInt(raw.delta, 1) || 1,
+      };
+    case "bigSpender":
+      return { kind: "bigSpender" };
+    case "loseDowntimeAction":
+      return {
+        kind: "loseDowntimeAction",
+        amount: Math.max(1, asFiniteInt(raw.amount, 1)),
+      };
+    case "adjustFactionStatus":
+      return {
+        kind: "adjustFactionStatus",
+        delta: asFiniteInt(raw.delta, -1) || -1,
+        ...(typeof raw.factionInputName === "string" && raw.factionInputName.trim()
+          ? { factionInputName: raw.factionInputName.trim() }
+          : {}),
+        ...(typeof raw.factionUuid === "string" && raw.factionUuid.trim()
+          ? { factionUuid: raw.factionUuid.trim() }
+          : {}),
+      };
+    case "openEntanglements":
+      return { kind: "openEntanglements" };
+    case "randomOverindulge":
+      return {
+        kind: "randomOverindulge",
+        ...(typeof raw.factionInputName === "string" && raw.factionInputName.trim()
+          ? { factionInputName: raw.factionInputName.trim() }
+          : {}),
+      };
     default:
       return null;
   }
@@ -871,6 +928,7 @@ export function normalizeEventBlueprint(raw: unknown): EventBlueprint | null {
     ...(layout ? { layout } : {}),
     ...(parsedPickCount !== undefined && parsedPickCount > 1 ? { pickCount: parsedPickCount } : {}),
     ...(raw.dismissible === false ? { dismissible: false } : {}),
+    ...(raw.gmOnly === true ? { gmOnly: true } : {}),
     ...(raw.deleteSourceClock === true ? { deleteSourceClock: true } : {}),
     ...(bonusGrants ? { bonusGrants } : {}),
     options,
@@ -1118,5 +1176,37 @@ export function describeEventReward(reward: EventReward): string {
       return reward.powerName
         ? `${reward.heritageItemName} (${reward.powerName})`
         : `${reward.heritageItemName} Setup`;
+    case "adjustZoneHeat":
+      return `${reward.delta >= 0 ? "+" : ""}${reward.delta} Heat in current Zone`;
+    case "bigSpender":
+      return "Lose 1 Coin (or start/advance In Debt 8-clock +2)";
+    case "loseDowntimeAction":
+      return `Lose ${reward.amount} Downtime action${reward.amount === 1 ? "" : "s"}`;
+    case "adjustFactionStatus":
+      return `${reward.delta >= 0 ? "+" : ""}${reward.delta} Status with a Faction`;
+    case "openEntanglements":
+      return "Face an Entanglement";
+    case "randomOverindulge":
+      return "Roll randomly among Deep Cuts overindulgence effects";
   }
+}
+
+/**
+ * Determine whether an Actor-queued `PendingEvent` should auto-open `EventWindow` on the
+ * current client (`gmOnly` events auto-open only on the GM's screen; normal player/crew events
+ * auto-open only on non-GM owning players' screens so GMs aren't interrupted by player prompts
+ * and can still open them manually from the sheet banner).
+ *
+ * @param isGm - Whether the current user is the GM.
+ * @param isOwner - Whether the current user owns the target Actor.
+ * @param event - Pending/blueprint event metadata (`gmOnly`).
+ * @returns `true` if the EventWindow should open automatically on this client.
+ */
+export function shouldAutoOpenActorEvent(
+  isGm: boolean,
+  isOwner: boolean,
+  event?: { readonly gmOnly?: boolean } | null,
+): boolean {
+  if (event?.gmOnly === true) return isGm;
+  return isOwner && !isGm;
 }
