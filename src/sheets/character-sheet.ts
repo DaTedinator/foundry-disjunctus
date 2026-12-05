@@ -19,8 +19,10 @@ import {
   getWorldStringSetting,
 } from "../logging/settings.js";
 import { resolveCharacterXpTriggers, willOverindulge } from "../logic/downtime.js";
-import { transformCharacterSubmitData } from "../logic/sheet-submit.js";
+import { partitionCharacterGear } from "../logic/gear.js";
 import { collectAvailableTutorUuids } from "../logic/relations.js";
+import { computeCarriedLoad } from "../logic/rolls.js";
+import { transformCharacterSubmitData } from "../logic/sheet-submit.js";
 import { getUnlockedEnhancements } from "../logic/upgrades.js";
 import { isDefaultDocumentImage } from "../logic/text.js";
 import { promptDarkSideCheck } from "../rolls/dark-side-check.js";
@@ -268,12 +270,33 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
         };
       });
 
-    const nonSkillGear = actor.items
+    const rawCrewUuid = sys.crewUuid.trim();
+    const crewDoc = rawCrewUuid ? await fromUuid(rawCrewUuid) : null;
+    const resolvedCrew =
+      crewDoc && "items" in crewDoc && crewDoc.type === "crew" ? crewDoc : null;
+
+    interface CharacterGearView {
+      readonly id: string;
+      readonly armoryItemId: string;
+      readonly crewUuid: string;
+      readonly isPersonal: boolean;
+      readonly name: string;
+      readonly load: number;
+      readonly carried: boolean;
+      readonly fine: boolean;
+      readonly isZeroLoad: boolean;
+      readonly summary: string;
+    }
+
+    const personalGear: CharacterGearView[] = actor.items
       .filter((i) => i.type === "gear")
       .map((item) => {
         const gSys = getGearSystem(item);
         return {
           id: item.id,
+          armoryItemId: "",
+          crewUuid: "",
+          isPersonal: true,
           name: item.name,
           load: gSys.load,
           carried: gSys.carried,
@@ -282,6 +305,35 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
           summary: gSys.summary,
         };
       });
+
+    const carriedArmorySet = new Set(sys.load.carriedArmoryIds);
+    const armoryGearItems = resolvedCrew
+      ? resolvedCrew.items.contents.filter((i) => i.type === "gear")
+      : [];
+    const armoryGear: CharacterGearView[] = resolvedCrew
+      ? armoryGearItems.map((item) => {
+          const gSys = getGearSystem(item);
+          return {
+            id: item.id,
+            armoryItemId: item.id,
+            crewUuid: resolvedCrew.uuid,
+            isPersonal: false,
+            name: item.name,
+            load: gSys.load,
+            carried: carriedArmorySet.has(item.id),
+            fine: gSys.fine,
+            isZeroLoad: gSys.load === 0,
+            summary: gSys.summary,
+          };
+        })
+      : [];
+
+    const gearPartition = partitionCharacterGear(armoryGear, personalGear);
+    const carriedLoad = computeCarriedLoad(
+      actor.items.contents,
+      armoryGearItems,
+      sys.load.carriedArmoryIds,
+    );
 
     const currentConditions = [...sys.trauma.conditions];
     const traumaCount = currentConditions.length;
@@ -342,12 +394,7 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
     const isGM = game.user?.isGM === true;
     const gmClockTemplate = getWorldStringSetting("defaultClockFolder") || "@name/@clock.type";
     const gmContactTemplate = getWorldStringSetting("defaultContactFolder") || "@name Contacts";
-    const rawCrewUuid = sys.crewUuid.trim();
-    const crewDoc = rawCrewUuid ? await fromUuid(rawCrewUuid) : null;
-    const linkedCrew =
-      crewDoc && "items" in crewDoc && crewDoc.type === "crew"
-        ? { uuid: crewDoc.uuid, name: crewDoc.name }
-        : null;
+    const linkedCrew = resolvedCrew ? { uuid: resolvedCrew.uuid, name: resolvedCrew.name } : null;
 
     // Collect unlocked Tutors from the Crew's Active Zone (or across all linked Zones).
     let hasActiveZoneFilter = false;
@@ -453,12 +500,17 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       discreetMax,
       conspicuousMax,
       maxLoad,
-      isOverLoad: maxLoad !== null && (derived?.carriedLoad ?? 0) > maxLoad,
+      carriedLoad,
+      isOverLoad: maxLoad !== null && carriedLoad > maxLoad,
       namePlaceholder: sys.useAliasAsName ? "Alias" : "Character Name",
       headerCompact,
       skillAndMinorPowers,
-      discreetGear: nonSkillGear.filter((g) => g.load <= 1),
-      conspicuousGear: nonSkillGear.filter((g) => g.load >= 2),
+      discreetGear: gearPartition.discreet,
+      discreetArmoryGear: gearPartition.discreetArmory,
+      discreetPersonalGear: gearPartition.discreetPersonal,
+      conspicuousGear: gearPartition.conspicuous,
+      conspicuousArmoryGear: gearPartition.conspicuousArmory,
+      conspicuousPersonalGear: gearPartition.conspicuousPersonal,
       embeddedClass: actor.items.contents.find((i) => i.type === "class") ?? null,
       embeddedHeritage: actor.items.contents.find((i) => i.type === "heritage") ?? null,
       linkedCrew,
@@ -514,6 +566,21 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
 
     this.bindCommonEnhancements(this.element, {
       bindItemContextMenu: true,
+    });
+
+    this.element.querySelectorAll<HTMLElement>("[data-armory-item-id]").forEach((el) => {
+      if (el.dataset.armoryContextBound === "true") return;
+      el.dataset.armoryContextBound = "true";
+      el.addEventListener("contextmenu", async (ev) => {
+        ev.preventDefault();
+        const crewUuid = el.dataset.crewUuid;
+        const armoryItemId = el.dataset.armoryItemId;
+        if (!crewUuid || !armoryItemId) return;
+        const crew = await fromUuid(crewUuid);
+        if (crew && "items" in crew) {
+          crew.items.get(armoryItemId)?.sheet?.render(true);
+        }
+      });
     });
 
     if (!this.isEditable) return;
@@ -755,11 +822,15 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
   }
 
   async _onClearLoad(): Promise<void> {
+    if (!this.isEditable) return;
     const updates = this.actor.items
       .filter((i) => i.type === "gear" && getGearSystem(i).carried)
       .map((item) => ({ _id: item.id, "system.carried": false }));
     if (updates.length > 0) {
       await this.actor.updateEmbeddedDocuments("Item", updates);
+    }
+    if (getCharacterSystem(this.actor).load.carriedArmoryIds.length > 0) {
+      await this.actor.update({ "system.load.carriedArmoryIds": [] });
     }
     await this.disjunctusActor.updateLogged("gear", "Cleared Load", "system.load.selected", "");
   }
@@ -800,6 +871,30 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
   }
 
   async _onToggleCarried(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    const armoryRow = target.closest<HTMLElement>("[data-armory-item-id]");
+    const armoryItemId = armoryRow?.dataset.armoryItemId;
+    if (armoryItemId) {
+      const currentIds = getCharacterSystem(this.actor).load.carriedArmoryIds;
+      const isCarried = currentIds.includes(armoryItemId);
+      const nextIds = isCarried
+        ? currentIds.filter((id) => id !== armoryItemId)
+        : [...currentIds, armoryItemId];
+      const crewUuid = armoryRow?.dataset.crewUuid || getCharacterSystem(this.actor).crewUuid;
+      const crewDoc = crewUuid ? await fromUuid(crewUuid) : null;
+      const armoryItemName =
+        crewDoc && "items" in crewDoc
+          ? (crewDoc.items.get(armoryItemId)?.name ?? "Armory Item")
+          : "Armory Item";
+      await this.disjunctusActor.updateLogged(
+        "gear",
+        `${isCarried ? "Stowed" : "Carried"} ${armoryItemName}`,
+        "system.load.carriedArmoryIds",
+        nextIds,
+      );
+      return;
+    }
+
     const itemId = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId;
     const item = itemId ? this.actor.items.get(itemId) : undefined;
     if (!item) return;
@@ -833,6 +928,7 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
   }
 
   async _onCreateLinkedClock(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
     const category = normalizeClockCategory(target.dataset.category ?? "project");
     const created = await createCategorizedClock(category, this.disjunctusActor);
     created?.sheet?.render(true);
@@ -911,6 +1007,7 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
   }
 
   async _onIndulgeVice(): Promise<void> {
+    if (!this.isEditable) return;
     await handleIndulgeVice(this.disjunctusActor);
   }
 
@@ -921,22 +1018,27 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
   }
 
   async _onResetDowntime(): Promise<void> {
+    if (!this.isEditable) return;
     await handleResetDowntime(this.disjunctusActor);
   }
 
   async _onAcquire(): Promise<void> {
+    if (!this.isEditable) return;
     await handleAcquire(this.disjunctusActor);
   }
 
   async _onWorkForCoin(): Promise<void> {
+    if (!this.isEditable) return;
     await handleWorkForCoin(this.disjunctusActor);
   }
 
   async _onWorkOnProject(): Promise<void> {
+    if (!this.isEditable) return;
     await handleWorkOnProject(this.disjunctusActor);
   }
 
   async _onRecover(): Promise<void> {
+    if (!this.isEditable) return;
     await handleRecover(this.disjunctusActor);
   }
 
@@ -945,6 +1047,7 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
   }
 
   async _onTrain(): Promise<void> {
+    if (!this.isEditable) return;
     let tutorActor: Actor | null = null;
     if (this.#selectedTutorUuid) {
       const doc = await fromUuid(this.#selectedTutorUuid);
@@ -984,10 +1087,12 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
   }
 
   async _onAddXpEvent(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
     await handleAddXpEvent(this.disjunctusActor, Number(target.dataset.index ?? -1));
   }
 
   async _onRemoveXpEvent(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
     await handleRemoveXpEvent(
       this.disjunctusActor,
       Number(target.dataset.triggerIndex ?? -1),
@@ -996,6 +1101,7 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
   }
 
   async _onApplyXp(): Promise<void> {
+    if (!this.isEditable) return;
     await handleApplyXp(this.disjunctusActor);
   }
 }

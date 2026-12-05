@@ -1,0 +1,86 @@
+<section class="disjunctus-shop-window">
+  <header class="shop-header">
+    <div class="shop-merchant-id">
+      {{#if hasCustomImage}}
+        <img class="contact-thumb" src="{{merchantImg}}" alt="{{merchantName}}" width="32" height="48" />
+      {{/if}}
+      <div class="shop-merchant-title-group">
+        <h2 class="shop-title">{{merchantName}}</h2>
+        {{#if merchantSlug}}<small class="muted">{{merchantSlug}}</small>{{/if}}
+      </div>
+    </div>
+
+    <div class="shop-buyer-badge">
+      {{#if hasBuyer}}
+        <span>Buyer: <strong>{{buyerName}}</strong></span>
+        <span class="shop-coin-pill">
+          <i class="fas fa-coins"></i>
+          <strong>{{buyerCoin}} Coin</strong>
+        </span>
+      {{else}}
+        <span class="shop-no-buyer-note">No assigned character</span>
+      {{/if}}
+    </div>
+  </header>
+
+  {{#unless hasAnyItems}}
+    <p class="muted shop-empty-msg">This Merchant has no items in stock yet.</p>
+  {{/unless}}
+
+  {{#if hasAffordable}}
+    <div class="shop-section">
+      <h3 class="section-bar-label">Available Items</h3>
+      <ul class="shop-item-list">
+        {{#each affordableItems}}
+          <li class="shop-item-row" data-shop-item-id="{{this.id}}">
+            <div class="shop-item-info">
+              <div class="shop-item-head">
+                <a class="shop-item-name {{#if this.fine}}item-fine{{/if}}" data-action="inspectItem">{{this.name}}</a>
+                <span class="shop-item-meta muted">{{this.loadLabel}} · {{this.rarityLabel}}</span>
+              </div>
+              {{#if this.summary}}
+                <div class="shop-item-summary muted">{{{this.summary}}}</div>
+              {{/if}}
+            </div>
+            <div class="shop-item-actions">
+              <span class="shop-price-badge">{{this.cost}} Coin</span>
+              <button type="button" class="shop-buy-btn" data-action="buyItem">Buy</button>
+            </div>
+          </li>
+        {{/each}}
+      </ul>
+    </div>
+  {{/if}}
+
+  {{#if hasUnaffordable}}
+    <div class="shop-section shop-section-unaffordable">
+      <h3 class="section-bar-label">Unaffordable Items</h3>
+      <ul class="shop-item-list">
+        {{#each unaffordableItems}}
+          <li class="shop-item-row is-unaffordable" data-shop-item-id="{{this.id}}">
+            <div class="shop-item-info">
+              <div class="shop-item-head">
+                <a class="shop-item-name {{#if this.fine}}item-fine{{/if}}" data-action="inspectItem">{{this.name}}</a>
+                <span class="shop-item-meta muted">{{this.loadLabel}} · {{this.rarityLabel}}</span>
+              </div>
+              {{#if this.summary}}
+                <div class="shop-item-summary muted">{{{this.summary}}}</div>
+              {{/if}}
+            </div>
+            <div class="shop-item-actions">
+              <span class="shop-price-badge">{{this.cost}} Coin</span>
+              <button
+                type="button"
+                class="shop-buy-btn is-disabled"
+                data-action="buyItem"
+                disabled
+                aria-disabled="true"
+                title="{{../unaffordableReason}}"
+              >Buy</button>
+            </div>
+          </li>
+        {{/each}}
+      </ul>
+    </div>
+  {{/if}}
+</section>

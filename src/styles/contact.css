@@ -88,10 +88,28 @@
     }
   }
 
-  .tutor-abilities-block {
+  .tutor-abilities-block,
+  .merchant-wares-block {
     display: flex;
     flex-direction: column;
     gap: 0.35rem;
+  }
+
+  .merchant-ware-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+
+    .merchant-ware-cost {
+      font-family: var(--dj-font-mono);
+      font-size: 0.74rem;
+      font-weight: 700;
+      color: var(--dj-accent);
+
+      &.is-custom {
+        text-decoration: underline dotted;
+      }
+    }
   }
 
   .cohort-block {

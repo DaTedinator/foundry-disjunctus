@@ -1,7 +1,7 @@
 <section class="tab sheet-body {{#if tabs.downtime.active}}active{{/if}}" data-group="primary" data-tab="downtime">
   <section class="downtime-tab-panel">
     <div class="dt-top-block">
-      <button type="button" class="section-bar-btn-full {{#if willOverindulge}}is-overindulge{{/if}}" data-action="indulgeVice">{{#if willOverindulge}}Overindulge{{else}}Indulge Vice{{/if}}</button>
+      <button type="button" class="section-bar-btn-full {{#if willOverindulge}}is-overindulge{{/if}}" data-action="indulgeVice" {{#unless editable}}disabled{{/unless}}>{{#if willOverindulge}}Overindulge{{else}}Indulge Vice{{/if}}</button>
       <div class="dt-readout-lines">
         <div class="dt-stat-line">
           <span>Stress: <strong>{{stressValue}}/{{stressMax}}</strong></span>
@@ -36,7 +36,7 @@
 
     <div class="dt-two-col">
       <div class="dt-cell">
-        <button type="button" class="section-bar-btn-full" data-action="acquire">Acquire</button>
+        <button type="button" class="section-bar-btn-full" data-action="acquire" {{#unless editable}}disabled{{/unless}}>Acquire</button>
         {{> disjunctus-clock-list clocks=supplyClocks emptyText="No Supply clocks." compact=true editable=@root.editable}}
       </div>
 
@@ -45,9 +45,9 @@
           <h3 class="section-bar-title">Work</h3>
         </div>
         <div class="dt-work-actions">
-          <button type="button" class="dt-text-action" data-action="workForCoin">For Coin</button>
+          <button type="button" class="dt-text-action" data-action="workForCoin" {{#unless editable}}disabled{{/unless}}>For Coin</button>
           <span class="dt-work-sep">|</span>
-          <button type="button" class="dt-text-action" data-action="workOnProject">On Project</button>
+          <button type="button" class="dt-text-action" data-action="workOnProject" {{#unless editable}}disabled{{/unless}}>On Project</button>
         </div>
         {{> disjunctus-clock-list clocks=projectClocks emptyText="No Project clocks." compact=true editable=@root.editable}}
       </div>
@@ -55,12 +55,12 @@
 
     <div class="dt-two-col">
       <div class="dt-cell {{#unless hasHarms}}dt-disabled{{/unless}}">
-        <button type="button" class="section-bar-btn-full" data-action="recover" {{#unless hasHarms}}disabled{{/unless}}>Recover</button>
+        <button type="button" class="section-bar-btn-full" data-action="recover" {{#unless (and editable hasHarms)}}disabled{{/unless}}>Recover</button>
         <div class="healing-track-row">
           <span class="muted">Healing:</span>
           <div class="clock-track healing-track">
             {{#each healingTrack}}
-              <button type="button" class="track-segment {{#if this.filled}}filled{{/if}}" data-action="setHealing" data-value="{{this.value}}"></button>
+              <button type="button" class="track-segment {{#if this.filled}}filled{{/if}}" data-action="setHealing" data-value="{{this.value}}" {{#unless ../editable}}disabled{{/unless}}></button>
             {{/each}}
           </div>
         </div>
@@ -77,7 +77,7 @@
       </div>
 
       <div class="dt-cell {{#unless readyToLevel}}dt-disabled{{/unless}}">
-        <button type="button" class="section-bar-btn-full" data-action="train" {{#unless readyToLevel}}disabled{{/unless}}>Train</button>
+        <button type="button" class="section-bar-btn-full" data-action="train" {{#unless (and editable readyToLevel)}}disabled{{/unless}}>Train</button>
         <div class="dt-train-stats">
           <span>Level: <strong>{{level}}</strong></span>
           <span class="dt-work-sep">|</span>

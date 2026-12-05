@@ -1997,35 +1997,35 @@ interface CrewHandTemplate {
 const CREW_HAND_TEMPLATES: readonly CrewHandTemplate[] = [
   {
     id: "crew-goody-ab-ab",
-    label: "Common Hand (Goody + Ability / Ability)",
+    label: "Goody + (Ability / Ability)",
     rarity: "common",
     autoSlot: "goody",
     choiceSlots: ["ability", "ability"],
   },
   {
     id: "crew-goody-ab-upg",
-    label: "Common Hand (Goody + Ability / Upgrade)",
+    label: "Goody + (Ability / Upgrade)",
     rarity: "common",
     autoSlot: "goody",
     choiceSlots: ["ability", "upgrade"],
   },
   {
     id: "crew-ab-goody-goody",
-    label: "Common Hand (Ability + Goody / Goody)",
+    label: "Ability + (Goody / Goody)",
     rarity: "common",
     autoSlot: "ability",
     choiceSlots: ["goody", "goody"],
   },
   {
     id: "crew-upg-goody-goody",
-    label: "Common Hand (Upgrade + Goody / Goody)",
+    label: "Upgrade + (Goody / Goody)",
     rarity: "common",
     autoSlot: "upgrade",
     choiceSlots: ["goody", "goody"],
   },
   {
     id: "crew-mythic-3goody",
-    label: "Mythic Hand (Goody + Goody + Goody)",
+    label: "Goody + Goody + Goody",
     rarity: "mythic",
     allAutoSlots: ["goody", "goody", "goody"],
   },
@@ -2053,7 +2053,7 @@ function tryCrewAbilityDraw(
   const highlight = highlightForRarity(picked.rarity);
   return {
     title: picked.name,
-    subtitle: "Crew Ability",
+    subtitle: "Ability",
     badge: "Crew Ability",
     description: picked.summary || `Gain Crew Ability ${picked.name}.`,
     ...(highlight ? { highlightRarity: highlight } : {}),
@@ -2118,7 +2118,7 @@ function tryCrewUpgradeDraw(
       ].join("");
       return {
         title: `${u1.itemName} & ${u2.itemName}`,
-        subtitle: `${u1.zoneName} & ${u2.zoneName} Upgrades`,
+        subtitle: `${u1.zoneName} and ${u2.zoneName} Upgrades`,
         badge: "Zone Upgrades",
         description: desc,
         rewards: [
@@ -2150,9 +2150,7 @@ function tryCrewUpgradeDraw(
         title: picked.itemName,
         subtitle: `${picked.zoneName} Upgrade`,
         badge: "Zone Upgrade",
-        description: picked.summary
-          ? `${picked.summary}<p>Also grants <strong>+6 XP</strong> to the Crew.</p>`
-          : `Unlock ${picked.itemName} in ${picked.zoneName} and gain +6 Crew XP.`,
+        description: picked.summary || `Unlock ${picked.itemName} in ${picked.zoneName}.`,
         bonusItems: ["+6 XP"],
         rewards: [
           {

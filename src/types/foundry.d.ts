@@ -9,7 +9,7 @@ declare namespace foundry {
       interface DataFieldOptions<T = unknown> {
         required?: boolean;
         nullable?: boolean;
-        initial?: T | (() => T);
+        initial?: T | null | (() => T | null);
         label?: string;
         hint?: string;
         choices?: readonly unknown[] | Record<string, string>;
@@ -475,6 +475,7 @@ interface UserDocument {
   isGM: boolean;
   isActiveGM?: boolean;
   active?: boolean;
+  character?: Actor | null;
   hasPermission?(permission: string): boolean;
   query?(name: string, data?: Record<string, unknown>): Promise<unknown>;
 }
@@ -532,6 +533,7 @@ declare const game: {
     importVaultData: () => Promise<unknown>;
     exportVaultData?: () => Promise<unknown>;
     deleteEverything: () => Promise<void>;
+    runMigrations?: () => Promise<void>;
     syncLinkedTokens?: () => Promise<number>;
     syncAllTokens?: () => Promise<number>;
     adjustSelectedClocks?: (delta: number) => Promise<number>;

@@ -1,9 +1,16 @@
 import { ATTRIBUTE_ACTIONS, ATTRIBUTE_KEYS, SYSTEM_ID, matchesActorRef, type Standing } from "../data/constants.js";
 import { createCategorizedClock } from "../documents/clock.js";
 import { buildPortraitPromptFromActorSnapshot } from "../logic/npc-generator/index.js";
+import { compareGearByLoadAndName, resolveGearCost } from "../logic/gear.js";
 import { capitalizeLabel, escapeHtml, isDefaultDocumentImage } from "../logic/text.js";
-import { getAbilitySystem, getCharacterSystem, getNpcSystem } from "../types/system.js";
+import {
+  getAbilitySystem,
+  getCharacterSystem,
+  getGearSystem,
+  getNpcSystem,
+} from "../types/system.js";
 import { BaseDisjunctusActorSheet } from "./base-actor-sheet.js";
+import { MerchantShopWindow } from "./merchant-shop.js";
 import {
   addStringTag,
   enrichRichTextField,
@@ -90,6 +97,7 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
       removeTutorAbility: ContactSheet.prototype._onRemoveTutorAbility,
       addTutorAction: ContactSheet.prototype._onAddTutorAction,
       removeTutorAction: ContactSheet.prototype._onRemoveTutorAction,
+      openShop: ContactSheet.prototype._onOpenShop,
       copyPortraitPrompt: ContactSheet.prototype._onCopyPortraitPrompt,
       buildPortraitPrompt: ContactSheet.prototype._onBuildPortraitPrompt,
     },
@@ -141,6 +149,22 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
       key,
       label: capitalizeLabel(key),
     }));
+    const merchantItems = this.actor.items.contents
+      .filter((i) => i.type === "gear")
+      .map((item) => {
+        const gSys = getGearSystem(item);
+        return {
+          id: item.id,
+          name: item.name,
+          load: gSys.load,
+          fine: gSys.fine,
+          rarity: gSys.rarity,
+          effectiveCost: resolveGearCost(gSys.cost, gSys.rarity),
+          hasCustomCost: gSys.cost !== null,
+          summary: gSys.summary,
+        };
+      })
+      .sort(compareGearByLoadAndName);
     const [descriptionField, notesField] = await Promise.all([
       enrichRichTextField(sys.description, this.actor, this.isEditable),
       enrichRichTextField(sys.notes, this.actor, this.isEditable),
@@ -166,6 +190,8 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
       showClocks: sys.showClocks,
       isCohort: sys.isCohort,
       isTutor: sys.isTutor,
+      isMerchant: sys.isMerchant,
+      merchantItems,
       tutorAbilities,
       tutorActions,
       cohortKindOptions: [
@@ -189,7 +215,7 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
     options: Record<string, unknown>,
   ): Promise<void> {
     await super._onRender(context, options);
-    this.bindCommonEnhancements(this.element);
+    this.bindCommonEnhancements(this.element, { bindItemContextMenu: true });
   }
 
   override async _onDropActor(_event: DragEvent, actor: Actor): Promise<Actor | null> {
@@ -210,6 +236,7 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
 
   override async _onDropItem(_event: DragEvent, item: Item): Promise<Item | null> {
     if (!this.isEditable) return null;
+    if (item.parent?.id === this.actor.id) return null;
     if (item.type === "ability" && !getAbilitySystem(item).crewAbility) {
       const sys = getNpcSystem(this.actor);
       const alreadyPresent = sys.tutorAbilities.some(
@@ -225,7 +252,24 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
       }
       return item;
     }
+    if (item.type === "gear") {
+      const data = item.toObject() as Record<string, unknown>;
+      const rawSys =
+        typeof data.system === "object" && data.system !== null
+          ? (data.system as Record<string, unknown>)
+          : {};
+      data.system = { ...rawSys, carried: false };
+      await this.actor.createEmbeddedDocuments("Item", [data]);
+      if (!getNpcSystem(this.actor).isMerchant) {
+        await this.actor.update({ "system.isMerchant": true });
+      }
+      return item;
+    }
     return null;
+  }
+
+  async _onOpenShop(): Promise<void> {
+    await MerchantShopWindow.openForMerchant(this.actor);
   }
 
   async _onOpenTutorAbility(_event: Event, target: HTMLElement): Promise<void> {

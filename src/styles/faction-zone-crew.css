@@ -670,10 +670,77 @@
   }
 
   .crew-zone-tutors,
-  .zone-tutors-block {
+  .zone-tutors-block,
+  .crew-zone-merchants,
+  .zone-merchants-block {
     display: flex;
     flex-direction: column;
     gap: 0.35rem;
+  }
+
+  .crew-armory-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+
+  .crew-armory-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.65rem;
+  }
+
+  .crew-armory-col {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  .crew-armory-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.22rem;
+  }
+
+  .crew-armory-item {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.18rem 0.4rem;
+    background: var(--dj-surface);
+    border: 1px solid var(--dj-border-subtle);
+    border-radius: 3px;
+    min-width: 0;
+
+    .armory-item-name {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 0.84rem;
+      cursor: pointer;
+
+      &:hover {
+        color: var(--dj-link-hover);
+      }
+    }
+
+    .armory-load-badge {
+      flex: 0 0 auto;
+      padding: 0.02rem 0.28rem;
+      border-radius: 2px;
+      border: 1px solid var(--dj-border-subtle);
+      background: var(--dj-surface-alt);
+      color: var(--dj-text-muted);
+      font-family: var(--dj-font-mono);
+      font-size: 0.68rem;
+      font-weight: 700;
+    }
   }
 
   .upgrade-improve-btn {

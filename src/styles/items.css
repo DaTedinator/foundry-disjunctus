@@ -389,6 +389,18 @@
       gap: 0.25rem;
     }
 
+    .gear-cost-input {
+      width: 3.2rem;
+      text-align: center;
+      font-family: var(--dj-font-mono);
+      font-size: 0.85rem;
+      padding: 0.1rem 0.25rem;
+      background: var(--dj-input-bg);
+      border: 1px solid var(--dj-border-subtle);
+      border-radius: 3px;
+      color: var(--dj-text);
+    }
+
     &.small-meta {
       font-family: var(--dj-font-mono);
       font-size: 0.8rem;

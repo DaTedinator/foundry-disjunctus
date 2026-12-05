@@ -189,11 +189,15 @@ async function appendEntryToChangeLog(newEntry: ChangeLogEntry): Promise<void> {
       entries,
     };
     const content = await renderChangeLogHtml(updatedFlag);
-    await lastMsg.update({
-      content,
-      [`flags.${SYSTEM_ID}.changeLog`]: updatedFlag,
-    });
-    return;
+    try {
+      await lastMsg.update({
+        content,
+        [`flags.${SYSTEM_ID}.changeLog`]: updatedFlag,
+      });
+      return;
+    } catch (err) {
+      console.warn("Disjunctus | Could not coalesce change log message; posting new message:", err);
+    }
   }
 
   const freshFlag: ChangeLogFlag = {

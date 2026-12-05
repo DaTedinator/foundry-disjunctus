@@ -28,24 +28,30 @@ import {
   handleGrantContactObserverQuery,
 } from "../src/documents/actor-links.js";
 import { createCategorizedClock, resolveAutoClockFolder } from "../src/documents/clock.js";
-import { applyEventOption, applyEventOptions } from "../src/documents/events.js";
+import { applyEventOption, applyEventOptions, cleanupTriggeringClock } from "../src/documents/events.js";
 import {
   ENSURE_AUTO_SORT_FOLDER_QUERY,
   findExistingFolderPath,
   resolveAutoContactFolder,
 } from "../src/documents/folders.js";
 import {
+  TOGGLE_ZONE_MERCHANT_QUERY,
   TOGGLE_ZONE_TUTOR_QUERY,
   callerOwnsActor,
   dispatchGmQuery,
   getClientCrossActorEditState,
   handleAdvanceClockQuery,
+  handleCreateClockQuery,
   handleEnsureAutoSortFolderQuery,
+  handleGrantCrewAbilityQuery,
+  handleGrantCrewMembersResourceQuery,
   handleSyncFactionRelationQuery,
+  handleToggleZoneMerchantQuery,
   handleToggleZoneTutorQuery,
   handleToggleZoneUpgradeQuery,
   handleUpdateCohortStatusQuery,
   handleUpdateZoneStateQuery,
+  handleUpdateZoneUpgradeQuery,
   requestAdvanceClock,
   warnGmRequired,
 } from "../src/documents/gm-queries.js";
@@ -100,6 +106,17 @@ import {
   resolveFolderSegments,
 } from "../src/logic/folders.js";
 import {
+  classifyGearArmoryCategory,
+  compareGearByLoadAndName,
+  computeShopPurchase,
+  getDefaultGearCost,
+  groupArmoryGear,
+  partitionCharacterGear,
+  partitionShopItems,
+  resolveGearCost,
+} from "../src/logic/gear.js";
+import { planUniversalGearMigration } from "../src/logic/migrations.js";
+import {
   clampRelationStatus,
   collectAvailableTutorUuids,
   computeCrewInfamy,
@@ -109,10 +126,13 @@ import {
   groupShipUpgradesByType,
   groupZoneUpgradesByType,
   removeFactionRelation,
+  removeZoneMerchant,
   removeZoneNpc,
   removeZoneTutor,
+  toggleZoneMerchantUnlocked,
   toggleZoneTutorUnlocked,
   upsertFactionRelation,
+  upsertZoneMerchant,
   upsertZoneNpc,
   upsertZoneTutor,
   wouldCreateParentCycle,
@@ -274,6 +294,7 @@ import { AbilitySheet } from "../src/sheets/items/ability-sheet.js";
 import { ClassSheet } from "../src/sheets/items/class-sheet.js";
 import { GearSheet } from "../src/sheets/items/gear-sheet.js";
 import { HeritageSheet } from "../src/sheets/items/heritage-sheet.js";
+import { MerchantShopWindow } from "../src/sheets/merchant-shop.js";
 import { SkillSheet } from "../src/sheets/items/skill-sheet.js";
 import { UpgradeSheet } from "../src/sheets/items/upgrade-sheet.js";
 import {
@@ -2572,6 +2593,7 @@ test("Phase 6: template PARTS coverage, data-action <-> sheet action wiring, and
     ZoneSheet,
     CrewSheet,
     EventWindow,
+    MerchantShopWindow,
     AbilitySheet,
     ClassSheet,
     GearSheet,
@@ -5821,7 +5843,8 @@ test("TODO fixes batch: NPC slugs, Crew level-ups, Overindulge clearTempted, Act
     o.rewards.some((r) => r.kind === "addAbility" && r.crewAbility),
   );
   assert.ok(crewAbilityCard);
-  assert.equal(crewAbilityCard.subtitle, "Crew Ability");
+  assert.equal(crewAbilityCard.subtitle, "Ability");
+  assert.equal(crewAbilityCard.badge, "Crew Ability");
   assert.equal(/\b(Common|Uncommon|Unusual|Rare|Mythic)\b/i.test(crewAbilityCard.title), false);
   assert.equal(/\b(Common|Uncommon|Unusual|Rare|Mythic)\b/i.test(crewAbilityCard.subtitle ?? ""), false);
 
@@ -6972,4 +6995,538 @@ test("TODO batch: Deep Cuts overindulge, GM-only event routing, linked token nam
   } finally {
     (g.Actor as { create: unknown }).create = prevActorCreate;
   }
+});
+
+test("TODO batch 2: Armory, migrations, shop pricing, Zone Merchants, permissions & Crew level-up polish", async () => {
+  // 1. Gear classification, sorting, Armory grouping, rarity pricing, and shop partitioning
+  assert.equal(classifyGearArmoryCategory(["Tool", "Weapon"]), "weapons");
+  assert.equal(classifyGearArmoryCategory(["armor"]), "armor");
+  assert.equal(classifyGearArmoryCategory(["enabler", "tool"]), "tools");
+  assert.equal(classifyGearArmoryCategory(["consumable"]), "other");
+
+  const armorySample = [
+    { id: "g1", name: "Heavy Blaster", load: 2, itemTags: ["weapon"] },
+    { id: "g2", name: "Blaster Pistol", load: 1, itemTags: ["weapon"] },
+    { id: "g3", name: "Vibroknife", load: 1, itemTags: ["weapon"] },
+    { id: "g4", name: "Thick Robes", load: 1, itemTags: ["armor"] },
+    { id: "g5", name: "Data Slate", load: 1, itemTags: ["tool"] },
+    { id: "g6", name: "Medpac", load: 0, itemTags: [] },
+  ];
+  const armoryGroups = groupArmoryGear(armorySample);
+  assert.deepEqual(armoryGroups.map((g) => g.label), ["Weapons", "Armor", "Tools", "Other"]);
+  assert.deepEqual(
+    armoryGroups[0]?.items.map((i) => i.name),
+    ["Blaster Pistol", "Vibroknife", "Heavy Blaster"],
+  );
+  assert.deepEqual(armoryGroups[3]?.items.map((i) => i.name), ["Medpac"]);
+
+  assert.equal(getDefaultGearCost("universal"), 0);
+  assert.equal(getDefaultGearCost("common"), 1);
+  assert.equal(getDefaultGearCost("uncommon"), 2);
+  assert.equal(getDefaultGearCost("unusual"), 2);
+  assert.equal(getDefaultGearCost("rare"), 4);
+  assert.equal(getDefaultGearCost("special"), 4);
+  assert.equal(resolveGearCost(null, "rare"), 4);
+  assert.equal(resolveGearCost(0, "rare"), 0);
+  assert.equal(resolveGearCost(3, "common"), 3);
+
+  const sortedShop = [
+    { id: "s1", name: "Rare Saber", load: 1, cost: 4 },
+    { id: "s2", name: "Pistol", load: 1, cost: 1 },
+    { id: "s3", name: "Heavy Cannon", load: 2, cost: 4 },
+  ].sort(compareGearByLoadAndName);
+  assert.deepEqual(sortedShop.map((i) => i.id), ["s2", "s1", "s3"]);
+
+  const part2Coin = partitionShopItems(sortedShop, 2);
+  assert.deepEqual(part2Coin.affordable.map((i) => i.id), ["s2"]);
+  assert.deepEqual(part2Coin.unaffordable.map((i) => i.id), ["s1", "s3"]);
+  const partNoBuyer = partitionShopItems(sortedShop, null);
+  assert.equal(partNoBuyer.affordable.length, 0);
+  assert.equal(partNoBuyer.unaffordable.length, 3);
+
+  assert.deepEqual(computeShopPurchase(3, 2), { canAfford: true, nextCoin: 1, coinSpent: 2 });
+  assert.deepEqual(computeShopPurchase(1, 4), { canAfford: false, nextCoin: 1, coinSpent: 0 });
+
+  // 2. Carried Load counts personal gear + carriedArmoryIds from Crew Armory
+  assert.equal(
+    computeCarriedLoad(
+      [{ type: "gear", system: { load: 1, carried: true } }],
+      [
+        { id: "a1", type: "gear", system: { load: 2 } },
+        { id: "a2", type: "gear", system: { load: 1 } },
+      ],
+      ["a1"],
+    ),
+    3,
+  );
+
+  // 3. Universal gear migration moves standard universal items to Crews and preserves fine items
+  const migPlan = planUniversalGearMigration(
+    [
+      { name: "Blaster Pistol", rarity: "universal", data: { name: "Blaster Pistol", type: "gear", system: { rarity: "universal", carried: true } } },
+      { name: "Medpac", rarity: "universal", data: { name: "Medpac", type: "gear", system: { rarity: "universal", carried: false } } },
+    ],
+    [{ id: "c1", name: "Ebon Hawk", gearNames: ["Blaster Pistol"] }],
+    [
+      {
+        id: "pc1",
+        name: "Kael",
+        items: [
+          { id: "i1", type: "gear", name: "Blaster Pistol", rarity: "universal", fine: false },
+          { id: "i2", type: "gear", name: "Blaster Pistol", rarity: "universal", fine: true },
+          { id: "i3", type: "gear", name: "Unique Blade", rarity: "common", fine: false },
+        ],
+      },
+    ],
+  );
+  assert.equal(migPlan.hasChanges, true);
+  assert.equal(migPlan.crewAdditions[0]?.itemsToCreate.length, 1);
+  assert.equal(migPlan.crewAdditions[0]?.itemsToCreate[0]?.name, "Medpac");
+  assert.deepEqual(migPlan.characterRemovals[0]?.itemIdsToDelete, ["i1"]);
+
+  // 4. Zone Merchant helpers + Crew Level-Up card polish
+  let merchList = upsertZoneMerchant([], { uuid: "Actor.m1", id: "m1" });
+  assert.equal(merchList.length, 1);
+  assert.equal(merchList[0]?.unlocked, false);
+  const toggledMerch = toggleZoneMerchantUnlocked(merchList, { uuid: "Actor.m1", id: "m1" });
+  assert.equal(toggledMerch.changed, true);
+  assert.equal(toggledMerch.unlocked, true);
+  assert.equal(removeZoneMerchant(toggledMerch.merchants, { uuid: "Actor.m1", id: "m1" }).length, 0);
+
+  const polishedCrewEv = generateCrewLevelUpEvent(
+    {
+      crewUuid: "Actor.cr1",
+      crewName: "Ravagers",
+      ownedCrewAbilityNames: [],
+      catalogCrewAbilities: [
+        {
+          id: "cab1",
+          uuid: "Item.cab1",
+          name: "Into the Night",
+          category: "Crew",
+          rarity: "common",
+          forcePower: false,
+          crewAbility: true,
+          summary: "<p>Hidden approach</p>",
+          enhancements: [],
+        },
+      ],
+      lockedZoneUpgrades: [
+        { zoneUuid: "Actor.z1", zoneName: "Tatooine", itemId: "u1", itemName: "Cantina Backroom", summary: "Safe meet" },
+      ],
+    },
+    { id: "crew-polish", rng: () => 0.1 },
+  );
+  assert.ok(!String(polishedCrewEv.sourceLabel).startsWith("Common Hand"));
+  assert.ok(!String(polishedCrewEv.sourceLabel).startsWith("Mythic Hand"));
+  const abOpt = polishedCrewEv.options.find((o) =>
+    o.rewards.some((r) => r.kind === "addAbility"),
+  );
+  if (abOpt) {
+    assert.equal(abOpt.subtitle, "Ability");
+    assert.equal(abOpt.badge, "Crew Ability");
+  }
+
+  // 5. GM query handlers: CreateClock, GrantCrewMembersResource, UpdateZoneUpgrade, GrantCrewAbility, ToggleZoneMerchant
+  const g = globalThis as unknown as Record<string, unknown>;
+  const gameObj = g.game as {
+    items: { contents: unknown[] };
+    user: Record<string, unknown>;
+    users: { activeGM: unknown };
+  };
+  const prevUser = { ...gameObj.user };
+  const prevActiveGm = gameObj.users.activeGM;
+  const prevActors = [...mockState.actorStore];
+  const prevItems = [...gameObj.items.contents];
+  const prevActorCreate = (g.Actor as { create: unknown }).create;
+  const prevFromUuid = g.fromUuid;
+
+  try {
+    const pc1 = {
+      id: "pc1",
+      uuid: "Actor.pc1",
+      name: "Vex",
+      type: "character",
+      isOwner: true,
+      ownership: { player1: 3 },
+      system: {
+        crewUuid: "Actor.crew1",
+        coin: 2,
+        stash: 1,
+        clocks: [],
+        levelUp: { xp: 3, level: 1, pendingDraws: 0, triggers: [] },
+      },
+      items: makeMockItems([
+        { id: "cheap1", name: "Glowrod", type: "gear", system: { load: 0, rarity: "common", cost: 0, carried: false } },
+      ]),
+      update: async (payload: Record<string, unknown>) => {
+        for (const [k, v] of Object.entries(payload)) {
+          if (k === "system.coin") (pc1.system as { coin: number }).coin = Number(v);
+          if (k === "system.stash") (pc1.system as { stash: number }).stash = Number(v);
+          if (k === "system.levelUp.xp") pc1.system.levelUp.xp = Number(v);
+          if (k === "system.clocks") (pc1.system as { clocks: string[] }).clocks = v as string[];
+        }
+      },
+      createEmbeddedDocuments: async (_docType: string, docs: Array<Record<string, unknown>>) => {
+        for (const d of docs) {
+          (pc1.items as unknown as { contents: unknown[] }).contents.push({
+            id: `added-${(pc1.items as unknown as { contents: unknown[] }).contents.length}`,
+            ...d,
+          });
+        }
+        return [];
+      },
+      linkClock: async (u: string) => {
+        if (!(pc1.system.clocks as string[]).includes(u)) (pc1.system.clocks as string[]).push(u);
+      },
+    };
+    const pc2 = {
+      id: "pc2",
+      uuid: "Actor.pc2",
+      name: "Kora",
+      type: "character",
+      isOwner: false,
+      ownership: { player2: 3 },
+      system: {
+        crewUuid: "Actor.crew1",
+        coin: 0,
+        stash: 0,
+        clocks: [],
+        levelUp: { xp: 1, level: 1, pendingDraws: 0, triggers: [] },
+      },
+      items: makeMockItems([]),
+      update: async (payload: Record<string, unknown>) => {
+        for (const [k, v] of Object.entries(payload)) {
+          if (k === "system.stash") (pc2.system as { stash: number }).stash = Number(v);
+          if (k === "system.levelUp.xp") pc2.system.levelUp.xp = Number(v);
+        }
+      },
+    };
+    const upgItem = {
+      id: "upg1",
+      name: "Docking Bay",
+      type: "upgrade",
+      system: { scope: "zone", upgradeType: "base", unlocked: false, options: [], selectedOption: -1, improvements: [], enhancements: [] },
+      update: async (payload: Record<string, unknown>) => {
+        if ("system.unlocked" in payload) upgItem.system.unlocked = Boolean(payload["system.unlocked"]);
+      },
+    };
+    const zone1 = {
+      id: "zone1",
+      uuid: "Actor.zone1",
+      name: "Corellia",
+      type: "zone",
+      isOwner: false,
+      ownership: { gm1: 3, default: 2 },
+      system: {
+        tutors: [],
+        merchants: [{ actorUuid: "Actor.merch1", unlocked: false }],
+      },
+      items: makeMockItems([upgItem]),
+      update: async (payload: Record<string, unknown>) => {
+        if ("system.merchants" in payload) {
+          zone1.system.merchants = payload["system.merchants"] as typeof zone1.system.merchants;
+        }
+      },
+    };
+    const merch1 = {
+      id: "merch1",
+      uuid: "Actor.merch1",
+      name: "Slicer Pete",
+      type: "npc",
+      img: "merch.webp",
+      isOwner: false,
+      ownership: { gm1: 3, default: 0 },
+      system: { slug: "Fence", isMerchant: true },
+      items: makeMockItems([
+        {
+          id: "w1",
+          name: "Dataspike",
+          type: "gear",
+          system: { load: 1, fine: false, rarity: "common", cost: 2, summary: "<p>Hack</p>" },
+          toObject: () => ({ name: "Dataspike", type: "gear", system: { load: 1, fine: false, rarity: "common", cost: 2, summary: "<p>Hack</p>" } }),
+        },
+        {
+          id: "w2",
+          name: "Beskar Cuirass",
+          type: "gear",
+          system: { load: 2, fine: true, rarity: "rare", cost: null, summary: "<p>Armor</p>" },
+          toObject: () => ({ name: "Beskar Cuirass", type: "gear", system: { load: 2, fine: true, rarity: "rare", cost: null, summary: "<p>Armor</p>" } }),
+        },
+      ]),
+      update: async (payload: Record<string, unknown>) => {
+        if ("ownership.default" in payload) merch1.ownership.default = Number(payload["ownership.default"]);
+      },
+    };
+    const crew1 = {
+      id: "crew1",
+      uuid: "Actor.crew1",
+      name: "Starlight",
+      type: "crew",
+      isOwner: true,
+      ownership: { player1: 3 },
+      system: { zones: ["Actor.zone1"], clocks: [] },
+      items: makeMockItems([]),
+      createEmbeddedDocuments: async (_docType: string, docs: Array<Record<string, unknown>>) => {
+        for (const d of docs) {
+          (crew1.items as unknown as { contents: unknown[] }).contents.push({
+            id: `ca-${(crew1.items as unknown as { contents: unknown[] }).contents.length}`,
+            ...d,
+          });
+        }
+        return [];
+      },
+    };
+    const crewAbWorld = {
+      id: "cabW",
+      uuid: "Item.cabW",
+      name: "Pack Rats",
+      type: "ability",
+      system: { crewAbility: true, category: "Crew", rarity: "common", summary: "" },
+      toObject: () => ({ name: "Pack Rats", type: "ability", system: { crewAbility: true, category: "Crew", rarity: "common", summary: "" } }),
+    };
+
+    mockState.actorStore.push(pc1 as never, pc2 as never, zone1 as never, merch1 as never, crew1 as never);
+    gameObj.items.contents.push(crewAbWorld);
+    g.fromUuid = async (uuid: string) =>
+      mockState.actorStore.find((a) => a.uuid === uuid) ??
+      (gameObj.items.contents as Array<{ uuid?: string }>).find((i) => i.uuid === uuid) ??
+      null;
+    (g.Actor as { create: unknown }).create = async (data: Record<string, unknown>) => {
+      const created = {
+        id: "clkCreated",
+        uuid: "Actor.clkCreated",
+        name: String(data.name ?? "Clock"),
+        type: "clock",
+        system: data.system ?? {},
+        ownership: data.ownership ?? {},
+      };
+      mockState.actorStore.push(created as never);
+      return created;
+    };
+
+    Object.assign(gameObj.user, { id: "gm1", isGM: true, isActiveGM: true });
+    const createdClockUuid = await handleCreateClockQuery(
+      { ownerUuid: "Actor.pc1", category: "project", name: "Decode Holocron", bypassPlayerRestriction: true },
+      { user: { id: "player1", isGM: false } },
+    );
+    assert.equal(createdClockUuid, "Actor.clkCreated");
+
+    const grantedCount = await handleGrantCrewMembersResourceQuery(
+      { crewUuid: "Actor.crew1", field: "xp", amount: 2 },
+      { user: { id: "player1", isGM: false } },
+    );
+    assert.equal(grantedCount, 2);
+    assert.equal(pc1.system.levelUp.xp, 5);
+    assert.equal(pc2.system.levelUp.xp, 3);
+
+    const upgOk = await handleUpdateZoneUpgradeQuery(
+      { crewUuid: "Actor.crew1", zoneUuid: "Actor.zone1", mode: "unlock", itemId: "upg1" },
+      { user: { id: "player1", isGM: false } },
+    );
+    assert.equal(upgOk, true);
+    assert.equal(upgItem.system.unlocked, true);
+
+    const abOk = await handleGrantCrewAbilityQuery(
+      { characterUuid: "Actor.pc1", crewUuid: "Actor.crew1", itemUuid: "Item.cabW", itemName: "Pack Rats" },
+      { user: { id: "player1", isGM: false } },
+    );
+    assert.equal(abOk, true);
+    assert.equal(crew1.items.contents.length, 1);
+
+    const merchToggleOk = await handleToggleZoneMerchantQuery(
+      { crewUuid: "Actor.crew1", zoneUuid: "Actor.zone1", merchantUuid: "Actor.merch1" },
+      { user: { id: "player1", isGM: false } },
+    );
+    assert.equal(merchToggleOk, true);
+    assert.equal(zone1.system.merchants[0]?.unlocked, true);
+    assert.equal(merch1.ownership.default, 2);
+
+    // 6. cleanupTriggeringClock sends DELETE_TRIGGERING_CLOCK_QUERY before local unlink
+    const unownedClk = {
+      id: "clkDel",
+      uuid: "Actor.clkDel",
+      name: "Temp Study",
+      type: "clock",
+      isOwner: false,
+      items: makeMockItems([]),
+      system: { value: 4, max: 4 },
+    };
+    pc1.system.clocks = ["Actor.clkDel"];
+    mockState.actorStore.push(unownedClk as never);
+    let sawClockStillLinkedWhenQueryRan = false;
+    gameObj.user = { id: "player1", isGM: false, isActiveGM: false, character: pc1 as never };
+    gameObj.users = {
+      activeGM: {
+        id: "gm1",
+        query: async (_qName: string, _payload: Record<string, unknown>) => {
+          sawClockStillLinkedWhenQueryRan = (pc1.system.clocks as string[]).includes("Actor.clkDel");
+          return true;
+        },
+      },
+    };
+    await cleanupTriggeringClock("Actor.clkDel", pc1 as unknown as DisjunctusActor);
+    assert.equal(sawClockStillLinkedWhenQueryRan, true);
+
+    // 7. MerchantShopWindow prepares affordable vs Unaffordable Items & completes purchase
+    const shopWin = new MerchantShopWindow({ merchant: merch1 as unknown as Actor });
+    const ctx = await shopWin._prepareContext({});
+    assert.equal(ctx.hasBuyer, true);
+    assert.equal(ctx.buyerCoin, 2);
+    assert.equal((ctx.affordableItems as Array<{ id: string }>).map((x) => x.id).join(","), "w1");
+    assert.equal((ctx.unaffordableItems as Array<{ id: string }>).map((x) => x.id).join(","), "w2");
+
+    await shopWin._onBuyItem(new Event("click"), {
+      closest: () => ({ dataset: { shopItemId: "w1" } }),
+    } as unknown as HTMLElement);
+    assert.equal(pc1.system.coin, 0);
+    assert.equal(pc1.items.contents.some((i) => i.name === "Dataspike"), true);
+
+    // Without assigned character, all items appear in Unaffordable Items
+    gameObj.user.character = null;
+    const noBuyerCtx = await shopWin._prepareContext({});
+    assert.equal(noBuyerCtx.hasBuyer, false);
+    assert.equal((noBuyerCtx.affordableItems as unknown[]).length, 0);
+    assert.equal((noBuyerCtx.unaffordableItems as unknown[]).length, 2);
+  } finally {
+    gameObj.user = prevUser;
+    gameObj.users.activeGM = prevActiveGm;
+    mockState.actorStore.length = 0;
+    mockState.actorStore.push(...prevActors);
+    gameObj.items.contents.length = 0;
+    gameObj.items.contents.push(...prevItems);
+    (g.Actor as { create: unknown }).create = prevActorCreate;
+    g.fromUuid = prevFromUuid;
+  }
+});
+
+test("character gear ordering: crew armory items first, personal items in highlighted section", async () => {
+  const armoryIn = [
+    { name: "Sniper Rifle", load: 2 },
+    { name: "Blaster Pistol", load: 1 },
+    { name: "Comlink", load: 0 },
+  ];
+  const personalIn = [
+    { name: "Heavy Repeater", load: 2 },
+    { name: "Ascension Gun", load: 1 },
+    { name: "Antitoxin", load: 0 },
+  ];
+  const armoryCopy = [...armoryIn];
+  const personalCopy = [...personalIn];
+
+  const partitioned = partitionCharacterGear(armoryIn, personalIn);
+  assert.deepEqual(armoryIn, armoryCopy);
+  assert.deepEqual(personalIn, personalCopy);
+  assert.deepEqual(
+    partitioned.discreetArmory.map((g) => g.name),
+    ["Comlink", "Blaster Pistol"],
+  );
+  assert.deepEqual(
+    partitioned.discreetPersonal.map((g) => g.name),
+    ["Antitoxin", "Ascension Gun"],
+  );
+  assert.deepEqual(
+    partitioned.discreet.map((g) => g.name),
+    ["Comlink", "Blaster Pistol", "Antitoxin", "Ascension Gun"],
+  );
+  assert.deepEqual(
+    partitioned.conspicuousArmory.map((g) => g.name),
+    ["Sniper Rifle"],
+  );
+  assert.deepEqual(
+    partitioned.conspicuousPersonal.map((g) => g.name),
+    ["Heavy Repeater"],
+  );
+  assert.deepEqual(
+    partitioned.conspicuous.map((g) => g.name),
+    ["Sniper Rifle", "Heavy Repeater"],
+  );
+
+  const g = globalThis as unknown as { fromUuid: (uuid: string) => Promise<unknown> };
+  const prevFromUuid = g.fromUuid;
+  const prevActors = [...mockState.actorStore];
+
+  const crewGearActor = {
+    id: "crewGear1",
+    uuid: "Actor.crewGear1",
+    name: "Mynocks",
+    type: "crew",
+    isOwner: true,
+    items: makeMockItems([
+      { id: "ag1", name: "Blaster Pistol", type: "gear", system: { load: 1, summary: "" } },
+      { id: "ag2", name: "Heavy Blaster", type: "gear", system: { load: 2, summary: "" } },
+    ]),
+    system: { zones: [], activeZoneUuid: "" },
+  };
+  const pcGearActor = {
+    id: "pcGear1",
+    uuid: "Actor.pcGear1",
+    name: "Talen",
+    type: "character",
+    isOwner: true,
+    derived: null,
+    items: makeMockItems([
+      { id: "pg1", name: "Ascension Gun", type: "gear", system: { load: 1, carried: true, summary: "" } },
+      { id: "pg2", name: "Aurek Carbine", type: "gear", system: { load: 2, carried: false, summary: "" } },
+    ]),
+    system: {
+      crewUuid: "Actor.crewGear1",
+      trauma: { max: 4, conditions: [] },
+      stress: { value: 0, max: 6 },
+      harm: { entries: [], healingValue: 0 },
+      armor: { entries: [] },
+      load: { selected: "discreet", discreetMax: 4, conspicuousMax: 6, carriedArmoryIds: ["ag1"] },
+      attributes: {
+        insight: { labelMode: "standard", customLabel: "", bonus: 0, actions: {} },
+        prowess: { labelMode: "standard", customLabel: "", bonus: 0, actions: {} },
+        resolve: { labelMode: "standard", customLabel: "", bonus: 0, actions: {} },
+      },
+      downtime: { actionsTaken: 0, spendCoin: false },
+      levelUp: { level: 1, xp: 0, pendingDraws: 0, triggers: [] },
+    },
+  };
+
+  mockState.actorStore.push(crewGearActor as never, pcGearActor as never);
+  g.fromUuid = async (uuid: string) => mockState.actorStore.find((a) => a.uuid === uuid) ?? null;
+
+  try {
+    const sheet = new CharacterSheet({ document: pcGearActor });
+    const ctx = await sheet._prepareContext({});
+    assert.deepEqual(
+      (ctx.discreetArmoryGear as Array<{ name: string }>).map((x) => x.name),
+      ["Blaster Pistol"],
+    );
+    assert.deepEqual(
+      (ctx.discreetPersonalGear as Array<{ name: string }>).map((x) => x.name),
+      ["Ascension Gun"],
+    );
+    assert.deepEqual(
+      (ctx.discreetGear as Array<{ name: string }>).map((x) => x.name),
+      ["Blaster Pistol", "Ascension Gun"],
+    );
+    assert.deepEqual(
+      (ctx.conspicuousArmoryGear as Array<{ name: string }>).map((x) => x.name),
+      ["Heavy Blaster"],
+    );
+    assert.deepEqual(
+      (ctx.conspicuousPersonalGear as Array<{ name: string }>).map((x) => x.name),
+      ["Aurek Carbine"],
+    );
+    assert.deepEqual(
+      (ctx.conspicuousGear as Array<{ name: string }>).map((x) => x.name),
+      ["Heavy Blaster", "Aurek Carbine"],
+    );
+  } finally {
+    mockState.actorStore.length = 0;
+    mockState.actorStore.push(...prevActors);
+    g.fromUuid = prevFromUuid;
+  }
+
+  const mainHbs = fs.readFileSync(path.resolve("disjunctus/templates/character/main.hbs"), "utf8");
+  assert.equal(mainHbs.includes("gear-personal-section"), true);
+  assert.equal(mainHbs.includes("gear-row {{#if this.isPersonal}}gear-personal"), false);
+
+  const charCss = fs.readFileSync(path.resolve("src/styles/character.css"), "utf8");
+  assert.equal(charCss.includes("&.gear-personal-section"), true);
+  assert.equal(charCss.includes("&.gear-personal {"), false);
 });

@@ -71,6 +71,24 @@
           <option value="mythic" {{#if (eq system.rarity "mythic")}}selected{{/if}}>Mythic</option>
         </select>
       </label>
+      <label class="inline-meta">Cost
+        {{#if editable}}
+          <input
+            type="number"
+            class="gear-cost-input"
+            name="system.cost"
+            data-dtype="Number"
+            value="{{costInputValue}}"
+            min="0"
+            step="1"
+            placeholder="{{defaultCost}}"
+            title="Coin cost (leave blank for rarity default: {{defaultCost}})"
+          />
+          <span class="muted">Coin</span>
+        {{else}}
+          <span>{{effectiveCost}} Coin</span>
+        {{/if}}
+      </label>
       {{#if (or editable system.itemTags.length)}}
         <div class="tags-block">
           <div class="tags-row">

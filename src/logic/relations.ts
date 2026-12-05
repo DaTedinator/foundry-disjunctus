@@ -29,12 +29,22 @@ export interface ZoneNpcEntry {
 }
 
 /**
- * Zone Tutor association entry stored on `ZoneData.system.tutors`.
+ * Shared unlockable Zone NPC entry (`tutors` / `merchants`) stored on `ZoneData`.
  */
-export interface ZoneTutorEntry {
+export interface ZoneUnlockableNpcEntry {
   readonly actorUuid: string;
   readonly unlocked: boolean;
 }
+
+/**
+ * Zone Tutor association entry stored on `ZoneData.system.tutors`.
+ */
+export type ZoneTutorEntry = ZoneUnlockableNpcEntry;
+
+/**
+ * Zone Merchant association entry stored on `ZoneData.system.merchants`.
+ */
+export type ZoneMerchantEntry = ZoneUnlockableNpcEntry;
 
 /**
  * Grouped Zone Upgrade display bucket keyed by `ZoneUpgradeType`.
@@ -350,9 +360,9 @@ export function computeZoneHeatUpdate(
   return { heat, known };
 }
 
-function normalizeZoneTutors(rawList: unknown): ZoneTutorEntry[] {
+function normalizeZoneUnlockables(rawList: unknown): ZoneUnlockableNpcEntry[] {
   if (!Array.isArray(rawList)) return [];
-  const entries: ZoneTutorEntry[] = [];
+  const entries: ZoneUnlockableNpcEntry[] = [];
   for (const entry of rawList) {
     if (typeof entry !== "object" || entry === null) continue;
     const rec = entry as { actorUuid?: unknown; unlocked?: unknown };
@@ -365,6 +375,43 @@ function normalizeZoneTutors(rawList: unknown): ZoneTutorEntry[] {
     });
   }
   return entries;
+}
+
+function upsertZoneUnlockable(
+  list: unknown,
+  targetRef: { readonly uuid: string; readonly id: string },
+  unlocked = false,
+): ZoneUnlockableNpcEntry[] {
+  const normalized = normalizeZoneUnlockables(list);
+  if (normalized.some((t) => matchesActorRef(t.actorUuid, targetRef))) {
+    return normalized;
+  }
+  return [...normalized, { actorUuid: targetRef.uuid, unlocked }];
+}
+
+function removeZoneUnlockable(
+  list: unknown,
+  targetRef: { readonly uuid: string; readonly id: string },
+): ZoneUnlockableNpcEntry[] {
+  return normalizeZoneUnlockables(list).filter((t) => !matchesActorRef(t.actorUuid, targetRef));
+}
+
+function toggleZoneUnlockable(
+  list: unknown,
+  targetRef: { readonly uuid: string; readonly id: string },
+): { readonly entries: ZoneUnlockableNpcEntry[]; readonly changed: boolean; readonly unlocked: boolean } {
+  const normalized = normalizeZoneUnlockables(list);
+  const idx = normalized.findIndex((t) => matchesActorRef(t.actorUuid, targetRef));
+  if (idx === -1) {
+    return { entries: normalized, changed: false, unlocked: false };
+  }
+  const current = normalized[idx];
+  const nextUnlocked = !(current?.unlocked === true);
+  return {
+    entries: normalized.map((t, i) => (i === idx ? { ...t, unlocked: nextUnlocked } : t)),
+    changed: true,
+    unlocked: nextUnlocked,
+  };
 }
 
 /**
@@ -381,11 +428,7 @@ export function upsertZoneTutor(
   targetRef: { readonly uuid: string; readonly id: string },
   unlocked = false,
 ): ZoneTutorEntry[] {
-  const normalized = normalizeZoneTutors(tutors);
-  if (normalized.some((t) => matchesActorRef(t.actorUuid, targetRef))) {
-    return normalized;
-  }
-  return [...normalized, { actorUuid: targetRef.uuid, unlocked }];
+  return upsertZoneUnlockable(tutors, targetRef, unlocked);
 }
 
 /**
@@ -399,7 +442,7 @@ export function removeZoneTutor(
   tutors: unknown,
   targetRef: { readonly uuid: string; readonly id: string },
 ): ZoneTutorEntry[] {
-  return normalizeZoneTutors(tutors).filter((t) => !matchesActorRef(t.actorUuid, targetRef));
+  return removeZoneUnlockable(tutors, targetRef);
 }
 
 /**
@@ -413,18 +456,54 @@ export function toggleZoneTutorUnlocked(
   tutors: unknown,
   targetRef: { readonly uuid: string; readonly id: string },
 ): { readonly tutors: ZoneTutorEntry[]; readonly changed: boolean; readonly unlocked: boolean } {
-  const normalized = normalizeZoneTutors(tutors);
-  const idx = normalized.findIndex((t) => matchesActorRef(t.actorUuid, targetRef));
-  if (idx === -1) {
-    return { tutors: normalized, changed: false, unlocked: false };
-  }
-  const current = normalized[idx];
-  const nextUnlocked = !(current?.unlocked === true);
-  return {
-    tutors: normalized.map((t, i) => (i === idx ? { ...t, unlocked: nextUnlocked } : t)),
-    changed: true,
-    unlocked: nextUnlocked,
-  };
+  const res = toggleZoneUnlockable(tutors, targetRef);
+  return { tutors: res.entries, changed: res.changed, unlocked: res.unlocked };
+}
+
+/**
+ * Immutably add an NPC Merchant association to `ZoneData.merchants` (idempotent; preserves
+ * existing `unlocked` state if already linked).
+ *
+ * @param merchants - Existing `system.merchants` array.
+ * @param targetRef - Target Merchant NPC `uuid` and `id`.
+ * @param unlocked - Initial unlocked state when inserting a new Merchant (default `false`).
+ * @returns New `ZoneMerchantEntry[]` array.
+ */
+export function upsertZoneMerchant(
+  merchants: unknown,
+  targetRef: { readonly uuid: string; readonly id: string },
+  unlocked = false,
+): ZoneMerchantEntry[] {
+  return upsertZoneUnlockable(merchants, targetRef, unlocked);
+}
+
+/**
+ * Immutably remove a Merchant entry matching `targetRef` from `ZoneData.merchants`.
+ *
+ * @param merchants - Existing `system.merchants` array.
+ * @param targetRef - Target Merchant NPC `uuid` and `id`.
+ * @returns Filtered `ZoneMerchantEntry[]` array.
+ */
+export function removeZoneMerchant(
+  merchants: unknown,
+  targetRef: { readonly uuid: string; readonly id: string },
+): ZoneMerchantEntry[] {
+  return removeZoneUnlockable(merchants, targetRef);
+}
+
+/**
+ * Immutably toggle a Merchant's `unlocked` state in `ZoneData.merchants`.
+ *
+ * @param merchants - Existing `system.merchants` array.
+ * @param targetRef - Target Merchant NPC `uuid` and `id`.
+ * @returns Updated `merchants` array, whether a match changed, and resulting `unlocked` value.
+ */
+export function toggleZoneMerchantUnlocked(
+  merchants: unknown,
+  targetRef: { readonly uuid: string; readonly id: string },
+): { readonly merchants: ZoneMerchantEntry[]; readonly changed: boolean; readonly unlocked: boolean } {
+  const res = toggleZoneUnlockable(merchants, targetRef);
+  return { merchants: res.entries, changed: res.changed, unlocked: res.unlocked };
 }
 
 /**

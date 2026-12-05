@@ -39,8 +39,10 @@ import type {
 } from "../logic/attributes.js";
 import type {
   FactionRelationEntry,
+  ZoneMerchantEntry,
   ZoneNpcEntry,
   ZoneTutorEntry,
+  ZoneUnlockableNpcEntry,
 } from "../logic/relations.js";
 import type {
   EnhancementEntry,
@@ -94,8 +96,10 @@ export type {
   UpgradeOption,
   UpgradeScope,
   UpgradeType,
+  ZoneMerchantEntry,
   ZoneNpcEntry,
   ZoneTutorEntry,
+  ZoneUnlockableNpcEntry,
   ZoneUpgradeType,
 };
 
@@ -196,6 +200,7 @@ export interface LoadState {
   readonly selected: "" | LoadType;
   readonly discreetMax: number;
   readonly conspicuousMax: number;
+  readonly carriedArmoryIds: readonly string[];
 }
 
 /**
@@ -309,6 +314,7 @@ export interface NpcSystem {
   readonly showClocks: boolean;
   readonly isCohort: boolean;
   readonly isTutor: boolean;
+  readonly isMerchant: boolean;
   readonly tutorAbilities: readonly string[];
   readonly tutorActions: readonly string[];
   readonly cohortKind: CohortKind;
@@ -365,6 +371,7 @@ export interface ZoneSystem {
   readonly factions: readonly string[];
   readonly npcs: readonly ZoneNpcEntry[];
   readonly tutors: readonly ZoneTutorEntry[];
+  readonly merchants: readonly ZoneMerchantEntry[];
   readonly clocks: readonly string[];
   readonly autoSortClocks: boolean;
   readonly description: string;
@@ -446,6 +453,7 @@ export interface GearSystem {
   readonly dependsOn: string;
   readonly itemTags: readonly string[];
   readonly rarity: Rarity;
+  readonly cost: number | null;
   readonly carried: boolean;
 }
 
@@ -825,6 +833,7 @@ export function getCharacterSystem(actor: SystemCarrier | null | undefined): Cha
       selected: selectedLoad,
       discreetMax: asInt(rawLoad.discreetMax, 0, undefined, 4),
       conspicuousMax: asInt(rawLoad.conspicuousMax, 0, undefined, 6),
+      carriedArmoryIds: asStringList(rawLoad.carriedArmoryIds),
     },
     clocks: asStringList(sys.clocks),
     contacts: normalizeContactList(sys.contacts),
@@ -858,6 +867,7 @@ export function getNpcSystem(actor: SystemCarrier | null | undefined): NpcSystem
     showClocks: asBool(sys.showClocks, true),
     isCohort: sys.isCohort === true,
     isTutor: sys.isTutor === true,
+    isMerchant: sys.isMerchant === true,
     tutorAbilities: asStringList(sys.tutorAbilities, true),
     tutorActions: asStringList(sys.tutorActions, true),
     cohortKind: sys.cohortKind === "expert" ? "expert" : "gang",
@@ -916,6 +926,17 @@ export function getFactionSystem(actor: SystemCarrier | null | undefined): Facti
   };
 }
 
+function normalizeZoneUnlockableList(rawList: unknown): ZoneUnlockableNpcEntry[] {
+  if (!Array.isArray(rawList)) return [];
+  return rawList
+    .filter((e): e is Record<string, unknown> => isRecord(e))
+    .map((e) => ({
+      actorUuid: asString(e.actorUuid).trim(),
+      unlocked: e.unlocked === true,
+    }))
+    .filter((e) => e.actorUuid.length > 0);
+}
+
 /**
  * Extract a strongly typed `ZoneSystem` view from a `zone` Actor.
  *
@@ -933,15 +954,6 @@ export function getZoneSystem(actor: SystemCarrier | null | undefined): ZoneSyst
         }))
         .filter((e) => e.actorUuid.length > 0)
     : [];
-  const tutors: ZoneTutorEntry[] = Array.isArray(sys.tutors)
-    ? sys.tutors
-        .filter((e): e is Record<string, unknown> => isRecord(e))
-        .map((e) => ({
-          actorUuid: asString(e.actorUuid).trim(),
-          unlocked: e.unlocked === true,
-        }))
-        .filter((e) => e.actorUuid.length > 0)
-    : [];
   return {
     slug: asString(sys.slug),
     location: asString(sys.location),
@@ -951,7 +963,8 @@ export function getZoneSystem(actor: SystemCarrier | null | undefined): ZoneSyst
     pointOfContactUuid: asString(sys.pointOfContactUuid),
     factions: asStringList(sys.factions),
     npcs,
-    tutors,
+    tutors: normalizeZoneUnlockableList(sys.tutors),
+    merchants: normalizeZoneUnlockableList(sys.merchants),
     clocks: asStringList(sys.clocks),
     autoSortClocks: sys.autoSortClocks === true,
     description: asString(sys.description),
@@ -1126,6 +1139,10 @@ export function getAbilitySystem(item: SystemCarrier | null | undefined): Abilit
  */
 export function getGearSystem(item: SystemCarrier | null | undefined): GearSystem {
   const sys = readRawSystem(item);
+  let cost: number | null = null;
+  if (typeof sys.cost === "number" && Number.isFinite(sys.cost) && sys.cost >= 0) {
+    cost = Math.trunc(sys.cost);
+  }
   return {
     fine: sys.fine === true,
     load: Math.max(0, asNumber(sys.load, 0)),
@@ -1134,6 +1151,7 @@ export function getGearSystem(item: SystemCarrier | null | undefined): GearSyste
     dependsOn: asString(sys.dependsOn),
     itemTags: asStringList(sys.itemTags, true),
     rarity: normalizeChoice(sys.rarity, RARITIES, "common"),
+    cost,
     carried: sys.carried === true,
   };
 }

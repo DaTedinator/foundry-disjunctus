@@ -1,6 +1,6 @@
 import { CLOCK_CATEGORY_META, matchesActorRef } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
-import { advanceWorldClock } from "../documents/clock.js";
+import { requestAdvanceClock } from "../documents/gm-queries.js";
 import { CLOCK_STYLE_CONFIG, toClockViewData } from "../logic/clocks.js";
 import { describeEventReward } from "../logic/events.js";
 import { transformClockSubmitData } from "../logic/sheet-submit.js";
@@ -109,10 +109,10 @@ export class ClockSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
     const visuals = this.element.querySelector<HTMLElement>(".clock-visuals");
     if (visuals) {
-      visuals.addEventListener("click", () => void advanceWorldClock(this.actor, 1));
+      visuals.addEventListener("click", () => void requestAdvanceClock(this.actor, 1));
       visuals.addEventListener("contextmenu", (ev) => {
         ev.preventDefault();
-        void advanceWorldClock(this.actor, -1);
+        void requestAdvanceClock(this.actor, -1);
       });
     }
   }

@@ -441,10 +441,22 @@ export function transformItemSubmitData(
     }
   }
 
-  if (item.type === "gear" && sys.load !== undefined) {
-    const parsedLoad = Number(sys.load);
-    sys.load = Number.isFinite(parsedLoad) ? parsedLoad : 1;
-    touchedSystem = true;
+  if (item.type === "gear") {
+    if (sys.load !== undefined) {
+      const parsedLoad = Number(sys.load);
+      sys.load = Number.isFinite(parsedLoad) ? parsedLoad : 1;
+      touchedSystem = true;
+    }
+    if ("cost" in sys) {
+      const rawCost = sys.cost;
+      if (rawCost === "" || rawCost === null || rawCost === undefined) {
+        sys.cost = null;
+      } else {
+        const parsedCost = Number(rawCost);
+        sys.cost = Number.isFinite(parsedCost) && parsedCost >= 0 ? Math.trunc(parsedCost) : null;
+      }
+      touchedSystem = true;
+    }
   }
 
   if (item.type === "ability") {

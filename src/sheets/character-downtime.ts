@@ -8,9 +8,14 @@ import {
 } from "../documents/events.js";
 import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
 import { getWorldNumberSetting } from "../logging/settings.js";
-import { computeAdvancementXp, computeIndulgeVice } from "../logic/downtime.js";
+import {
+  computeAdvancementXp,
+  computeIndulgeVice,
+  resolveCharacterXpTriggers,
+  resolveCrewXpTriggers,
+} from "../logic/downtime.js";
 import { escapeHtml } from "../logic/text.js";
-import { getAdvancementSystem, getCharacterSystem } from "../types/system.js";
+import { getAdvancementSystem, getCharacterSystem, getClassSystem } from "../types/system.js";
 import {
   consumeDowntimeAction,
   openRecoverDialog,
@@ -234,7 +239,17 @@ export async function handleRemoveXpEvent(
   triggerIdx: number,
   eventIdx: number,
 ): Promise<void> {
-  const { triggers } = getAdvancementSystem(actor);
+  const rawTriggers = getAdvancementSystem(actor).triggers;
+  const triggers =
+    actor.type === "crew"
+      ? resolveCrewXpTriggers(rawTriggers)
+      : resolveCharacterXpTriggers(
+          rawTriggers,
+          (() => {
+            const cls = actor.items.contents.find((i) => i.type === "class");
+            return cls ? getClassSystem(cls).nature : [];
+          })(),
+        );
   const targetTrigger = triggers[triggerIdx];
   if (!targetTrigger) return;
   const nextEvents = removeArrayEntry(targetTrigger.events, eventIdx);

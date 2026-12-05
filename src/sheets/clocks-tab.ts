@@ -1,4 +1,5 @@
-import { advanceWorldClock, createCategorizedClock } from "../documents/clock.js";
+import { createCategorizedClock } from "../documents/clock.js";
+import { requestAdvanceClock } from "../documents/gm-queries.js";
 import { getWorldBooleanSetting } from "../logging/settings.js";
 import { CLOCK_STYLE_CONFIG, toClockViewData } from "../logic/clocks.js";
 import { attachCreateContextCapture, filterDirectoryFolders } from "./tabbed-directory.js";
@@ -137,13 +138,13 @@ export class ClocksSidebarTab extends foundry.applications.sidebar.tabs.ActorDir
     container.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
-      void advanceWorldClock(actor, 1);
+      void requestAdvanceClock(actor, 1);
     });
 
     container.addEventListener("contextmenu", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
-      void advanceWorldClock(actor, -1);
+      void requestAdvanceClock(actor, -1);
     });
 
     return { element: container, isTrack: view.isTrack };

@@ -5,9 +5,18 @@ import {
   type FlashbackTierKey,
 } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
-import { advanceWorldClock, createCategorizedClock } from "../documents/clock.js";
+import { createCategorizedClock } from "../documents/clock.js";
+import {
+  getClientCrossActorEditState,
+  requestAdvanceClock,
+  warnGmRequired,
+} from "../documents/gm-queries.js";
 import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
-import type { ClockViewData } from "../logic/clocks.js";
+import { getWorldBooleanSetting } from "../logging/settings.js";
+import {
+  advanceClockValue,
+  type ClockViewData,
+} from "../logic/clocks.js";
 import {
   applyRecoveryOutcome,
   computeAdjustedXp,
@@ -19,7 +28,12 @@ import {
 } from "../logic/downtime.js";
 import { computeStressChange } from "../logic/stress.js";
 import { escapeHtml } from "../logic/text.js";
-import { getAdvancementSystem, getCharacterSystem, getClassSystem } from "../types/system.js";
+import {
+  getAdvancementSystem,
+  getCharacterSystem,
+  getClassSystem,
+  getClockSystem,
+} from "../types/system.js";
 
 /**
  * Consume one Downtime action slot or spend 1 Coin (2 Stash fallback) when
@@ -352,14 +366,39 @@ export async function openWorkProjectDialog(
 
   if (!result || typeof result === "string") return;
 
-  if (!(await consumeDowntimeAction(actor))) return;
-
+  const ticksToAdd = computeWorkProjectTicks(result.statPips, result.bonus);
   let clockDoc: Actor | undefined | null = null;
   if (result.clockUuid === "__new__") {
-    clockDoc = await createCategorizedClock("project", actor, result.newName);
+    if (game.user?.isGM !== true && getWorldBooleanSetting("restrictPlayerClocks")) {
+      ui.notifications.warn("Only the GM can create new Clocks.");
+      return;
+    }
+    const canCreateActor =
+      game.user?.isGM === true ||
+      (typeof game.user?.hasPermission === "function"
+        ? game.user.hasPermission("ACTOR_CREATE")
+        : true);
+    if (!canCreateActor && getClientCrossActorEditState({ isOwner: false }) === "gm-offline") {
+      warnGmRequired();
+      return;
+    }
   } else {
     const doc = await fromUuid(result.clockUuid);
     clockDoc = doc?.type === "clock" ? (doc as Actor) : null;
+    if (!clockDoc) {
+      ui.notifications.warn("Could not resolve Project clock.");
+      return;
+    }
+    if (ticksToAdd > 0 && getClientCrossActorEditState(clockDoc) === "gm-offline") {
+      warnGmRequired();
+      return;
+    }
+  }
+
+  if (!(await consumeDowntimeAction(actor))) return;
+
+  if (result.clockUuid === "__new__") {
+    clockDoc = await createCategorizedClock("project", actor, result.newName);
   }
 
   if (!clockDoc) {
@@ -367,12 +406,21 @@ export async function openWorkProjectDialog(
     return;
   }
 
-  const ticksToAdd = computeWorkProjectTicks(result.statPips, result.bonus);
-  const beforeVal = typeof clockDoc.system.value === "number" ? clockDoc.system.value : 0;
+  const clkSys = getClockSystem(clockDoc);
+  const beforeVal = clkSys.value;
   if (ticksToAdd > 0) {
-    await advanceWorldClock(clockDoc, ticksToAdd);
+    const ok = await requestAdvanceClock(clockDoc, ticksToAdd);
+    if (!ok) return;
   }
-  const afterVal = typeof clockDoc.system.value === "number" ? clockDoc.system.value : beforeVal;
+  const expectedAfter = advanceClockValue(
+    { value: beforeVal, max: clkSys.max, count: clkSys.count },
+    ticksToAdd,
+  );
+  const syncedVal = getClockSystem(clockDoc).value;
+  const afterVal =
+    ticksToAdd > 0 && syncedVal === beforeVal && expectedAfter !== beforeVal
+      ? expectedAfter
+      : syncedVal;
 
   await recordLogNote(
     "downtime",

@@ -653,6 +653,17 @@
     list-style: none;
     padding: 0;
     margin: 0;
+
+    &.gear-personal-section {
+      background: var(--dj-personal-gear-bg);
+      box-shadow: 0 0 6px var(--dj-personal-gear-glow);
+      border-radius: 4px;
+      padding: 0.2rem 0;
+    }
+  }
+
+  .gear-list + .gear-personal-section {
+    margin-top: 0.25rem;
   }
 
   .gear-row {
@@ -660,6 +671,8 @@
     flex-direction: row;
     align-items: center;
     gap: 0.35rem;
+    padding: 0.05rem 0.25rem;
+    border-radius: 3px;
 
     .double-check {
       display: inline-flex;

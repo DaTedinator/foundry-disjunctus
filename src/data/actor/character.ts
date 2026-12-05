@@ -99,6 +99,7 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
         }),
         discreetMax: new fields.NumberField({ required: true, integer: true, min: 0, initial: 4 }),
         conspicuousMax: new fields.NumberField({ required: true, integer: true, min: 0, initial: 6 }),
+        carriedArmoryIds: new fields.ArrayField(new fields.StringField({ blank: false })),
       }),
 
       clocks: new fields.ArrayField(new fields.DocumentUUIDField({ type: "Actor" })),

@@ -92,6 +92,47 @@
       </ul>
     </div>
 
+    <div class="zone-merchants-block">
+      <header class="section-bar-header">
+        <h3 class="section-bar-title">Merchants</h3>
+      </header>
+      <ul class="upgrade-list zone-tutor-list">
+        {{#each zoneMerchants}}
+          <li class="upgrade-card zone-tutor-row {{#if this.unlocked}}unlocked{{else}}locked{{/if}}" data-merchant-uuid="{{this.uuid}}">
+            <div class="upgrade-card-top">
+              <div class="pip-row">
+                {{#if @root.editable}}
+                  <button
+                    type="button"
+                    class="pip-dot {{#if this.unlocked}}filled{{/if}}"
+                    data-action="toggleZoneMerchant"
+                    data-merchant-uuid="{{this.uuid}}"
+                    title="Toggle Merchant Unlocked"
+                  ></button>
+                {{else}}
+                  <span class="pip-dot {{#if this.unlocked}}filled{{/if}}"></span>
+                {{/if}}
+              </div>
+              <div class="zone-tutor-identity">
+                <a class="upgrade-title" data-action="openActor" data-uuid="{{this.uuid}}">{{this.name}}</a>
+                {{#if this.slug}}<small class="muted zone-tutor-slug">{{this.slug}}</small>{{/if}}
+              </div>
+              {{#if (or this.unlocked @root.editable)}}
+                <button type="button" class="upgrade-improve-btn" data-action="openMerchantShop" data-merchant-uuid="{{this.uuid}}" title="Open Shop">
+                  <i class="fas fa-store"></i> Shop
+                </button>
+              {{/if}}
+              {{#if @root.editable}}
+                <button type="button" class="subtle-x" data-action="unlinkZoneMerchant" data-merchant-uuid="{{this.uuid}}" title="Unlink Merchant">×</button>
+              {{/if}}
+            </div>
+          </li>
+        {{else}}
+          <li class="muted">{{#if editable}}Drop Merchant NPCs here to associate them with this Zone.{{else}}None{{/if}}</li>
+        {{/each}}
+      </ul>
+    </div>
+
     <div class="zone-clocks-block">
       <header class="section-bar-header">
         <h3 class="section-bar-title">Clocks</h3>

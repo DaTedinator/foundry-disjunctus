@@ -114,5 +114,38 @@
         {{/each}}
       </ul>
     </div>
+
+    <div class="crew-rel-section crew-armory-section">
+      <header class="section-bar-header">
+        <h3 class="section-bar-title">Armory</h3>
+        {{#if editable}}
+          <button type="button" class="section-bar-btn" data-action="createArmoryGear">+ New Item</button>
+        {{/if}}
+      </header>
+      <div class="crew-armory-grid">
+        {{#each armoryGroups}}
+          <div class="crew-armory-col">
+            <h4 class="upgrade-sublabel">{{this.label}}</h4>
+            <ul class="crew-armory-list">
+              {{#each this.items}}
+                <li class="crew-armory-item" data-item-id="{{this.id}}">
+                  <a
+                    class="armory-item-name {{#if this.fine}}item-fine{{/if}}"
+                    data-action="openItem"
+                    {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}
+                  >{{this.name}}</a>
+                  <span class="armory-load-badge" title="{{this.load}} Load">{{this.load}}</span>
+                  {{#if @root.editable}}
+                    <button type="button" class="subtle-x" data-action="deleteItem" title="Remove from Armory">×</button>
+                  {{/if}}
+                </li>
+              {{else}}
+                <li class="muted">None</li>
+              {{/each}}
+            </ul>
+          </div>
+        {{/each}}
+      </div>
+    </div>
   </div>
 </section>

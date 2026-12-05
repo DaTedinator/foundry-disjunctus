@@ -212,6 +212,39 @@
         </div>
       {{/if}}
 
+      {{#if isMerchant}}
+        <div class="merchant-wares-block">
+          <header class="section-bar-header">
+            <h3 class="section-bar-title">Merchant Wares</h3>
+            <button type="button" class="section-bar-btn" data-action="openShop" title="Open Shop Window">
+              <i class="fas fa-store"></i> Shop
+            </button>
+          </header>
+          <div class="tags-row">
+            {{#each merchantItems}}
+              <span class="tag merchant-ware-pill" data-item-id="{{this.id}}">
+                <a
+                  class="merchant-ware-link {{#if this.fine}}item-fine{{/if}}"
+                  data-action="openItem"
+                  {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}
+                >{{this.name}}</a>
+                <span class="merchant-ware-cost {{#if this.hasCustomCost}}is-custom{{/if}}" title="{{#if this.hasCustomCost}}Custom Price{{else}}Rarity Default Price{{/if}}">{{this.effectiveCost}}c</span>
+                {{#if ../editable}}
+                  <button
+                    type="button"
+                    class="subtle-x"
+                    data-action="deleteItem"
+                    title="Remove Item"
+                  >×</button>
+                {{/if}}
+              </span>
+            {{else}}
+              <span class="muted">{{#if editable}}Drop Gear items here to stock this Merchant's shop.{{else}}No items in stock.{{/if}}</span>
+            {{/each}}
+          </div>
+        </div>
+      {{/if}}
+
       {{#if isContact}}
         <div class="standings-block">
           <h3 class="section-bar-label">PC Standings</h3>
@@ -293,6 +326,10 @@
         <label class="setting-toggle">
           <input type="checkbox" name="system.isTutor" {{#if isTutor}}checked{{/if}} />
           <span>Tutor (Teachable Abilities)</span>
+        </label>
+        <label class="setting-toggle">
+          <input type="checkbox" name="system.isMerchant" {{#if isMerchant}}checked{{/if}} />
+          <span>Merchant (Shop &amp; Wares)</span>
         </label>
         <label class="setting-toggle">
           <input type="checkbox" name="system.autoSortClocks" {{#if system.autoSortClocks}}checked{{/if}} />

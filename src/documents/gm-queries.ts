@@ -11,17 +11,21 @@ import {
   type CrossActorEditState,
 } from "../logic/actor-links.js";
 import {
-  clampRelationStatus,
-  removeFactionRelation,
+  toggleZoneMerchantUnlocked,
   toggleZoneTutorUnlocked,
   upsertFactionRelation,
+  removeFactionRelation,
+  clampRelationStatus,
 } from "../logic/relations.js";
+import { getWorldBooleanSetting } from "../logging/settings.js";
 import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
+import { normalizeEventBlueprint, type EventBlueprint } from "../logic/events.js";
 import {
   improveEmbeddedUpgrade,
   toggleEmbeddedUpgradeUnlocked,
 } from "../sheets/sheet-helpers.js";
 import {
+  getAbilitySystem,
   getCharacterSystem,
   getCrewSystem,
   getFactionSystem,
@@ -29,11 +33,12 @@ import {
   getUpgradeSystem,
   getZoneSystem,
 } from "../types/system.js";
+import type { DisjunctusActor } from "./actor.js";
 import {
   GRANT_CONTACT_OBSERVER_QUERY,
   handleGrantContactObserverQuery,
 } from "./actor-links.js";
-import { advanceWorldClock, resolveAutoClockFolder } from "./clock.js";
+import { advanceWorldClock, createCategorizedClock, resolveAutoClockFolder } from "./clock.js";
 import {
   DELETE_TRIGGERING_CLOCK_QUERY,
   DISPATCH_CLOCK_EVENT_QUERY,
@@ -49,8 +54,13 @@ export const UPDATE_ZONE_STATE_QUERY = `${SYSTEM_ID}.updateZoneState` as const;
 export const TOGGLE_ZONE_UPGRADE_QUERY = `${SYSTEM_ID}.toggleZoneUpgrade` as const;
 export const IMPROVE_ZONE_UPGRADE_QUERY = `${SYSTEM_ID}.improveZoneUpgrade` as const;
 export const TOGGLE_ZONE_TUTOR_QUERY = `${SYSTEM_ID}.toggleZoneTutor` as const;
+export const TOGGLE_ZONE_MERCHANT_QUERY = `${SYSTEM_ID}.toggleZoneMerchant` as const;
 export const GENERATE_CONTACT_QUERY = `${SYSTEM_ID}.generateContact` as const;
 export const ADVANCE_CLOCK_QUERY = `${SYSTEM_ID}.advanceClock` as const;
+export const CREATE_CLOCK_QUERY = `${SYSTEM_ID}.createClock` as const;
+export const GRANT_CREW_MEMBERS_RESOURCE_QUERY = `${SYSTEM_ID}.grantCrewMembersResource` as const;
+export const UPDATE_ZONE_UPGRADE_QUERY = `${SYSTEM_ID}.updateZoneUpgrade` as const;
+export const GRANT_CREW_ABILITY_QUERY = `${SYSTEM_ID}.grantCrewAbility` as const;
 
 const OWNER_ACTOR_TYPES = ["character", "npc", "faction", "zone", "crew"] as const;
 const ZONE_TRACK_MAX: Record<"heat" | "rep", number> = {
@@ -339,10 +349,21 @@ export async function handleImproveZoneUpgradeQuery(
 }
 
 /**
- * GM query handler (`TOGGLE_ZONE_TUTOR_QUERY`): toggles `unlocked` on a Tutor entry
- * stored in `zone.system.tutors` for a Zone linked to a caller-owned Crew.
+ * Ensure an NPC Actor has at least `OBSERVER` (`2`) default ownership when the
+ * active GM or an owner unlocks or links it for players.
+ *
+ * @param npc - NPC Actor document.
  */
-export async function handleToggleZoneTutorQuery(
+export async function ensureNpcObserverOwnership(npc: Actor): Promise<void> {
+  if (npc.type !== "npc") return;
+  if (game.user?.isActiveGM !== true && !npc.isOwner) return;
+  const currentDefault = npc.ownership?.default;
+  if (typeof currentDefault === "number" && currentDefault >= 2) return;
+  await npc.update({ "ownership.default": 2 });
+}
+
+async function handleToggleZoneUnlockableQuery(
+  kind: "tutor" | "merchant",
   payload: unknown,
   context?: { user?: UserDocument },
 ): Promise<boolean> {
@@ -351,8 +372,15 @@ export async function handleToggleZoneTutorQuery(
 
   const crewUuid = typeof payload.crewUuid === "string" ? payload.crewUuid.trim() : "";
   const zoneUuid = typeof payload.zoneUuid === "string" ? payload.zoneUuid.trim() : "";
-  const tutorUuid = typeof payload.tutorUuid === "string" ? payload.tutorUuid.trim() : "";
-  if (!crewUuid || !zoneUuid || !tutorUuid) return false;
+  const targetUuid =
+    kind === "tutor"
+      ? typeof payload.tutorUuid === "string"
+        ? payload.tutorUuid.trim()
+        : ""
+      : typeof payload.merchantUuid === "string"
+        ? payload.merchantUuid.trim()
+        : "";
+  if (!crewUuid || !zoneUuid || !targetUuid) return false;
 
   const [crew, zone] = await Promise.all([fromUuid(crewUuid), fromUuid(zoneUuid)]);
   if (!crew || !zone || !("items" in crew) || !("items" in zone)) return false;
@@ -360,12 +388,291 @@ export async function handleToggleZoneTutorQuery(
   if (!callerOwnsActor(crew, context?.user)) return false;
   if (!getCrewSystem(crew).zones.some((z) => matchesActorRef(z, zone))) return false;
 
-  const res = toggleZoneTutorUnlocked(getZoneSystem(zone).tutors, {
-    uuid: tutorUuid,
-    id: tutorUuid.split(".").pop() ?? tutorUuid,
+  const targetRef = { uuid: targetUuid, id: targetUuid.split(".").pop() ?? targetUuid };
+  const zSys = getZoneSystem(zone);
+  let unlockedNow = false;
+  if (kind === "tutor") {
+    const res = toggleZoneTutorUnlocked(zSys.tutors, targetRef);
+    if (!res.changed) return false;
+    unlockedNow = res.unlocked;
+    await zone.update({ "system.tutors": res.tutors });
+  } else {
+    const res = toggleZoneMerchantUnlocked(zSys.merchants, targetRef);
+    if (!res.changed) return false;
+    unlockedNow = res.unlocked;
+    await zone.update({ "system.merchants": res.merchants });
+  }
+
+  if (unlockedNow) {
+    const npcDoc = await fromUuid(targetUuid);
+    if (npcDoc && "items" in npcDoc && npcDoc.type === "npc") {
+      await ensureNpcObserverOwnership(npcDoc);
+    }
+  }
+  return true;
+}
+
+/**
+ * GM query handler (`TOGGLE_ZONE_TUTOR_QUERY`): toggles `unlocked` on a Tutor entry
+ * stored in `zone.system.tutors` for a Zone linked to a caller-owned Crew.
+ */
+export async function handleToggleZoneTutorQuery(
+  payload: unknown,
+  context?: { user?: UserDocument },
+): Promise<boolean> {
+  return handleToggleZoneUnlockableQuery("tutor", payload, context);
+}
+
+/**
+ * GM query handler (`TOGGLE_ZONE_MERCHANT_QUERY`): toggles `unlocked` on a Merchant entry
+ * stored in `zone.system.merchants` for a Zone linked to a caller-owned Crew.
+ */
+export async function handleToggleZoneMerchantQuery(
+  payload: unknown,
+  context?: { user?: UserDocument },
+): Promise<boolean> {
+  return handleToggleZoneUnlockableQuery("merchant", payload, context);
+}
+
+/**
+ * GM query handler (`CREATE_CLOCK_QUERY`): creates a world `clock` Actor on behalf
+ * of a caller who owns `ownerUuid`, inheriting ownership and linking cleanly.
+ */
+export async function handleCreateClockQuery(
+  payload: unknown,
+  context?: { user?: UserDocument },
+): Promise<string | null> {
+  if (game.user?.isActiveGM !== true) return null;
+  if (!isRecord(payload)) return null;
+
+  const ownerUuid = typeof payload.ownerUuid === "string" ? payload.ownerUuid.trim() : "";
+  if (!ownerUuid) return null;
+
+  const owner = await fromUuid(ownerUuid);
+  if (!owner || !("items" in owner)) return null;
+  if (!["character", "crew"].includes(owner.type)) return null;
+  if (!callerOwnsActor(owner, context?.user)) return null;
+
+  const category = normalizeClockCategory(payload.category);
+  const bypassPlayerRestriction = payload.bypassPlayerRestriction === true;
+  if (
+    getWorldBooleanSetting("restrictPlayerClocks") &&
+    !(bypassPlayerRestriction && (category === "project" || category === "other"))
+  ) {
+    return null;
+  }
+
+  const name = typeof payload.name === "string" && payload.name.trim() ? payload.name.trim() : undefined;
+  const rawMax = typeof payload.max === "number" && Number.isFinite(payload.max) ? payload.max : undefined;
+  const description = typeof payload.description === "string" ? payload.description : undefined;
+  const completionEvent: EventBlueprint | null =
+    payload.completionEvent !== undefined ? normalizeEventBlueprint(payload.completionEvent) : null;
+  const deleteOnComplete =
+    typeof payload.deleteOnComplete === "boolean" ? payload.deleteOnComplete : undefined;
+
+  const created = await createCategorizedClock(category, owner as DisjunctusActor, name, {
+    ...(rawMax !== undefined ? { max: rawMax } : {}),
+    ...(description !== undefined ? { description } : {}),
+    ...(payload.completionEvent !== undefined ? { completionEvent } : {}),
+    ...(deleteOnComplete !== undefined ? { deleteOnComplete } : {}),
+    bypassPlayerRestriction: true,
   });
-  if (!res.changed) return false;
-  await zone.update({ "system.tutors": res.tutors });
+  return created?.uuid ?? null;
+}
+
+/**
+ * GM query handler (`GRANT_CREW_MEMBERS_RESOURCE_QUERY`): awards XP or Stash to all
+ * Character Actors linked to a caller-owned Crew.
+ */
+export async function handleGrantCrewMembersResourceQuery(
+  payload: unknown,
+  context?: { user?: UserDocument },
+): Promise<number> {
+  if (game.user?.isActiveGM !== true) return 0;
+  if (!isRecord(payload)) return 0;
+
+  const crewUuid = typeof payload.crewUuid === "string" ? payload.crewUuid.trim() : "";
+  const field = payload.field;
+  const rawAmount = typeof payload.amount === "number" ? payload.amount : NaN;
+  if (!crewUuid || (field !== "xp" && field !== "stash") || !Number.isFinite(rawAmount)) {
+    return 0;
+  }
+  const amount = Math.max(1, Math.min(20, Math.trunc(rawAmount)));
+
+  const crew = await fromUuid(crewUuid);
+  if (!crew || !("items" in crew) || crew.type !== "crew") return 0;
+  if (!callerOwnsActor(crew, context?.user)) return 0;
+
+  const members = game.actors.contents.filter(
+    (a) => a.type === "character" && matchesActorRef(getCharacterSystem(a).crewUuid, crew),
+  );
+  let count = 0;
+  for (const pc of members) {
+    if (field === "xp") {
+      const prev = getCharacterSystem(pc).levelUp.xp;
+      const next = prev + amount;
+      await pc.update({ "system.levelUp.xp": next });
+      await recordSheetChange("xp", pc, `XP: ${prev} → ${next}`, "system.levelUp.xp", prev, next);
+    } else {
+      const prev = getCharacterSystem(pc).stash;
+      const next = Math.max(0, Math.min(40, prev + amount));
+      await pc.update({ "system.stash": next });
+      await recordSheetChange("coinStash", pc, `Stash: ${prev} → ${next}`, "system.stash", prev, next);
+    }
+    count += 1;
+  }
+  return count;
+}
+
+/**
+ * GM query handler (`UPDATE_ZONE_UPGRADE_QUERY`): applies an Event reward update
+ * (`unlock`, `selectOption`, `unlockImprovement`, `unlockEnhancement`) to an embedded
+ * Zone Upgrade owned by a Zone linked to a caller-owned Crew.
+ */
+export async function handleUpdateZoneUpgradeQuery(
+  payload: unknown,
+  context?: { user?: UserDocument },
+): Promise<boolean> {
+  if (game.user?.isActiveGM !== true) return false;
+  if (!isRecord(payload)) return false;
+
+  const crewUuid = typeof payload.crewUuid === "string" ? payload.crewUuid.trim() : "";
+  const zoneUuid = typeof payload.zoneUuid === "string" ? payload.zoneUuid.trim() : "";
+  const itemId = typeof payload.itemId === "string" ? payload.itemId.trim() : "";
+  const itemName = typeof payload.itemName === "string" ? payload.itemName.trim() : "";
+  const mode = payload.mode;
+  if (
+    !crewUuid ||
+    !zoneUuid ||
+    (!itemId && !itemName) ||
+    (mode !== "unlock" &&
+      mode !== "selectOption" &&
+      mode !== "unlockImprovement" &&
+      mode !== "unlockEnhancement")
+  ) {
+    return false;
+  }
+
+  const [crew, zone] = await Promise.all([fromUuid(crewUuid), fromUuid(zoneUuid)]);
+  if (!crew || !zone || !("items" in crew) || !("items" in zone)) return false;
+  if (crew.type !== "crew" || zone.type !== "zone") return false;
+  if (!callerOwnsActor(crew, context?.user)) return false;
+  if (!getCrewSystem(crew).zones.some((z) => matchesActorRef(z, zone))) return false;
+
+  const item =
+    (itemId ? zone.items.get(itemId) : undefined) ??
+    zone.items.contents.find(
+      (i) => i.type === "upgrade" && i.name.trim().toLowerCase() === itemName.toLowerCase(),
+    );
+  if (!item || item.type !== "upgrade") return false;
+  const upgSys = getUpgradeSystem(item);
+
+  if (mode === "unlock") {
+    await item.update({ "system.unlocked": true });
+    return true;
+  }
+
+  if (mode === "selectOption") {
+    const optIdx = Number(payload.optionIndex);
+    if (!Number.isFinite(optIdx) || optIdx < 0 || optIdx >= upgSys.options.length) return false;
+    await item.update({
+      "system.unlocked": true,
+      "system.selectedOption": Math.trunc(optIdx),
+    });
+    return true;
+  }
+
+  if (mode === "unlockImprovement") {
+    const tierIndex = Number(payload.tierIndex);
+    if (!Number.isFinite(tierIndex)) return false;
+    const ti = Math.trunc(tierIndex);
+    const tier = upgSys.improvements[ti];
+    if (!tier) return false;
+    const rawSel = payload.selectedOption;
+    const resolvedOption =
+      typeof rawSel === "number" && Number.isFinite(rawSel)
+        ? Math.trunc(rawSel)
+        : tier.options.length === 1 && tier.selectedOption < 0
+          ? 0
+          : undefined;
+    const updated = upgSys.improvements.map((t, idx) =>
+      idx === ti
+        ? {
+            ...t,
+            unlocked: true,
+            ...(resolvedOption !== undefined ? { selectedOption: resolvedOption } : {}),
+          }
+        : t,
+    );
+    await item.update({ "system.improvements": updated });
+    return true;
+  }
+
+  const enhIndex = Number(payload.enhancementIndex ?? -1);
+  const enhLabel = typeof payload.enhancementLabel === "string" ? payload.enhancementLabel.trim() : "";
+  const idx =
+    Number.isFinite(enhIndex) && upgSys.enhancements[Math.trunc(enhIndex)] !== undefined
+      ? Math.trunc(enhIndex)
+      : upgSys.enhancements.findIndex(
+          (e) => e.label.trim().toLowerCase() === enhLabel.toLowerCase(),
+        );
+  if (idx < 0 || !upgSys.enhancements[idx]) return false;
+  const updated = upgSys.enhancements.map((e, i) => (i === idx ? { ...e, unlocked: true } : e));
+  await item.update({ "system.enhancements": updated });
+  return true;
+}
+
+/**
+ * GM query handler (`GRANT_CREW_ABILITY_QUERY`): embeds a `crewAbility` Item onto
+ * `crewUuid` when triggered from a linked Character owned by the caller.
+ */
+export async function handleGrantCrewAbilityQuery(
+  payload: unknown,
+  context?: { user?: UserDocument },
+): Promise<boolean> {
+  if (game.user?.isActiveGM !== true) return false;
+  if (!isRecord(payload)) return false;
+
+  const characterUuid = typeof payload.characterUuid === "string" ? payload.characterUuid.trim() : "";
+  const crewUuid = typeof payload.crewUuid === "string" ? payload.crewUuid.trim() : "";
+  const itemUuid = typeof payload.itemUuid === "string" ? payload.itemUuid.trim() : "";
+  const itemName = typeof payload.itemName === "string" ? payload.itemName.trim() : "";
+  if (!characterUuid || !crewUuid || (!itemUuid && !itemName)) return false;
+
+  const [character, crew] = await Promise.all([fromUuid(characterUuid), fromUuid(crewUuid)]);
+  if (!character || !crew || !("items" in character) || !("items" in crew)) return false;
+  if (character.type !== "character" || crew.type !== "crew") return false;
+  if (!callerOwnsActor(character, context?.user)) return false;
+  if (!matchesActorRef(getCharacterSystem(character).crewUuid, crew)) return false;
+
+  const worldByUuid = itemUuid ? await fromUuid(itemUuid) : null;
+  const worldDoc =
+    (worldByUuid && "toObject" in worldByUuid && worldByUuid.type === "ability" ? worldByUuid : null) ??
+    game.items.contents.find(
+      (i) =>
+        i.type === "ability" &&
+        getAbilitySystem(i).crewAbility &&
+        i.name.trim().toLowerCase() === itemName.toLowerCase(),
+    ) ??
+    null;
+
+  if (worldDoc && !getAbilitySystem(worldDoc).crewAbility) return false;
+
+  const data = worldDoc
+    ? worldDoc.toObject()
+    : {
+        name: itemName,
+        type: "ability",
+        system: {
+          category: typeof payload.category === "string" ? payload.category : "Crew",
+          rarity: typeof payload.rarity === "string" ? payload.rarity : "common",
+          forcePower: false,
+          crewAbility: true,
+          summary: typeof payload.summary === "string" ? payload.summary : "",
+        },
+      };
+
+  await crew.createEmbeddedDocuments("Item", [data]);
   return true;
 }
 
@@ -499,7 +806,12 @@ export function registerGmQueries(): void {
   CONFIG.queries[TOGGLE_ZONE_UPGRADE_QUERY] = handleToggleZoneUpgradeQuery;
   CONFIG.queries[IMPROVE_ZONE_UPGRADE_QUERY] = handleImproveZoneUpgradeQuery;
   CONFIG.queries[TOGGLE_ZONE_TUTOR_QUERY] = handleToggleZoneTutorQuery;
+  CONFIG.queries[TOGGLE_ZONE_MERCHANT_QUERY] = handleToggleZoneMerchantQuery;
   CONFIG.queries[ADVANCE_CLOCK_QUERY] = handleAdvanceClockQuery;
+  CONFIG.queries[CREATE_CLOCK_QUERY] = handleCreateClockQuery;
+  CONFIG.queries[GRANT_CREW_MEMBERS_RESOURCE_QUERY] = handleGrantCrewMembersResourceQuery;
+  CONFIG.queries[UPDATE_ZONE_UPGRADE_QUERY] = handleUpdateZoneUpgradeQuery;
+  CONFIG.queries[GRANT_CREW_ABILITY_QUERY] = handleGrantCrewAbilityQuery;
   CONFIG.queries[ENSURE_AUTO_SORT_FOLDER_QUERY] = handleEnsureAutoSortFolderQuery;
   CONFIG.queries[DISPATCH_CLOCK_EVENT_QUERY] = handleDispatchClockEventQuery;
   CONFIG.queries[DELETE_TRIGGERING_CLOCK_QUERY] = handleDeleteTriggeringClockQuery;
@@ -646,6 +958,56 @@ export async function requestZoneUpgradeImprove(
   return res === true;
 }
 
+async function requestToggleZoneUnlockable(
+  kind: "tutor" | "merchant",
+  crew: Actor,
+  zone: Actor,
+  targetUuid: string,
+): Promise<boolean> {
+  const ref = { uuid: targetUuid, id: targetUuid.split(".").pop() ?? targetUuid };
+  let ok = false;
+  let unlockedNow = false;
+  if (zone.isOwner) {
+    const zSys = getZoneSystem(zone);
+    if (kind === "tutor") {
+      const res = toggleZoneTutorUnlocked(zSys.tutors, ref);
+      if (!res.changed) return false;
+      unlockedNow = res.unlocked;
+      await zone.update({ "system.tutors": res.tutors });
+    } else {
+      const res = toggleZoneMerchantUnlocked(zSys.merchants, ref);
+      if (!res.changed) return false;
+      unlockedNow = res.unlocked;
+      await zone.update({ "system.merchants": res.merchants });
+    }
+    if (unlockedNow) {
+      const npcDoc = await fromUuid(targetUuid);
+      if (npcDoc && "items" in npcDoc && npcDoc.type === "npc") {
+        await ensureNpcObserverOwnership(npcDoc);
+      }
+    }
+    ok = true;
+  } else {
+    const res = await dispatchGmQuery<boolean>(
+      kind === "tutor" ? TOGGLE_ZONE_TUTOR_QUERY : TOGGLE_ZONE_MERCHANT_QUERY,
+      {
+        crewUuid: crew.uuid,
+        zoneUuid: zone.uuid,
+        ...(kind === "tutor" ? { tutorUuid: targetUuid } : { merchantUuid: targetUuid }),
+      },
+    );
+    ok = res === true;
+  }
+
+  if (ok) {
+    const fallbackLabel = kind === "tutor" ? "Tutor" : "Merchant";
+    const targetName =
+      game.actors.contents.find((a) => matchesActorRef(targetUuid, a))?.name ?? fallbackLabel;
+    await recordLogNote("crew", zone, `Toggled ${fallbackLabel}: ${targetName}`);
+  }
+  return ok;
+}
+
 /**
  * Toggle a Tutor's `unlocked` state on a Zone directly (if owner) or via GM query.
  */
@@ -654,30 +1016,114 @@ export async function requestToggleZoneTutor(
   zone: Actor,
   tutorUuid: string,
 ): Promise<boolean> {
-  let ok = false;
-  if (zone.isOwner) {
-    const res = toggleZoneTutorUnlocked(getZoneSystem(zone).tutors, {
-      uuid: tutorUuid,
-      id: tutorUuid.split(".").pop() ?? tutorUuid,
-    });
-    if (!res.changed) return false;
-    await zone.update({ "system.tutors": res.tutors });
-    ok = true;
-  } else {
-    const res = await dispatchGmQuery<boolean>(TOGGLE_ZONE_TUTOR_QUERY, {
-      crewUuid: crew.uuid,
-      zoneUuid: zone.uuid,
-      tutorUuid,
-    });
-    ok = res === true;
-  }
+  return requestToggleZoneUnlockable("tutor", crew, zone, tutorUuid);
+}
 
-  if (ok) {
-    const tutorName =
-      game.actors.contents.find((a) => matchesActorRef(tutorUuid, a))?.name ?? "Tutor";
-    await recordLogNote("crew", zone, `Toggled Tutor: ${tutorName}`);
-  }
-  return ok;
+/**
+ * Toggle a Merchant's `unlocked` state on a Zone directly (if owner) or via GM query.
+ */
+export async function requestToggleZoneMerchant(
+  crew: Actor,
+  zone: Actor,
+  merchantUuid: string,
+): Promise<boolean> {
+  return requestToggleZoneUnlockable("merchant", crew, zone, merchantUuid);
+}
+
+/**
+ * Request creation of a categorized Clock Actor via the active GM when the local
+ * user lacks `ACTOR_CREATE` permission.
+ */
+export async function requestCreateClock(
+  category: string,
+  owner: Actor,
+  name?: string,
+  options?: {
+    readonly max?: number;
+    readonly description?: string;
+    readonly completionEvent?: EventBlueprint | null;
+    readonly deleteOnComplete?: boolean;
+    readonly bypassPlayerRestriction?: boolean;
+  },
+): Promise<string | null> {
+  const res = await dispatchGmQuery<string | null>(CREATE_CLOCK_QUERY, {
+    ownerUuid: owner.uuid,
+    category,
+    ...(name ? { name } : {}),
+    ...(options?.max !== undefined ? { max: options.max } : {}),
+    ...(options?.description !== undefined ? { description: options.description } : {}),
+    ...(options?.completionEvent !== undefined ? { completionEvent: options.completionEvent } : {}),
+    ...(options?.deleteOnComplete !== undefined ? { deleteOnComplete: options.deleteOnComplete } : {}),
+    ...(options?.bypassPlayerRestriction ? { bypassPlayerRestriction: true } : {}),
+  });
+  return typeof res === "string" && res.trim() ? res.trim() : null;
+}
+
+/**
+ * Request the active GM to distribute XP or Stash across all Crewmember PCs linked to `crew`.
+ */
+export async function requestGrantCrewMembersResource(
+  crew: Actor,
+  field: "xp" | "stash",
+  amount: number,
+): Promise<number> {
+  const res = await dispatchGmQuery<number>(GRANT_CREW_MEMBERS_RESOURCE_QUERY, {
+    crewUuid: crew.uuid,
+    field,
+    amount,
+  });
+  return typeof res === "number" && Number.isFinite(res) ? res : 0;
+}
+
+/**
+ * Request the active GM to apply an Event reward update to an embedded Upgrade on `zone`.
+ */
+export async function requestZoneUpgradeEventUpdate(
+  crew: Actor,
+  zone: Actor,
+  payload: {
+    readonly mode: "unlock" | "selectOption" | "unlockImprovement" | "unlockEnhancement";
+    readonly itemId: string;
+    readonly itemName?: string;
+    readonly optionIndex?: number;
+    readonly tierIndex?: number;
+    readonly selectedOption?: number;
+    readonly enhancementIndex?: number;
+    readonly enhancementLabel?: string;
+  },
+): Promise<boolean> {
+  const res = await dispatchGmQuery<boolean>(UPDATE_ZONE_UPGRADE_QUERY, {
+    crewUuid: crew.uuid,
+    zoneUuid: zone.uuid,
+    ...payload,
+  });
+  return res === true;
+}
+
+/**
+ * Request the active GM to embed a Crew Ability onto an unowned Crew on behalf of a member PC.
+ */
+export async function requestGrantCrewAbility(
+  character: Actor,
+  crew: Actor,
+  reward: {
+    readonly itemUuid: string;
+    readonly itemName: string;
+    readonly category: string;
+    readonly rarity: string;
+    readonly summary?: string;
+  },
+): Promise<boolean> {
+  const res = await dispatchGmQuery<boolean>(GRANT_CREW_ABILITY_QUERY, {
+    characterUuid: character.uuid,
+    crewUuid: crew.uuid,
+    itemUuid: reward.itemUuid,
+    itemName: reward.itemName,
+    category: reward.category,
+    rarity: reward.rarity,
+    ...(reward.summary ? { summary: reward.summary } : {}),
+  });
+  return res === true;
 }
 
 /**

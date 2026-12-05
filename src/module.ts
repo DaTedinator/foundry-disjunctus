@@ -43,6 +43,7 @@ import {
   toggleTokenStatusCard,
 } from "./documents/tokens.js";
 import { DisjunctusItem } from "./documents/item.js";
+import { runSystemMigrations } from "./documents/migrations.js";
 import { exportVaultData } from "./import/vault-exporter.js";
 import { deleteEverything, importVaultData } from "./import/vault-importer.js";
 import { handleDeleteChangeLogMessage, wireChangeLogMessage } from "./logging/change-log.js";
@@ -59,7 +60,12 @@ import {
   LABEL_FONT_OPTIONS,
   TITLE_FONT_OPTIONS,
 } from "./logic/fonts.js";
-import { removeFactionRelation, removeZoneNpc, removeZoneTutor } from "./logic/relations.js";
+import {
+  removeFactionRelation,
+  removeZoneMerchant,
+  removeZoneNpc,
+  removeZoneTutor,
+} from "./logic/relations.js";
 import { isDefaultDocumentImage } from "./logic/text.js";
 import {
   getDefaultStatusCardCreatePatch,
@@ -83,6 +89,7 @@ import { AbilitySheet } from "./sheets/items/ability-sheet.js";
 import { ClassSheet } from "./sheets/items/class-sheet.js";
 import { GearSheet } from "./sheets/items/gear-sheet.js";
 import { HeritageSheet } from "./sheets/items/heritage-sheet.js";
+import { MerchantShopWindow } from "./sheets/merchant-shop.js";
 import { SkillSheet } from "./sheets/items/skill-sheet.js";
 import { UpgradeSheet } from "./sheets/items/upgrade-sheet.js";
 import {
@@ -337,6 +344,7 @@ Hooks.once("ready", () => {
     importVaultData,
     exportVaultData,
     deleteEverything,
+    runMigrations: runSystemMigrations,
     syncLinkedTokens: ensureLinkedActorTokens,
     syncAllTokens: syncAllActorTokens,
     adjustSelectedClocks,
@@ -354,7 +362,7 @@ Hooks.once("ready", () => {
     openGenerateNpcDialog: (opts) => openGenerateNpcDialog(opts),
   };
   if (game.user?.isActiveGM === true) {
-    void ensureLinkedActorTokens().then(() => syncAllActorTokens());
+    void runSystemMigrations().then(() => ensureLinkedActorTokens().then(() => syncAllActorTokens()));
   }
 });
 
@@ -676,7 +684,8 @@ function rerenderSheetsDependingOnActor(actor: Actor): void {
         return (
           matchesActorRef(zSys.pointOfContactUuid, actor) ||
           zSys.npcs.some((n) => matchesActorRef(n.actorUuid, actor)) ||
-          zSys.tutors.some((t) => matchesActorRef(t.actorUuid, actor))
+          zSys.tutors.some((t) => matchesActorRef(t.actorUuid, actor)) ||
+          zSys.merchants.some((m) => matchesActorRef(m.actorUuid, actor))
         );
       }
       if (actor.type === "clock") {
@@ -730,20 +739,38 @@ function rerenderSheetsDependingOnItem(itemDoc: unknown): void {
   if (!parent) return;
   if (parent.type === "zone" || parent.type === "character") {
     rerenderOpenSheets((app) => app instanceof CrewSheet);
+  } else if (parent.type === "crew") {
+    rerenderOpenSheets((app) => {
+      if (app instanceof CharacterSheet && matchesActorRef(getCharacterSystem(app.actor).crewUuid, parent)) {
+        (app.actor as unknown as { prepareDerivedData?: () => void }).prepareDerivedData?.();
+        return true;
+      }
+      return false;
+    });
+  } else if (parent.type === "npc") {
+    MerchantShopWindow.refreshForMerchant(parent.uuid);
+    rerenderOpenSheets((app) => app instanceof ZoneSheet || app instanceof CrewSheet);
   }
 }
 
 /**
- * Seed universal starting gear on new Characters, refresh sidebars, and sync dependent sheets.
+ * Seed universal starting gear on new Crews, refresh sidebars, and sync dependent sheets.
  */
 Hooks.on("createActor", (doc: unknown, _options: unknown, userId: unknown) => {
   const actor = doc as Actor | undefined;
   if (!actor) return;
 
-  if (actor.type === "character" && userId === game.user?.id && actor.items.contents.length === 0) {
+  if (actor.type === "crew" && userId === game.user?.id && actor.items.contents.length === 0) {
     const universalGear = game.items
       .filter((i) => i.type === "gear" && getGearSystem(i).rarity === "universal")
-      .map((i) => i.toObject());
+      .map((i) => {
+        const obj = i.toObject() as Record<string, unknown>;
+        const rawSys =
+          typeof obj.system === "object" && obj.system !== null
+            ? (obj.system as Record<string, unknown>)
+            : {};
+        return { ...obj, system: { ...rawSys, carried: false } };
+      });
     if (universalGear.length > 0) {
       void actor.createEmbeddedDocuments("Item", universalGear);
     }
@@ -778,6 +805,12 @@ Hooks.on("updateActor", (doc: unknown, changed: unknown, _options: unknown, _use
     }
   }
   rerenderSheetsDependingOnActor(actor);
+
+  if (actor.type === "character") {
+    MerchantShopWindow.refreshAll();
+  } else if (actor.type === "npc") {
+    MerchantShopWindow.refreshForMerchant(actor.uuid);
+  }
 
   const changedSys =
     typeof changed === "object" && changed !== null && "system" in changed
@@ -853,6 +886,12 @@ Hooks.on("deleteActor", (doc: unknown, _options: unknown, _userId: unknown) => {
   refreshActorSidebars(actor);
   rerenderSheetsDependingOnActor(actor);
 
+  if (actor.type === "character") {
+    MerchantShopWindow.refreshAll();
+  } else if (actor.type === "npc") {
+    MerchantShopWindow.refreshForMerchant(actor.uuid);
+  }
+
   if (game.user?.isActiveGM !== true) return;
 
   if (actor.type === "npc") {
@@ -865,15 +904,18 @@ Hooks.on("deleteActor", (doc: unknown, _options: unknown, _userId: unknown) => {
       const zSys = getZoneSystem(zone);
       const nextNpcs = removeZoneNpc(zSys.npcs, actor);
       const nextTutors = removeZoneTutor(zSys.tutors, actor);
+      const nextMerchants = removeZoneMerchant(zSys.merchants, actor);
       const clearPoc = matchesActorRef(zSys.pointOfContactUuid, actor);
       if (
         clearPoc ||
         nextNpcs.length !== zSys.npcs.length ||
-        nextTutors.length !== zSys.tutors.length
+        nextTutors.length !== zSys.tutors.length ||
+        nextMerchants.length !== zSys.merchants.length
       ) {
         void zone.update({
           "system.npcs": nextNpcs,
           "system.tutors": nextTutors,
+          "system.merchants": nextMerchants,
           ...(clearPoc ? { "system.pointOfContactUuid": "" } : {}),
         });
       }

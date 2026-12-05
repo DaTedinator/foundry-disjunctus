@@ -393,8 +393,12 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
             reward.kind === "takeTrauma" ||
             reward.kind === "rexTenet" ||
             reward.kind === "actualize" ||
+            reward.kind === "unlockUpgrade" ||
             reward.kind === "selectUpgradeOption" ||
             reward.kind === "unlockUpgradeImprovement" ||
+            reward.kind === "addCrewMembersStash" ||
+            reward.kind === "addCrewMembersXp" ||
+            (reward.kind === "addXp" && opt.rewards.length === 1 && opt.title.includes("XP")) ||
             reward.kind === "applyClassSetup" ||
             reward.kind === "applyHeritageSetup"
           ) {

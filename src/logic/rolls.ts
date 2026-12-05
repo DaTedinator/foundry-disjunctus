@@ -128,13 +128,18 @@ export function evaluatePushRoll(
 }
 
 /**
- * Sum the total Load of all carried `gear` items on a character.
+ * Sum the total Load of all carried `gear` items on a character, including
+ * inherited Crew Armory items toggled via `carriedArmoryIds`.
  *
- * @param items - Embedded items (only `type === "gear"` with `system.carried === true` count).
+ * @param items - Character's embedded items (only `type === "gear"` with `system.carried === true` count).
+ * @param armoryItems - Optional Crew Armory items (`type === "gear"`).
+ * @param carriedArmoryIds - Optional list of carried Crew Armory item IDs (`system.load.carriedArmoryIds`).
  * @returns Total carried Load (`>= 0`).
  */
 export function computeCarriedLoad(
   items: ReadonlyArray<{ readonly type: string; readonly system: Record<string, unknown> }>,
+  armoryItems: ReadonlyArray<{ readonly id: string; readonly type: string; readonly system: Record<string, unknown> }> = [],
+  carriedArmoryIds: readonly string[] = [],
 ): number {
   let total = 0;
   for (const item of items) {
@@ -142,6 +147,14 @@ export function computeCarriedLoad(
     if (item.system.carried !== true) continue;
     const load = typeof item.system.load === "number" ? item.system.load : 0;
     total += Math.max(0, load);
+  }
+  if (armoryItems.length > 0 && carriedArmoryIds.length > 0) {
+    const carriedSet = new Set(carriedArmoryIds);
+    for (const item of armoryItems) {
+      if (item.type !== "gear" || !carriedSet.has(item.id)) continue;
+      const load = typeof item.system.load === "number" ? item.system.load : 0;
+      total += Math.max(0, load);
+    }
   }
   return total;
 }

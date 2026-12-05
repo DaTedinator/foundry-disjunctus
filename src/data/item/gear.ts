@@ -17,6 +17,7 @@ export class GearData extends foundry.abstract.TypeDataModel {
         initial: "common",
         choices: ["universal", "common", "uncommon", "rare", "unusual", "unique", "special", "mythic"],
       }),
+      cost: new fields.NumberField({ required: false, nullable: true, integer: true, min: 0, initial: null }),
       carried: new fields.BooleanField({ required: true, initial: false }),
     };
   }

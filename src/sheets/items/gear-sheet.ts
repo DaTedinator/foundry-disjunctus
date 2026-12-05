@@ -1,3 +1,4 @@
+import { getDefaultGearCost, resolveGearCost } from "../../logic/gear.js";
 import { getGearSystem } from "../../types/system.js";
 import { addStringTag, enrichRichTextField, removeStringTag } from "../sheet-helpers.js";
 import { BaseDisjunctusItemSheet } from "./base-item-sheet.js";
@@ -29,12 +30,17 @@ export class GearSheet extends BaseDisjunctusItemSheet {
       enrichRichTextField(sys.longDesc, this.item, this.isEditable),
       this.resolveSingleLink(sys.dependsOn, ["gear", "skill"]),
     ]);
+    const defaultCost = getDefaultGearCost(sys.rarity);
+    const effectiveCost = resolveGearCost(sys.cost, sys.rarity);
     return {
       ...this.prepareBaseContext(),
       summaryField,
       longDescField,
       isCompactHeader: true,
       dependsOnLink,
+      defaultCost,
+      effectiveCost,
+      costInputValue: sys.cost !== null ? String(sys.cost) : "",
     };
   }
 

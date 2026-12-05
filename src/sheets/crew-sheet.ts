@@ -18,6 +18,7 @@ import { pushPendingEventToActor } from "../documents/events.js";
 import {
   getClientCrossActorEditState,
   requestCohortStatusUpdate,
+  requestToggleZoneMerchant,
   requestToggleZoneTutor,
   requestZoneStateUpdate,
   requestZoneUpgradeImprove,
@@ -32,6 +33,7 @@ import {
 } from "../documents/relationships.js";
 import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
 import { computeAdvancementXp, resolveCrewXpTriggers } from "../logic/downtime.js";
+import { groupArmoryGear } from "../logic/gear.js";
 import {
   clampRelationStatus,
   computeCrewInfamy,
@@ -49,6 +51,7 @@ import {
   getCharacterSystem,
   getCrewSystem,
   getFactionSystem,
+  getGearSystem,
   getNpcSystem,
   getUpgradeSystem,
   getZoneSystem,
@@ -65,6 +68,7 @@ import { openGrantXpDialog } from "./downtime-dialogs.js";
 import { openEntanglementsForCrewZone } from "./entanglements-dialog.js";
 import { openEventBuilderDialog } from "./event-dialogs.js";
 import { EventWindow } from "./event-window.js";
+import { MerchantShopWindow } from "./merchant-shop.js";
 import {
   buildUpgradeView,
   enrichRichTextField,
@@ -92,6 +96,10 @@ interface CrewZoneTutorView {
   readonly unlocked: boolean;
 }
 
+interface CrewZoneMerchantView extends CrewZoneTutorView {
+  readonly itemCount: number;
+}
+
 interface CrewZoneUpgradeGroupView {
   readonly key: string;
   readonly label: string;
@@ -114,6 +122,7 @@ interface CrewZoneView {
   readonly pocOptions: ReadonlyArray<{ readonly value: string; readonly label: string; readonly selected: boolean }>;
   readonly upgradeGroups: readonly CrewZoneUpgradeGroupView[];
   readonly tutors: readonly CrewZoneTutorView[];
+  readonly merchants: readonly CrewZoneMerchantView[];
   readonly zoneGmOffline: boolean;
 }
 
@@ -133,6 +142,7 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       toggleSettings: CrewSheet.prototype._onToggleSettings,
       createCrewAbility: CrewSheet.prototype._onCreateCrewAbility,
       createShipUpgrade: CrewSheet.prototype._onCreateShipUpgrade,
+      createArmoryGear: CrewSheet.prototype._onCreateArmoryGear,
       toggleEmbeddedUpgrade: CrewSheet.prototype._onToggleEmbeddedUpgrade,
       improveEmbeddedUpgrade: CrewSheet.prototype._onImproveEmbeddedUpgrade,
       toggleCoin: CrewSheet.prototype._onToggleCoin,
@@ -146,6 +156,8 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       toggleZoneUpgrade: CrewSheet.prototype._onToggleZoneUpgrade,
       improveZoneUpgrade: CrewSheet.prototype._onImproveZoneUpgrade,
       toggleZoneTutor: CrewSheet.prototype._onToggleZoneTutor,
+      toggleZoneMerchant: CrewSheet.prototype._onToggleZoneMerchant,
+      openMerchantShop: CrewSheet.prototype._onOpenMerchantShop,
       openZoneUpgrade: CrewSheet.prototype._onOpenZoneUpgrade,
       createLinkedClock: CrewSheet.prototype._onCreateLinkedClock,
       unlinkCrewMember: CrewSheet.prototype._onUnlinkCrewMember,
@@ -245,6 +257,21 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       .map(buildUpgradeView);
     const shipUpgradeGroups = groupShipUpgradesByType(shipUpgradeViews);
 
+    const armoryItems = this.actor.items
+      .filter((i) => i.type === "gear")
+      .map((item) => {
+        const gSys = getGearSystem(item);
+        return {
+          id: item.id,
+          name: item.name,
+          load: gSys.load,
+          fine: gSys.fine,
+          summary: gSys.summary,
+          itemTags: gSys.itemTags,
+        };
+      });
+    const armoryGroups = groupArmoryGear(armoryItems);
+
     const { coin, cred, vault, bank } = sys;
 
     // Resolve Crew Member PCs from their canonical crewUuid link.
@@ -321,6 +348,19 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
         });
       }
 
+      const merchants: CrewZoneMerchantView[] = [];
+      for (const mEntry of zSys.merchants) {
+        const merchDoc = await fromUuid(mEntry.actorUuid);
+        if (!merchDoc || !("items" in merchDoc) || merchDoc.type !== "npc") continue;
+        merchants.push({
+          uuid: merchDoc.uuid,
+          name: merchDoc.name,
+          slug: getNpcSystem(merchDoc).slug,
+          unlocked: mEntry.unlocked,
+          itemCount: merchDoc.items.contents.filter((i) => i.type === "gear").length,
+        });
+      }
+
       linkedZones.push({
         uuid: zoneDoc.uuid,
         name: zoneDoc.name,
@@ -343,6 +383,7 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
         pocOptions: zoneNpcOptions,
         upgradeGroups,
         tutors,
+        merchants,
         zoneGmOffline: getClientCrossActorEditState(zoneDoc) === "gm-offline",
       });
     }
@@ -484,6 +525,8 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       settingsOpen: this.isEditable && isGM && this.#settingsOpen,
       crewAbilities,
       shipUpgradeGroups,
+      armoryGroups,
+      hasArmoryItems: armoryItems.length > 0,
       coin,
       cred,
       vault,
@@ -609,8 +652,18 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       await this.actor.createEmbeddedDocuments("Item", [item.toObject()]);
       return item;
     }
+    if (item.type === "gear") {
+      const data = item.toObject() as Record<string, unknown>;
+      const rawSys =
+        typeof data.system === "object" && data.system !== null
+          ? (data.system as Record<string, unknown>)
+          : {};
+      data.system = { ...rawSys, carried: false };
+      await this.actor.createEmbeddedDocuments("Item", [data]);
+      return item;
+    }
 
-    ui.notifications.warn("Only Crew Abilities and Ship Upgrades can be added to a Crew sheet.");
+    ui.notifications.warn("Only Crew Abilities, Ship Upgrades, and Gear can be added to a Crew sheet.");
     return null;
   }
 
@@ -649,6 +702,18 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
         name: "New Ship Upgrade",
         type: "upgrade",
         system: { scope: "ship", upgradeType, unlocked: false },
+      },
+    ]);
+    created[0]?.sheet?.render(true);
+  }
+
+  async _onCreateArmoryGear(): Promise<void> {
+    if (!this.isEditable) return;
+    const created = await this.actor.createEmbeddedDocuments("Item", [
+      {
+        name: "New Armory Item",
+        type: "gear",
+        system: { load: 1, rarity: "common", carried: false, itemTags: [] },
       },
     ]);
     created[0]?.sheet?.render(true);
@@ -825,6 +890,35 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
     }
   }
 
+  async _onToggleZoneMerchant(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    if (target.classList.contains("gm-offline")) {
+      warnGmRequired();
+      return;
+    }
+    const zoneUuid =
+      target.dataset.zoneUuid ?? target.closest<HTMLElement>("[data-zone-uuid]")?.dataset.zoneUuid;
+    const merchantUuid =
+      target.dataset.merchantUuid ??
+      target.closest<HTMLElement>("[data-merchant-uuid]")?.dataset.merchantUuid;
+    if (!zoneUuid || !merchantUuid) return;
+    const zoneDoc = await fromUuid(zoneUuid);
+    if (zoneDoc && "items" in zoneDoc && zoneDoc.type === "zone") {
+      await requestToggleZoneMerchant(this.actor, zoneDoc, merchantUuid);
+    }
+  }
+
+  async _onOpenMerchantShop(_event: Event, target: HTMLElement): Promise<void> {
+    const merchantUuid =
+      target.dataset.merchantUuid ??
+      target.closest<HTMLElement>("[data-merchant-uuid]")?.dataset.merchantUuid;
+    if (!merchantUuid) return;
+    const doc = await fromUuid(merchantUuid);
+    if (doc && "items" in doc && doc.type === "npc") {
+      await MerchantShopWindow.openForMerchant(doc);
+    }
+  }
+
   async _onOpenZoneUpgrade(_event: Event, target: HTMLElement): Promise<void> {
     const zoneUuid =
       target.dataset.zoneUuid ?? target.closest<HTMLElement>("[data-zone-uuid]")?.dataset.zoneUuid;
@@ -839,6 +933,7 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
   }
 
   async _onCreateLinkedClock(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
     const category = normalizeClockCategory(target.dataset.category ?? "project");
     const created = await createCategorizedClock(category, this.disjunctusActor);
     created?.sheet?.render(true);
@@ -961,10 +1056,12 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
   }
 
   async _onAddXpEvent(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
     await handleAddXpEvent(this.disjunctusActor, Number(target.dataset.index ?? -1));
   }
 
   async _onRemoveXpEvent(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
     await handleRemoveXpEvent(
       this.disjunctusActor,
       Number(target.dataset.triggerIndex ?? -1),
@@ -973,10 +1070,12 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
   }
 
   async _onApplyXp(): Promise<void> {
+    if (!this.isEditable) return;
     await handleApplyXp(this.disjunctusActor);
   }
 
   async _onTrain(): Promise<void> {
+    if (!this.isEditable) return;
     await handleTrain(this.disjunctusActor);
   }
 

@@ -6,14 +6,18 @@ import {
 } from "../data/constants.js";
 import { createCategorizedClock } from "../documents/clock.js";
 import type { DisjunctusActor } from "../documents/actor.js";
+import { ensureNpcObserverOwnership } from "../documents/gm-queries.js";
 import { linkZoneToCrew, unlinkZoneFromCrew } from "../documents/relationships.js";
 import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
 import {
   computeZoneHeatUpdate,
   groupZoneUpgradesByType,
+  removeZoneMerchant,
   removeZoneNpc,
   removeZoneTutor,
+  toggleZoneMerchantUnlocked,
   toggleZoneTutorUnlocked,
+  upsertZoneMerchant,
   upsertZoneNpc,
   upsertZoneTutor,
 } from "../logic/relations.js";
@@ -27,6 +31,7 @@ import {
 } from "../types/system.js";
 import { BaseDisjunctusActorSheet } from "./base-actor-sheet.js";
 import { openEntanglementsForCrewZone } from "./entanglements-dialog.js";
+import { MerchantShopWindow } from "./merchant-shop.js";
 import {
   buildUpgradeView,
   enrichRichTextField,
@@ -58,6 +63,10 @@ interface ZoneTutorView {
   readonly unlocked: boolean;
 }
 
+interface ZoneMerchantView extends ZoneTutorView {
+  readonly itemCount: number;
+}
+
 interface ZoneFactionView {
   readonly uuid: string;
   readonly name: string;
@@ -83,6 +92,9 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
       unlinkNpc: ZoneSheet.prototype._onUnlinkNpc,
       toggleZoneTutor: ZoneSheet.prototype._onToggleZoneTutor,
       unlinkZoneTutor: ZoneSheet.prototype._onUnlinkZoneTutor,
+      toggleZoneMerchant: ZoneSheet.prototype._onToggleZoneMerchant,
+      unlinkZoneMerchant: ZoneSheet.prototype._onUnlinkZoneMerchant,
+      openMerchantShop: ZoneSheet.prototype._onOpenMerchantShop,
       unlinkCrew: ZoneSheet.prototype._onUnlinkCrew,
       createZoneUpgrade: ZoneSheet.prototype._onCreateZoneUpgrade,
       toggleEmbeddedUpgrade: ZoneSheet.prototype._onToggleEmbeddedUpgrade,
@@ -222,6 +234,21 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
       });
     }
 
+    const zoneMerchants: ZoneMerchantView[] = [];
+    for (const mEntry of sys.merchants) {
+      const merchDoc = await fromUuid(mEntry.actorUuid);
+      if (!merchDoc || !("items" in merchDoc) || merchDoc.type !== "npc") continue;
+      zoneMerchants.push({
+        uuid: merchDoc.uuid,
+        name: merchDoc.name,
+        img: merchDoc.img,
+        hasCustomImage: !isDefaultDocumentImage(merchDoc.img),
+        slug: getNpcSystem(merchDoc).slug,
+        unlocked: mEntry.unlocked,
+        itemCount: merchDoc.items.contents.filter((i) => i.type === "gear").length,
+      });
+    }
+
     const linkedClocks = await resolveLinkedClocks(sys.clocks);
     const [descriptionField, notesField] = await Promise.all([
       enrichRichTextField(sys.description, this.actor, this.isEditable),
@@ -243,6 +270,7 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
       pocOptions,
       zoneUpgradeGroups,
       zoneTutors,
+      zoneMerchants,
       linkedFactions,
       linkedNpcs,
       linkedCrews,
@@ -294,9 +322,18 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
       return actor;
     }
     if (actor.type === "npc") {
-      if (getNpcSystem(actor).isTutor) {
-        const next = upsertZoneTutor(getZoneSystem(this.actor).tutors, actor);
-        await this.actor.update({ "system.tutors": next });
+      const nSys = getNpcSystem(actor);
+      if (nSys.isTutor || nSys.isMerchant) {
+        const zSys = getZoneSystem(this.actor);
+        const updates: Record<string, unknown> = {};
+        if (nSys.isTutor) {
+          updates["system.tutors"] = upsertZoneTutor(zSys.tutors, actor);
+        }
+        if (nSys.isMerchant) {
+          updates["system.merchants"] = upsertZoneMerchant(zSys.merchants, actor);
+        }
+        await this.actor.update(updates);
+        await ensureNpcObserverOwnership(actor);
       } else {
         const next = upsertZoneNpc(getZoneSystem(this.actor).npcs, actor);
         await this.actor.update({ "system.npcs": next });
@@ -367,6 +404,12 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
     });
     if (res.changed) {
       await this.actor.update({ "system.tutors": res.tutors });
+      if (res.unlocked) {
+        const doc = await fromUuid(uuid);
+        if (doc && "items" in doc && doc.type === "npc") {
+          await ensureNpcObserverOwnership(doc);
+        }
+      }
       const tutorName = game.actors.contents.find((a) => matchesActorRef(uuid, a))?.name ?? "Tutor";
       await recordLogNote("crew", this.actor, `Toggled Tutor: ${tutorName}`);
     }
@@ -382,6 +425,54 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
       id: uuid.split(".").pop() ?? uuid,
     });
     await this.actor.update({ "system.tutors": next });
+  }
+
+  async _onToggleZoneMerchant(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    const uuid =
+      target.dataset.merchantUuid ??
+      target.closest<HTMLElement>("[data-merchant-uuid]")?.dataset.merchantUuid;
+    if (!uuid) return;
+    const res = toggleZoneMerchantUnlocked(getZoneSystem(this.actor).merchants, {
+      uuid,
+      id: uuid.split(".").pop() ?? uuid,
+    });
+    if (res.changed) {
+      await this.actor.update({ "system.merchants": res.merchants });
+      if (res.unlocked) {
+        const doc = await fromUuid(uuid);
+        if (doc && "items" in doc && doc.type === "npc") {
+          await ensureNpcObserverOwnership(doc);
+        }
+      }
+      const merchName =
+        game.actors.contents.find((a) => matchesActorRef(uuid, a))?.name ?? "Merchant";
+      await recordLogNote("crew", this.actor, `Toggled Merchant: ${merchName}`);
+    }
+  }
+
+  async _onUnlinkZoneMerchant(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    const uuid =
+      target.dataset.merchantUuid ??
+      target.closest<HTMLElement>("[data-merchant-uuid]")?.dataset.merchantUuid;
+    if (!uuid) return;
+    const next = removeZoneMerchant(getZoneSystem(this.actor).merchants, {
+      uuid,
+      id: uuid.split(".").pop() ?? uuid,
+    });
+    await this.actor.update({ "system.merchants": next });
+  }
+
+  async _onOpenMerchantShop(_event: Event, target: HTMLElement): Promise<void> {
+    const uuid =
+      target.dataset.merchantUuid ??
+      target.closest<HTMLElement>("[data-merchant-uuid]")?.dataset.merchantUuid;
+    if (!uuid) return;
+    const doc = await fromUuid(uuid);
+    if (doc && "items" in doc && doc.type === "npc") {
+      await MerchantShopWindow.openForMerchant(doc);
+    }
   }
 
   async _onUnlinkFaction(_event: Event, target: HTMLElement): Promise<void> {

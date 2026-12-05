@@ -9,6 +9,7 @@ import {
 } from "../data/constants.js";
 import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
 import { getGmPendingEvents, setGmPendingEvents, type LogCategory } from "../logging/settings.js";
+import { getActionCaps } from "../logic/attributes.js";
 import { getTotalClockCapacity } from "../logic/clocks.js";
 import {
   DEEP_CUTS_OVERINDULGE_CHOICES,
@@ -70,8 +71,18 @@ import {
   getZoneSystem,
 } from "../types/system.js";
 import type { DisjunctusActor } from "./actor.js";
-import { advanceWorldClock, createCategorizedClock } from "./clock.js";
-import { callerOwnsActor, dispatchGmQuery } from "./gm-queries.js";
+import { createCategorizedClock } from "./clock.js";
+import {
+  callerOwnsActor,
+  dispatchGmQuery,
+  getClientCrossActorEditState,
+  requestAdvanceClock,
+  requestGrantCrewAbility,
+  requestGrantCrewMembersResource,
+  requestZoneStateUpdate,
+  requestZoneUpgradeEventUpdate,
+} from "./gm-queries.js";
+import { setSymmetricFactionRelation } from "./relationships.js";
 
 export const DISPATCH_CLOCK_EVENT_QUERY = `${SYSTEM_ID}.dispatchClockEvent` as const;
 export const DELETE_TRIGGERING_CLOCK_QUERY = `${SYSTEM_ID}.deleteTriggeringClock` as const;
@@ -671,6 +682,7 @@ async function resolveWorldItemByUuidOrName(
 async function resolveTargetActorDoc(
   fallbackActor: DisjunctusActor,
   targetActorUuid?: string,
+  allowGmDelegatedZone = false,
 ): Promise<Actor> {
   const trimmed = targetActorUuid?.trim() ?? "";
   if (!trimmed || trimmed === fallbackActor.uuid) return fallbackActor;
@@ -680,10 +692,30 @@ async function resolveTargetActorDoc(
   if (!found || !("items" in found)) {
     throw new Error(`Could not find target actor (${trimmed}) for Event reward.`);
   }
-  if (!found.isOwner && game.user?.isGM !== true) {
+  const canDelegateZone =
+    allowGmDelegatedZone &&
+    found.type === "zone" &&
+    getClientCrossActorEditState(found) === "gm-query";
+  if (!found.isOwner && game.user?.isGM !== true && !canDelegateZone) {
     throw new Error(`Permission required on "${found.name}" to apply Event reward.`);
   }
   return found;
+}
+
+function resolveCrewOwnerForZone(actor: DisjunctusActor, zone: Actor): Actor | undefined {
+  if (actor.type === "crew") {
+    return getCrewSystem(actor).zones.some((z) => matchesActorRef(z, zone)) ? actor : undefined;
+  }
+  const { crewDoc } = resolveLinkedCrewAndZone(actor);
+  if (crewDoc && getCrewSystem(crewDoc).zones.some((z) => matchesActorRef(z, zone))) {
+    return crewDoc;
+  }
+  return game.actors.contents.find(
+    (a) =>
+      a.type === "crew" &&
+      a.isOwner &&
+      getCrewSystem(a).zones.some((z) => matchesActorRef(z, zone)),
+  );
 }
 
 async function resolveWorldAnyItem(ref: string, expectedType?: string): Promise<Item | null> {
@@ -760,12 +792,22 @@ async function executeSingleReward(
             `Cannot grant Crew Ability "${reward.itemName}" to ${actor.name}: no Crew is linked.`,
           );
         }
-        if (!crew.isOwner && game.user?.isGM !== true) {
-          throw new Error(
-            `Cannot add Crew Ability "${reward.itemName}" to ${crew.name}: owner permission required.`,
-          );
+        if (crew.isOwner || game.user?.isGM === true) {
+          await crew.createEmbeddedDocuments("Item", [data]);
+        } else {
+          const ok = await requestGrantCrewAbility(actor, crew, {
+            itemUuid: reward.itemUuid,
+            itemName: reward.itemName,
+            category: reward.category || "Crew",
+            rarity: reward.rarity,
+            ...(reward.summary ? { summary: reward.summary } : {}),
+          });
+          if (!ok) {
+            throw new Error(
+              `Cannot add Crew Ability "${reward.itemName}" to ${crew.name}: active GM required.`,
+            );
+          }
         }
-        await crew.createEmbeddedDocuments("Item", [data]);
         return `Gained Crew Ability for ${crew.name}: ${reward.itemName}`;
       }
 
@@ -813,7 +855,7 @@ async function executeSingleReward(
     }
 
     case "unlockEnhancement": {
-      const targetDoc = await resolveTargetActorDoc(actor, reward.targetActorUuid);
+      const targetDoc = await resolveTargetActorDoc(actor, reward.targetActorUuid, true);
       const targetItem =
         (reward.itemId ? targetDoc.items.get(reward.itemId) : undefined) ??
         targetDoc.items.contents.find(
@@ -832,8 +874,24 @@ async function executeSingleReward(
                   e.label.trim().toLowerCase() === reward.enhancementLabel.trim().toLowerCase(),
               );
         if (idx >= 0 && enhs[idx]) {
-          const updated = enhs.map((e, i) => (i === idx ? { ...e, unlocked: true } : e));
-          await targetItem.update({ "system.enhancements": updated });
+          if (targetDoc.isOwner || game.user?.isGM === true) {
+            const updated = enhs.map((e, i) => (i === idx ? { ...e, unlocked: true } : e));
+            await targetItem.update({ "system.enhancements": updated });
+          } else if (targetDoc.type === "zone") {
+            const crewOwner = resolveCrewOwnerForZone(actor, targetDoc);
+            if (
+              !crewOwner ||
+              !(await requestZoneUpgradeEventUpdate(crewOwner, targetDoc, {
+                mode: "unlockEnhancement",
+                itemId: targetItem.id,
+                itemName: targetItem.name,
+                enhancementIndex: reward.enhancementIndex,
+                enhancementLabel: reward.enhancementLabel,
+              }))
+            ) {
+              throw new Error(`Active GM required to unlock enhancement on ${targetDoc.name}.`);
+            }
+          }
         }
       }
       return `Unlocked enhancement on ${reward.itemName}: ${reward.enhancementLabel}`;
@@ -884,8 +942,9 @@ async function executeSingleReward(
     case "addActionPip": {
       if (actor.type !== "character") return describeEventReward(reward);
       const sys = getCharacterSystem(actor);
+      const { maxNormalPips } = getActionCaps(sys.forceSensitive, sys.actualized);
       const currentAction = sys.attributes[reward.attribute].actions[reward.action];
-      const nextPips = Math.min(3, (currentAction?.pips ?? 0) + 1);
+      const nextPips = Math.min(maxNormalPips, (currentAction?.pips ?? 0) + 1);
       const payload: Record<string, unknown> = {
         [`system.attributes.${reward.attribute}.actions.${reward.action}.pips`]: nextPips,
       };
@@ -903,8 +962,9 @@ async function executeSingleReward(
         reward.candidates[0];
       if (!pickedAction) return describeEventReward(reward);
       const sys = getCharacterSystem(actor);
+      const { maxNormalPips } = getActionCaps(sys.forceSensitive, sys.actualized);
       const current = sys.attributes[reward.attribute].actions[pickedAction.action];
-      const nextPips = Math.min(3, (current?.pips ?? 0) + 1);
+      const nextPips = Math.min(maxNormalPips, (current?.pips ?? 0) + 1);
       await actor.update({
         [`system.attributes.${reward.attribute}.actions.${pickedAction.action}.pips`]: nextPips,
         [`system.attributes.${reward.attribute}.actions.${pickedAction.action}.visible`]: true,
@@ -924,10 +984,12 @@ async function executeSingleReward(
 
     case "replaceAttributeBonus": {
       if (actor.type !== "character") return describeEventReward(reward);
-      const attr = getCharacterSystem(actor).attributes[reward.attribute];
+      const sys = getCharacterSystem(actor);
+      const { maxNormalPips } = getActionCaps(sys.forceSensitive, sys.actualized);
+      const attr = sys.attributes[reward.attribute];
       const nextBonus = Math.max(0, (attr.bonus ?? 0) - 1);
       const currentPips = attr.actions[reward.action]?.pips ?? 0;
-      const nextPips = Math.min(3, currentPips + 1);
+      const nextPips = Math.min(maxNormalPips, currentPips + 1);
       await actor.update({
         [`system.attributes.${reward.attribute}.bonus`]: nextBonus,
         [`system.attributes.${reward.attribute}.actions.${reward.action}.pips`]: nextPips,
@@ -988,15 +1050,21 @@ async function executeSingleReward(
       const members = game.actors.contents.filter(
         (a) => a.type === "character" && matchesActorRef(getCharacterSystem(a).crewUuid, actor),
       );
+      if (members.length === 0) return "No crewmembers linked (+0 Stash)";
+      if (game.user?.isGM !== true && members.some((pc) => !pc.isOwner)) {
+        const updatedCount = await requestGrantCrewMembersResource(actor, "stash", reward.amount);
+        if (updatedCount <= 0) {
+          throw new Error("Active GM required to grant Stash to all crewmembers.");
+        }
+        return `+${reward.amount} Stash for ${updatedCount} crewmember(s)`;
+      }
       for (const pc of members) {
         const prev = getCharacterSystem(pc).stash;
         const next = Math.max(0, Math.min(40, prev + reward.amount));
         await pc.update({ "system.stash": next });
         await recordSheetChange("coinStash", pc, `Stash: ${prev} → ${next}`, "system.stash", prev, next);
       }
-      return members.length > 0
-        ? `+${reward.amount} Stash for ${members.length} crewmember(s)`
-        : "No crewmembers linked (+0 Stash)";
+      return `+${reward.amount} Stash for ${members.length} crewmember(s)`;
     }
 
     case "addCrewMembersXp": {
@@ -1004,15 +1072,21 @@ async function executeSingleReward(
       const members = game.actors.contents.filter(
         (a) => a.type === "character" && matchesActorRef(getCharacterSystem(a).crewUuid, actor),
       );
+      if (members.length === 0) return "No crewmembers linked (+0 XP)";
+      if (game.user?.isGM !== true && members.some((pc) => !pc.isOwner)) {
+        const updatedCount = await requestGrantCrewMembersResource(actor, "xp", reward.amount);
+        if (updatedCount <= 0) {
+          throw new Error("Active GM required to grant XP to all crewmembers.");
+        }
+        return `+${reward.amount} XP for ${updatedCount} crewmember(s)`;
+      }
       for (const pc of members) {
         const prev = getAdvancementSystem(pc).xp;
         const next = prev + reward.amount;
         await pc.update({ "system.levelUp.xp": next });
         await recordSheetChange("xp", pc, `XP: ${prev} → ${next}`, "system.levelUp.xp", prev, next);
       }
-      return members.length > 0
-        ? `+${reward.amount} XP for ${members.length} crewmember(s)`
-        : "No crewmembers linked (+0 XP)";
+      return `+${reward.amount} XP for ${members.length} crewmember(s)`;
     }
 
     case "clearTempted": {
@@ -1030,6 +1104,7 @@ async function executeSingleReward(
       await createCategorizedClock("project", actor, reward.clockName, {
         max: reward.max,
         completionEvent: reward.completionEvent,
+        bypassPlayerRestriction: true,
       });
       return `Started ${reward.max}-clock project: ${reward.clockName}`;
     }
@@ -1179,7 +1254,7 @@ async function executeSingleReward(
     }
 
     case "unlockUpgrade": {
-      const targetDoc = await resolveTargetActorDoc(actor, reward.targetActorUuid);
+      const targetDoc = await resolveTargetActorDoc(actor, reward.targetActorUuid, true);
       const item =
         targetDoc.items.get(reward.itemId) ??
         targetDoc.items.contents.find(
@@ -1188,7 +1263,21 @@ async function executeSingleReward(
       if (!item || item.type !== "upgrade") {
         throw new Error(`Upgrade "${reward.itemName}" not found on ${targetDoc.name}.`);
       }
-      await item.update({ "system.unlocked": true });
+      if (targetDoc.isOwner || game.user?.isGM === true) {
+        await item.update({ "system.unlocked": true });
+      } else if (targetDoc.type === "zone") {
+        const crewOwner = resolveCrewOwnerForZone(actor, targetDoc);
+        if (
+          !crewOwner ||
+          !(await requestZoneUpgradeEventUpdate(crewOwner, targetDoc, {
+            mode: "unlock",
+            itemId: item.id,
+            itemName: item.name,
+          }))
+        ) {
+          throw new Error(`Active GM required to unlock Zone Upgrade on ${targetDoc.name}.`);
+        }
+      }
       const upgSys = getUpgradeSystem(item);
       if (
         reward.triggerOptionsEvent !== false &&
@@ -1208,20 +1297,35 @@ async function executeSingleReward(
     }
 
     case "selectUpgradeOption": {
-      const targetDoc = await resolveTargetActorDoc(actor, reward.targetActorUuid);
+      const targetDoc = await resolveTargetActorDoc(actor, reward.targetActorUuid, true);
       const item = targetDoc.items.get(reward.itemId);
       if (!item || item.type !== "upgrade") {
         throw new Error(`Upgrade "${reward.itemName}" not found on ${targetDoc.name}.`);
       }
-      await item.update({
-        "system.unlocked": true,
-        "system.selectedOption": reward.optionIndex,
-      });
+      if (targetDoc.isOwner || game.user?.isGM === true) {
+        await item.update({
+          "system.unlocked": true,
+          "system.selectedOption": reward.optionIndex,
+        });
+      } else if (targetDoc.type === "zone") {
+        const crewOwner = resolveCrewOwnerForZone(actor, targetDoc);
+        if (
+          !crewOwner ||
+          !(await requestZoneUpgradeEventUpdate(crewOwner, targetDoc, {
+            mode: "selectOption",
+            itemId: item.id,
+            itemName: item.name,
+            optionIndex: reward.optionIndex,
+          }))
+        ) {
+          throw new Error(`Active GM required to select Zone Upgrade option on ${targetDoc.name}.`);
+        }
+      }
       return `${item.name}: selected ${reward.optionLabel}`;
     }
 
     case "unlockUpgradeImprovement": {
-      const targetDoc = await resolveTargetActorDoc(actor, reward.targetActorUuid);
+      const targetDoc = await resolveTargetActorDoc(actor, reward.targetActorUuid, true);
       const item = targetDoc.items.get(reward.itemId);
       if (!item || item.type !== "upgrade") {
         throw new Error(`Upgrade "${reward.itemName}" not found on ${targetDoc.name}.`);
@@ -1237,16 +1341,32 @@ async function executeSingleReward(
           : tier.options.length === 1 && tier.selectedOption < 0
             ? 0
             : undefined;
-      const updated = improvements.map((t, idx) =>
-        idx === reward.tierIndex
-          ? {
-              ...t,
-              unlocked: true,
-              ...(resolvedOption !== undefined ? { selectedOption: resolvedOption } : {}),
-            }
-          : t,
-      );
-      await item.update({ "system.improvements": updated });
+      if (targetDoc.isOwner || game.user?.isGM === true) {
+        const updated = improvements.map((t, idx) =>
+          idx === reward.tierIndex
+            ? {
+                ...t,
+                unlocked: true,
+                ...(resolvedOption !== undefined ? { selectedOption: resolvedOption } : {}),
+              }
+            : t,
+        );
+        await item.update({ "system.improvements": updated });
+      } else if (targetDoc.type === "zone") {
+        const crewOwner = resolveCrewOwnerForZone(actor, targetDoc);
+        if (
+          !crewOwner ||
+          !(await requestZoneUpgradeEventUpdate(crewOwner, targetDoc, {
+            mode: "unlockImprovement",
+            itemId: item.id,
+            itemName: item.name,
+            tierIndex: reward.tierIndex,
+            ...(resolvedOption !== undefined ? { selectedOption: resolvedOption } : {}),
+          }))
+        ) {
+          throw new Error(`Active GM required to unlock Zone Improvement on ${targetDoc.name}.`);
+        }
+      }
       if (
         reward.selectedOption === undefined &&
         reward.triggerOptionsEvent !== false &&
@@ -1289,17 +1409,24 @@ async function executeSingleReward(
     }
 
     case "adjustZoneHeat": {
-      const { zoneDoc } = resolveLinkedCrewAndZone(actor);
-      if (!zoneDoc) {
+      const { crewDoc, zoneDoc } = resolveLinkedCrewAndZone(actor);
+      if (!zoneDoc || !crewDoc) {
         return `No active Zone linked (+${reward.delta} Heat pending)`;
       }
       const prev = getZoneSystem(zoneDoc).heat;
       const next = Math.max(0, Math.min(ZONE_MAX_HEAT, prev + reward.delta));
-      const zoneUpdates: Record<string, unknown> = { "system.heat": next };
-      if (next >= ZONE_MAX_HEAT && !getZoneSystem(zoneDoc).known) {
-        zoneUpdates["system.known"] = true;
+      if (zoneDoc.isOwner || game.user?.isGM === true) {
+        const zoneUpdates: Record<string, unknown> = { "system.heat": next };
+        if (next >= ZONE_MAX_HEAT && !getZoneSystem(zoneDoc).known) {
+          zoneUpdates["system.known"] = true;
+        }
+        await zoneDoc.update(zoneUpdates);
+      } else {
+        const ok = await requestZoneStateUpdate(crewDoc, zoneDoc, "heat", next);
+        if (!ok) {
+          throw new Error(`Active GM required to adjust Heat on ${zoneDoc.name}.`);
+        }
       }
-      await zoneDoc.update(zoneUpdates);
       return `${zoneDoc.name} Heat: ${prev} → ${next}`;
     }
 
@@ -1330,12 +1457,13 @@ async function executeSingleReward(
             max: 8,
             description:
               "Reversing the clock costs 1 Coin per tick. If it fills, face some real trouble.",
+            bypassPlayerRestriction: true,
           })) ?? undefined;
       }
       if (!debtClock) {
         return "Big Spender: start an 8-clock 'In Debt' at +2 ticks";
       }
-      await advanceWorldClock(debtClock, 2);
+      await requestAdvanceClock(debtClock, 2);
       return `No Coin — ${debtClock.name}: +2 ticks`;
     }
 
@@ -1364,10 +1492,14 @@ async function executeSingleReward(
       );
       const prevStatus = existing?.status ?? 0;
       const nextStatus = Math.max(-3, Math.min(3, prevStatus + reward.delta));
-      const crewUpsert = upsertFactionRelation(getCrewSystem(crewDoc).relations, factionDoc, nextStatus);
-      const facUpsert = upsertFactionRelation(getFactionSystem(factionDoc).relations, crewDoc, nextStatus);
-      if (crewUpsert.changed) await crewDoc.update({ "system.relations": crewUpsert.relations });
-      if (facUpsert.changed) await factionDoc.update({ "system.relations": facUpsert.relations });
+      if (crewDoc.isOwner && factionDoc.isOwner) {
+        const crewUpsert = upsertFactionRelation(getCrewSystem(crewDoc).relations, factionDoc, nextStatus);
+        const facUpsert = upsertFactionRelation(getFactionSystem(factionDoc).relations, crewDoc, nextStatus);
+        if (crewUpsert.changed) await crewDoc.update({ "system.relations": crewUpsert.relations });
+        if (facUpsert.changed) await factionDoc.update({ "system.relations": facUpsert.relations });
+      } else {
+        await setSymmetricFactionRelation(crewDoc, factionDoc, nextStatus);
+      }
       return `${factionDoc.name} Status: ${prevStatus} → ${nextStatus}`;
     }
 
@@ -1531,10 +1663,9 @@ export async function applyEventOptions(
   const followUpBlueprints: EventBlueprint[] = [];
   const summaries: string[] = [];
   try {
-    // Pre-validate Crew Ability routing across all selected rewards before mutating anything.
-    if (target.type === "character") {
-      for (const reward of allRewards) {
-        if (reward.kind !== "addAbility") continue;
+    // Pre-validate cross-actor permissions & GM delegation availability before mutating anything.
+    for (const reward of allRewards) {
+      if (reward.kind === "addAbility" && target.type === "character") {
         const worldDoc = await resolveWorldItemByUuidOrName(
           reward.itemUuid,
           reward.itemName,
@@ -1553,10 +1684,47 @@ export async function applyEventOptions(
             `Cannot grant Crew Ability "${reward.itemName}" to ${target.name}: no Crew is linked.`,
           );
         }
-        if (!crew.isOwner && game.user?.isGM !== true) {
+        if (getClientCrossActorEditState(crew) === "gm-offline" && game.user?.isGM !== true) {
           throw new Error(
-            `Cannot add Crew Ability "${reward.itemName}" to ${crew.name}: owner permission required.`,
+            `Cannot add Crew Ability "${reward.itemName}" to ${crew.name}: an active GM must be online.`,
           );
+        }
+      } else if (
+        (reward.kind === "addCrewMembersXp" || reward.kind === "addCrewMembersStash") &&
+        target.type === "crew" &&
+        game.user?.isGM !== true
+      ) {
+        const members = game.actors.contents.filter(
+          (a) => a.type === "character" && matchesActorRef(getCharacterSystem(a).crewUuid, target),
+        );
+        if (members.some((pc) => getClientCrossActorEditState(pc) === "gm-offline")) {
+          throw new Error("An active GM must be online to update all crewmembers.");
+        }
+      } else if (
+        (reward.kind === "unlockUpgrade" ||
+          reward.kind === "selectUpgradeOption" ||
+          reward.kind === "unlockUpgradeImprovement" ||
+          reward.kind === "unlockEnhancement") &&
+        reward.targetActorUuid &&
+        game.user?.isGM !== true
+      ) {
+        const resolvedTarget = await resolveTargetActorDoc(target, reward.targetActorUuid, true);
+        if (
+          resolvedTarget.type === "zone" &&
+          !resolvedTarget.isOwner &&
+          !resolveCrewOwnerForZone(target, resolvedTarget)
+        ) {
+          throw new Error(`Permission required on "${resolvedTarget.name}" to apply Event reward.`);
+        }
+      } else if (reward.kind === "adjustZoneHeat" && game.user?.isGM !== true) {
+        const { crewDoc, zoneDoc } = resolveLinkedCrewAndZone(target);
+        if (zoneDoc && crewDoc && getClientCrossActorEditState(zoneDoc) === "gm-offline") {
+          throw new Error(`An active GM must be online to update Heat on ${zoneDoc.name}.`);
+        }
+      } else if (reward.kind === "adjustFactionStatus" && game.user?.isGM !== true) {
+        const { crewDoc } = resolveLinkedCrewAndZone(target);
+        if (crewDoc && getClientCrossActorEditState({ isOwner: crewDoc.isOwner }) === "gm-offline") {
+          throw new Error("An active GM must be online to adjust Faction status.");
         }
       }
     }
@@ -1670,13 +1838,17 @@ export async function cleanupTriggeringClock(
   const clock = found && "items" in found && found.type === "clock" ? found : null;
   const fallbackRef = { uuid: clockUuid, id: clockUuid.split(".").pop() ?? clockUuid };
 
-  if (preferredActor) {
-    await unlinkClockFromActor(preferredActor, clock ?? fallbackRef);
+  if (!clock) {
+    if (preferredActor) {
+      await unlinkClockFromActor(preferredActor, fallbackRef);
+    }
+    return;
   }
 
-  if (!clock) return;
-
   if (clock.isOwner || game.user?.isGM === true) {
+    if (preferredActor) {
+      await unlinkClockFromActor(preferredActor, clock);
+    }
     for (const owner of game.actors.contents) {
       if (owner.type === "clock") continue;
       await unlinkClockFromActor(owner, clock);
@@ -1687,7 +1859,14 @@ export async function cleanupTriggeringClock(
     return;
   }
 
-  await dispatchGmQuery(DELETE_TRIGGERING_CLOCK_QUERY, { clockUuid: clock.uuid });
+  // Dispatch GM deletion BEFORE unlinking locally so handleDeleteTriggeringClockQuery
+  // can verify caller ownership through the Actor -> Clock link.
+  const deleted = await dispatchGmQuery<boolean>(DELETE_TRIGGERING_CLOCK_QUERY, {
+    clockUuid: clock.uuid,
+  });
+  if (!deleted && preferredActor) {
+    await unlinkClockFromActor(preferredActor, clock);
+  }
 }
 
 /**

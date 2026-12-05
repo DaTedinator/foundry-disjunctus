@@ -1,0 +1,185 @@
+/* ==========================================================================
+   Merchant Shop Window Styles
+   ========================================================================== */
+
+.disjunctus.merchant-shop {
+  .window-content {
+    padding: 0.75rem;
+  }
+
+  .disjunctus-shop-window {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .shop-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid var(--dj-border-subtle);
+  }
+
+  .shop-merchant-id {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .shop-merchant-title-group {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .shop-title {
+    margin: 0;
+    font-family: var(--dj-font-display);
+    font-size: 1.15rem;
+    letter-spacing: 0.03em;
+  }
+
+  .shop-buyer-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.22rem 0.55rem;
+    border-radius: 4px;
+    background: var(--dj-surface);
+    border: 1px solid var(--dj-border-subtle);
+    font-size: 0.84rem;
+  }
+
+  .shop-coin-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    color: var(--dj-accent);
+    font-family: var(--dj-font-mono);
+  }
+
+  .shop-no-buyer-note {
+    color: var(--dj-stress);
+    font-weight: 700;
+  }
+
+  .shop-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+
+  .shop-item-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .shop-item-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.4rem 0.55rem;
+    background: var(--dj-surface);
+    border: 1px solid var(--dj-border-subtle);
+    border-radius: 4px;
+
+    &.is-unaffordable {
+      opacity: 0.62;
+    }
+  }
+
+  .shop-item-info {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .shop-item-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.4rem;
+  }
+
+  .shop-item-name {
+    font-weight: 700;
+    font-size: 0.94rem;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--dj-link-hover);
+    }
+  }
+
+  .shop-item-meta {
+    font-family: var(--dj-font-mono);
+    font-size: 0.74rem;
+  }
+
+  .shop-item-summary {
+    font-size: 0.8rem;
+    line-height: 1.3;
+
+    p {
+      margin: 0;
+    }
+  }
+
+  .shop-item-actions {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+
+  .shop-price-badge {
+    font-family: var(--dj-font-mono);
+    font-size: 0.78rem;
+    font-weight: 700;
+    padding: 0.1rem 0.4rem;
+    border-radius: 3px;
+    background: var(--dj-surface-alt);
+    border: 1px solid var(--dj-border-subtle);
+    color: var(--dj-accent);
+  }
+
+  .shop-buy-btn {
+    padding: 0.22rem 0.65rem;
+    min-height: unset;
+    height: auto;
+    border-radius: 3px;
+    border: 1px solid var(--dj-accent);
+    background: var(--dj-bar-bg);
+    color: var(--dj-bar-text);
+    font-family: var(--dj-font-display);
+    font-size: 0.78rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      color: var(--dj-accent);
+      box-shadow: 0 0 6px var(--dj-accent-glow);
+    }
+
+    &:disabled,
+    &.is-disabled {
+      opacity: 0.45;
+      border-color: var(--dj-border);
+      background: var(--dj-surface-alt);
+      color: var(--dj-text-muted);
+      cursor: not-allowed;
+      box-shadow: none;
+    }
+  }
+}

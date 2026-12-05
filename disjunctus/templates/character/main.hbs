@@ -154,7 +154,7 @@
       <section class="gear-section">
         <header class="section-bar-header {{#if isOverLoad}}load-over-capacity{{/if}}">
           <h3 class="section-bar-title">
-            Gear — Load: {{derived.carriedLoad}}{{#if maxLoad}} / {{maxLoad}}{{/if}}
+            Gear — Load: {{carriedLoad}}{{#if maxLoad}} / {{maxLoad}}{{/if}}
           </h3>
           {{#if editable}}
             <button type="button" class="section-bar-btn" data-action="clearLoad">Clear Load</button>
@@ -194,23 +194,41 @@
             {{#if editable}}
               <button type="button" class="icon-btn-subtle add-gear-btn" data-action="createGear" data-load="1">+ New Light Item</button>
             {{/if}}
-            <ul class="gear-list">
-              {{#each discreetGear}}
-                <li data-item-id="{{this.id}}">
-                  <div class="gear-row">
-                    {{#if this.isZeroLoad}}
-                      <input type="checkbox" checked disabled data-tooltip="0-Load (Always available)" />
-                    {{else}}
-                      <input type="checkbox" data-action="toggleCarried" {{#if this.carried}}checked{{/if}} />
-                    {{/if}}
-                    <span class="gear-name {{#if this.isZeroLoad}}zero-load{{/if}} {{#if this.fine}}item-fine{{/if}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</span>
-                    {{#if @root.editable}}
-                      <button type="button" class="subtle-x" data-action="deleteItem">×</button>
-                    {{/if}}
-                  </div>
-                </li>
-              {{/each}}
-            </ul>
+            {{#if discreetArmoryGear.length}}
+              <ul class="gear-list">
+                {{#each discreetArmoryGear}}
+                  <li data-armory-item-id="{{this.armoryItemId}}" data-crew-uuid="{{this.crewUuid}}">
+                    <div class="gear-row">
+                      {{#if this.isZeroLoad}}
+                        <input type="checkbox" checked disabled data-tooltip="0-Load (Always available)" />
+                      {{else}}
+                        <input type="checkbox" data-action="toggleCarried" {{#if this.carried}}checked{{/if}} />
+                      {{/if}}
+                      <span class="gear-name {{#if this.isZeroLoad}}zero-load{{/if}} {{#if this.fine}}item-fine{{/if}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</span>
+                    </div>
+                  </li>
+                {{/each}}
+              </ul>
+            {{/if}}
+            {{#if discreetPersonalGear.length}}
+              <ul class="gear-list gear-personal-section">
+                {{#each discreetPersonalGear}}
+                  <li data-item-id="{{this.id}}">
+                    <div class="gear-row">
+                      {{#if this.isZeroLoad}}
+                        <input type="checkbox" checked disabled data-tooltip="0-Load (Always available)" />
+                      {{else}}
+                        <input type="checkbox" data-action="toggleCarried" {{#if this.carried}}checked{{/if}} />
+                      {{/if}}
+                      <span class="gear-name {{#if this.isZeroLoad}}zero-load{{/if}} {{#if this.fine}}item-fine{{/if}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</span>
+                      {{#if @root.editable}}
+                        <button type="button" class="subtle-x" data-action="deleteItem">×</button>
+                      {{/if}}
+                    </div>
+                  </li>
+                {{/each}}
+              </ul>
+            {{/if}}
           </div>
 
           <div class="gear-group {{#if isDiscreet}}load-dimmed{{/if}}">
@@ -224,22 +242,39 @@
             {{#if editable}}
               <button type="button" class="icon-btn-subtle add-gear-btn" data-action="createGear" data-load="2">+ New Heavy Item</button>
             {{/if}}
-            <ul class="gear-list">
-              {{#each conspicuousGear}}
-                <li data-item-id="{{this.id}}" class="{{#if (and ../isDiscreet (not this.carried))}}dimmed-item{{/if}}">
-                  <div class="gear-row">
-                    <span class="double-check">
-                      <input type="checkbox" data-action="toggleCarried" {{#if this.carried}}checked{{/if}} />
-                      <input type="checkbox" data-action="toggleCarried" {{#if this.carried}}checked{{/if}} />
-                    </span>
-                    <span class="gear-name {{#if this.fine}}item-fine{{/if}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</span>
-                    {{#if @root.editable}}
-                      <button type="button" class="subtle-x" data-action="deleteItem">×</button>
-                    {{/if}}
-                  </div>
-                </li>
-              {{/each}}
-            </ul>
+            {{#if conspicuousArmoryGear.length}}
+              <ul class="gear-list">
+                {{#each conspicuousArmoryGear}}
+                  <li data-armory-item-id="{{this.armoryItemId}}" data-crew-uuid="{{this.crewUuid}}" class="{{#if (and @root.isDiscreet (not this.carried))}}dimmed-item{{/if}}">
+                    <div class="gear-row">
+                      <span class="double-check">
+                        <input type="checkbox" data-action="toggleCarried" {{#if this.carried}}checked{{/if}} />
+                        <input type="checkbox" data-action="toggleCarried" {{#if this.carried}}checked{{/if}} />
+                      </span>
+                      <span class="gear-name {{#if this.fine}}item-fine{{/if}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</span>
+                    </div>
+                  </li>
+                {{/each}}
+              </ul>
+            {{/if}}
+            {{#if conspicuousPersonalGear.length}}
+              <ul class="gear-list gear-personal-section">
+                {{#each conspicuousPersonalGear}}
+                  <li data-item-id="{{this.id}}" class="{{#if (and @root.isDiscreet (not this.carried))}}dimmed-item{{/if}}">
+                    <div class="gear-row">
+                      <span class="double-check">
+                        <input type="checkbox" data-action="toggleCarried" {{#if this.carried}}checked{{/if}} />
+                        <input type="checkbox" data-action="toggleCarried" {{#if this.carried}}checked{{/if}} />
+                      </span>
+                      <span class="gear-name {{#if this.fine}}item-fine{{/if}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</span>
+                      {{#if @root.editable}}
+                        <button type="button" class="subtle-x" data-action="deleteItem">×</button>
+                      {{/if}}
+                    </div>
+                  </li>
+                {{/each}}
+              </ul>
+            {{/if}}
           </div>
         </div>
       </section>

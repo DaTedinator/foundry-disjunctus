@@ -51,7 +51,18 @@ export class DisjunctusActor extends Actor {
 
     const sys = getCharacterSystem(this);
     const actionCaps = getActionCaps(sys.forceSensitive, sys.actualized);
-    const carriedLoad = computeCarriedLoad(this.items.contents);
+    const crewActor =
+      sys.crewUuid.trim() && typeof game !== "undefined" && Array.isArray(game.actors?.contents)
+        ? game.actors.contents.find(
+            (a) => a.type === "crew" && matchesActorRef(sys.crewUuid, a),
+          )
+        : undefined;
+    const armoryItems = crewActor ? crewActor.items.contents.filter((i) => i.type === "gear") : [];
+    const carriedLoad = computeCarriedLoad(
+      this.items.contents,
+      armoryItems,
+      sys.load.carriedArmoryIds,
+    );
     const lifestyle = computeLifestyleRating(sys.stash);
 
     const derivedAttrs = {} as Record<AttributeKey, { rating: number; displayName: string }>;

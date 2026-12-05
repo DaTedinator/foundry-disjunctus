@@ -65,6 +65,8 @@
   --dj-die-failure-bg: rgba(201, 53, 58, 0.15);
   --dj-die-failure-border: #c9353a;
   --dj-die-failure-text: #9c2227;
+  --dj-personal-gear-bg: rgba(212, 136, 30, 0.1);
+  --dj-personal-gear-glow: rgba(212, 136, 30, 0.34);
 }
 
 .theme-dark {
@@ -122,4 +124,6 @@
   --dj-die-failure-bg: rgba(224, 79, 84, 0.2);
   --dj-die-failure-border: #e04f54;
   --dj-die-failure-text: #ff7c80;
+  --dj-personal-gear-bg: rgba(224, 159, 62, 0.12);
+  --dj-personal-gear-glow: rgba(224, 159, 62, 0.42);
 }

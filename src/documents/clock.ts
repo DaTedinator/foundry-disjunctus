@@ -10,6 +10,7 @@ import { getClockSystem } from "../types/system.js";
 import type { DisjunctusActor } from "./actor.js";
 import { cleanupTriggeringClock, handleClockCompleted } from "./events.js";
 import { ensureAutoSortFolderForActor } from "./folders.js";
+import { requestCreateClock, warnGmRequired } from "./gm-queries.js";
 
 /**
  * Advance or rewind a world `clock` Actor by `delta` segments, firing any attached
@@ -137,10 +138,34 @@ export async function createCategorizedClock(
     readonly description?: string;
     readonly completionEvent?: EventBlueprint | null;
     readonly deleteOnComplete?: boolean;
+    readonly bypassPlayerRestriction?: boolean;
   },
 ): Promise<Actor | undefined> {
-  if (game.user?.isGM !== true && getWorldBooleanSetting("restrictPlayerClocks")) {
+  if (
+    !options?.bypassPlayerRestriction &&
+    game.user?.isGM !== true &&
+    getWorldBooleanSetting("restrictPlayerClocks")
+  ) {
     ui.notifications.warn("Only the GM can create new Clocks.");
+    return undefined;
+  }
+
+  const canCreateActor =
+    game.user?.isGM === true ||
+    (typeof game.user?.hasPermission === "function"
+      ? game.user.hasPermission("ACTOR_CREATE")
+      : true);
+
+  if (!canCreateActor) {
+    if (ownerActor && ownerActor.isOwner) {
+      const createdUuid = await requestCreateClock(category, ownerActor, name, options);
+      if (!createdUuid) return undefined;
+      const resolved =
+        game.actors.contents.find((a) => a.type === "clock" && a.uuid === createdUuid) ??
+        (await fromUuid(createdUuid));
+      return resolved && "items" in resolved && resolved.type === "clock" ? resolved : undefined;
+    }
+    warnGmRequired();
     return undefined;
   }
 

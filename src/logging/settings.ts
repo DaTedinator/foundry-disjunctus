@@ -154,13 +154,21 @@ export function registerSystemSettings(): void {
     });
   }
 
-  // 4. Hidden System State (GM Event Inbox)
+  // 4. Hidden System State (GM Event Inbox & Migrations)
   game.settings.register(SYSTEM_ID, "gmPendingEvents", {
     name: "GM Pending Events",
     scope: "world",
     config: false,
     type: Array,
     default: [],
+  });
+
+  game.settings.register(SYSTEM_ID, "migrationVersion", {
+    name: "System Migration Version",
+    scope: "world",
+    config: false,
+    type: Number,
+    default: 0,
   });
 }
 
