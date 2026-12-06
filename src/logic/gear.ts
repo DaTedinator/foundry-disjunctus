@@ -199,35 +199,43 @@ export function computeShopPurchase(
 export interface CharacterGearPartition<T> {
   readonly discreetArmory: readonly T[];
   readonly discreetPersonal: readonly T[];
+  readonly discreetSupply: readonly T[];
   readonly conspicuousArmory: readonly T[];
   readonly conspicuousPersonal: readonly T[];
+  readonly conspicuousSupply: readonly T[];
   readonly discreet: readonly T[];
   readonly conspicuous: readonly T[];
 }
 
 /**
  * Partition Character gear into Discreet (`load <= 1`) and Conspicuous (`load >= 2`) tiers,
- * ordering Crew Armory items before personal items and sorting each bucket by load ascending
- * then name alphabetically without mutating inputs.
+ * ordering Crew Armory items first, personal items second, and Supply Clock items last,
+ * sorting each bucket by load ascending then name alphabetically without mutating inputs.
  *
  * @param armoryItems - Gear items provided by the linked Crew Armory.
  * @param personalItems - Gear items owned directly by the Character.
- * @returns Partitioned and crew-first ordered gear lists for Discreet and Conspicuous columns.
+ * @param supplyItems - Gear items attached to the Character's linked Supply Clocks.
+ * @returns Partitioned and ordered gear lists for Discreet and Conspicuous columns.
  */
 export function partitionCharacterGear<T extends { readonly load: number; readonly name: string }>(
   armoryItems: readonly T[],
   personalItems: readonly T[],
+  supplyItems: readonly T[] = [],
 ): CharacterGearPartition<T> {
   const discreetArmory = armoryItems.filter((g) => g.load <= 1).sort(compareGearByLoadAndName);
   const discreetPersonal = personalItems.filter((g) => g.load <= 1).sort(compareGearByLoadAndName);
+  const discreetSupply = supplyItems.filter((g) => g.load <= 1).sort(compareGearByLoadAndName);
   const conspicuousArmory = armoryItems.filter((g) => g.load >= 2).sort(compareGearByLoadAndName);
   const conspicuousPersonal = personalItems.filter((g) => g.load >= 2).sort(compareGearByLoadAndName);
+  const conspicuousSupply = supplyItems.filter((g) => g.load >= 2).sort(compareGearByLoadAndName);
   return {
     discreetArmory,
     discreetPersonal,
+    discreetSupply,
     conspicuousArmory,
     conspicuousPersonal,
-    discreet: [...discreetArmory, ...discreetPersonal],
-    conspicuous: [...conspicuousArmory, ...conspicuousPersonal],
+    conspicuousSupply,
+    discreet: [...discreetArmory, ...discreetPersonal, ...discreetSupply],
+    conspicuous: [...conspicuousArmory, ...conspicuousPersonal, ...conspicuousSupply],
   };
 }

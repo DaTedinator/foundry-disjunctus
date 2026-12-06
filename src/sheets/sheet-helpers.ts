@@ -1,3 +1,4 @@
+import { matchesActorRef } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
 import { triggerUpgradeOptionsIfNeeded } from "../documents/events.js";
 import {
@@ -7,6 +8,7 @@ import {
 } from "../documents/gm-queries.js";
 import { recordLogNote } from "../logging/change-log.js";
 import { toClockViewData, type ClockViewData } from "../logic/clocks.js";
+import { isSupplyNpcUsableInActiveZone, type SupplyZoneSnapshot } from "../logic/supply.js";
 import { escapeHtml, isRichTextEmpty } from "../logic/text.js";
 import {
   getActiveUpgradeEffect,
@@ -14,7 +16,13 @@ import {
   getUnlockedEnhancements,
   type EnhancementEntry,
 } from "../logic/upgrades.js";
-import { getUpgradeSystem } from "../types/system.js";
+import {
+  getCharacterSystem,
+  getClockSystem,
+  getCrewSystem,
+  getUpgradeSystem,
+  getZoneSystem,
+} from "../types/system.js";
 
 /**
  * Prompt the user for a single trimmed text string via DialogV2.
@@ -774,4 +782,125 @@ export async function resolveDroppedFolder(
     }
   }
   return null;
+}
+
+/**
+ * Snapshot all world `zone` Actors for Supply Clock Zone-restriction checks.
+ *
+ * @returns Array of `SupplyZoneSnapshot` entries.
+ */
+export function buildSupplyZoneSnapshots(): SupplyZoneSnapshot[] {
+  return game.actors
+    .filter((a) => a.type === "zone")
+    .map((z) => {
+      const zSys = getZoneSystem(z);
+      return {
+        uuid: z.uuid,
+        id: z.id,
+        name: z.name,
+        pointOfContactUuid: zSys.pointOfContactUuid,
+        npcs: zSys.npcs,
+        tutors: zSys.tutors,
+        merchants: zSys.merchants,
+        medics: zSys.medics,
+      };
+    });
+}
+
+/**
+ * Resolve the active Zone UUID for a Character (via linked Crew) or Crew Actor.
+ *
+ * @param actor - Character or Crew Actor.
+ * @returns Trimmed active Zone UUID, or empty string if none is selected.
+ */
+export async function resolveActorActiveZoneUuid(actor: Actor): Promise<string> {
+  if (actor.type === "crew") {
+    return getCrewSystem(actor).activeZoneUuid.trim();
+  }
+  if (actor.type === "character") {
+    const crewUuid = getCharacterSystem(actor).crewUuid.trim();
+    if (!crewUuid) return "";
+    const crewDoc = await fromUuid(crewUuid);
+    if (crewDoc && "items" in crewDoc && crewDoc.type === "crew") {
+      return getCrewSystem(crewDoc).activeZoneUuid.trim();
+    }
+  }
+  return "";
+}
+
+/**
+ * Resolved Supply Clock entry paired with its attached Gear items and Zone-filtered usable NPCs.
+ */
+export interface ResolvedSupplyClockBundle {
+  readonly clock: Actor;
+  readonly gearItems: readonly Item[];
+  readonly usableNpcs: readonly Actor[];
+}
+
+/**
+ * Resolve every linked `category === "supply"` Clock on `clockUuids` along with its
+ * attached Gear items and NPCs usable in `activeZoneUuid`.
+ *
+ * @param clockUuids - Clock UUID list (e.g., `character.system.clocks`).
+ * @param activeZoneUuid - Currently active Zone UUID (empty string if unconstrained).
+ * @param zoneSnapshots - Prebuilt world Zone snapshots (defaults to `buildSupplyZoneSnapshots()`).
+ * @returns Array of `ResolvedSupplyClockBundle` objects in link order.
+ */
+export async function resolveSupplyClockBundles(
+  clockUuids: readonly string[],
+  activeZoneUuid: string,
+  zoneSnapshots: readonly SupplyZoneSnapshot[] = buildSupplyZoneSnapshots(),
+): Promise<ResolvedSupplyClockBundle[]> {
+  const bundles: ResolvedSupplyClockBundle[] = [];
+  const seenClocks = new Set<string>();
+
+  for (const rawUuid of clockUuids) {
+    const trimmed = rawUuid.trim();
+    if (!trimmed) continue;
+    const clockDoc = await fromUuid(trimmed);
+    if (!clockDoc || !("items" in clockDoc) || clockDoc.type !== "clock") continue;
+    if (seenClocks.has(clockDoc.uuid)) continue;
+    const cSys = getClockSystem(clockDoc);
+    if (cSys.category !== "supply") continue;
+    seenClocks.add(clockDoc.uuid);
+
+    const gearItems = clockDoc.items.contents.filter((i) => i.type === "gear");
+    const usableNpcs: Actor[] = [];
+    for (const npcUuid of cSys.supplyNpcs) {
+      if (!npcUuid.trim()) continue;
+      const npcDoc = await fromUuid(npcUuid.trim());
+      if (!npcDoc || !("items" in npcDoc) || npcDoc.type !== "npc") continue;
+      const check = isSupplyNpcUsableInActiveZone(npcDoc, activeZoneUuid, zoneSnapshots);
+      if (check.usable) usableNpcs.push(npcDoc);
+    }
+    bundles.push({ clock: clockDoc, gearItems, usableNpcs });
+  }
+  return bundles;
+}
+
+/**
+ * Find the first usable linked Supply Clock bundle on `character` containing `npcRef`.
+ *
+ * @param character - Target Character Actor.
+ * @param npcRef - Target NPC Actor `uuid` and `id`.
+ * @param preferredClockUuid - Optional Supply Clock UUID preferred when explicitly opened from a sheet link.
+ * @returns Matching Supply Clock `Actor` or `null`.
+ */
+export async function findUsableSupplyClockForNpc(
+  character: Actor,
+  npcRef: { readonly uuid: string; readonly id: string },
+  preferredClockUuid?: string,
+): Promise<Actor | null> {
+  const sys = getCharacterSystem(character);
+  const activeZoneUuid = await resolveActorActiveZoneUuid(character);
+  const bundles = await resolveSupplyClockBundles(sys.clocks, activeZoneUuid);
+  const matching = bundles.filter((b) =>
+    b.usableNpcs.some((n) => matchesActorRef(n.uuid, npcRef)),
+  );
+  if (matching.length === 0) return null;
+  if (preferredClockUuid?.trim()) {
+    const preferred = matching.find((b) => b.clock.uuid === preferredClockUuid.trim());
+    if (preferred) return preferred.clock;
+  }
+  return matching[0]?.clock ?? null;
 }

@@ -1,0 +1,196 @@
+/* ==========================================================================
+   Disjunctus — Token HUD Overlay & Docked Action Bars
+   ========================================================================== */
+
+#token-hud {
+  & :is(
+    [data-action="effects"],
+    [data-action="target"],
+    [data-action="combat"],
+    [data-action="movementAction"],
+    [data-action="movement"],
+    [data-palette="effects"],
+    [data-palette="movementActions"],
+    [data-palette="movementAction"],
+    [data-palette="movement"],
+    .status-effects,
+    .movement-actions
+  ) {
+    display: none;
+  }
+
+  &.dj-hud-active {
+    & > .col.middle {
+      pointer-events: none;
+
+      & > .attribute {
+        display: none;
+      }
+    }
+  }
+}
+
+.dj-hud-overlay {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  z-index: 20;
+  transform-origin: top left;
+}
+
+.dj-hud-hitbox {
+  position: absolute;
+  pointer-events: auto;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--dj-font-display);
+  line-height: 1;
+  transition: background-color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+
+  &:hover,
+  &:focus-visible {
+    background: var(--dj-hud-hitbox-hover);
+    border-color: var(--dj-hud-holo-muted);
+    outline: none;
+  }
+}
+
+.dj-hud-ghost-pill {
+  background: var(--dj-hud-ghost-bg);
+  border: 1px dashed var(--dj-border);
+  color: var(--dj-hud-holo-muted);
+  opacity: 0.72;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 0 3px;
+  white-space: nowrap;
+
+  &:hover,
+  &:focus-visible {
+    opacity: 1;
+    color: var(--dj-hud-holo-text);
+    border-style: solid;
+    border-color: var(--dj-accent);
+  }
+}
+
+.dj-hud-tutor-cycle {
+  justify-content: flex-end;
+  padding-right: 6px;
+  color: var(--dj-hud-holo-muted);
+  font-size: 11px;
+
+  &:hover {
+    border-color: var(--dj-accent);
+    color: var(--dj-accent);
+  }
+}
+
+.dj-hud-invoke-slot:hover {
+  border-color: var(--dj-stress);
+}
+
+.dj-hud-actionbar {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 6px;
+  min-width: max-content;
+  max-width: 520px;
+  background: var(--dj-hud-pill-bg);
+  border: 1px solid var(--dj-border);
+  border-radius: 5px;
+  box-shadow: 0 3px 10px var(--dj-input-disabled-bg);
+  z-index: 10;
+}
+
+.dj-hud-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 3px 8px;
+  height: 24px;
+  border-radius: 3px;
+  border: 1px solid var(--dj-border);
+  background: var(--dj-btn-bg);
+  color: var(--dj-text);
+  font-family: var(--dj-font-body);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+
+  &:hover:not(:disabled) {
+    background: var(--dj-btn-hover);
+    border-color: var(--dj-accent);
+    color: var(--dj-accent);
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  &.is-force {
+    border-color: var(--dj-force);
+    color: var(--dj-force);
+
+    &:hover:not(:disabled) {
+      box-shadow: 0 0 6px var(--dj-force-glow);
+    }
+  }
+
+  &.is-overindulge {
+    background: var(--dj-stress);
+    border-color: var(--dj-stress);
+    color: var(--dj-bar-text);
+    box-shadow: 0 0 6px var(--dj-stress-glow);
+
+    &:hover:not(:disabled) {
+      color: var(--dj-bar-text);
+      border-color: var(--dj-bar-text);
+    }
+  }
+
+  &.is-coin-active {
+    background: var(--dj-accent);
+    border-color: var(--dj-accent);
+    color: var(--dj-bar-bg);
+  }
+}
+
+.dj-hud-clock-input {
+  width: 44px;
+  height: 24px;
+  margin: 0;
+  padding: 0 4px;
+  text-align: center;
+  font-family: var(--dj-font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--dj-hud-holo-text);
+  background: var(--dj-clock-bg);
+  border: 1px solid var(--dj-border);
+  border-radius: 3px;
+}

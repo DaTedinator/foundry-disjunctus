@@ -1,4 +1,3 @@
-import { escapeHtml } from "../text.js";
 import {
   CANONICAL_TAGS,
   GENERATOR_VERSION,
@@ -10,9 +9,18 @@ import {
   translateContactTagsToGeneratorOverrides,
 } from "./generator.js";
 import {
+  buildLiveNpcPortraitPrompt,
   buildNpcPortraitPrompt,
   buildPortraitPromptFromActorSnapshot,
+  type LiveNpcPromptSnapshot,
 } from "./portrait-prompt.js";
+import {
+  SPECIES_FIELD_LABELS,
+  getSpeciesFieldLabels,
+  parseGeneratedNpcDescription,
+  type NpcTraitsFields,
+  type SpeciesFieldLabels,
+} from "./traits.js";
 import type {
   GeneratedNpc,
   MarkovModel,
@@ -28,16 +36,21 @@ import type {
 export {
   CANONICAL_TAGS,
   GENERATOR_VERSION,
+  SPECIES_FIELD_LABELS,
   TAG_CONFLICTS,
+  buildLiveNpcPortraitPrompt,
   buildNpcPortraitPrompt,
   buildPortraitPromptFromActorSnapshot,
   generateCharacterFromBundle,
   generateNpcSlug,
+  getSpeciesFieldLabels,
+  parseGeneratedNpcDescription,
   prepareStep1,
   resolveSpecies,
   translateContactTagsToGeneratorOverrides,
 };
 export type * from "./types.js";
+export type { LiveNpcPromptSnapshot, NpcTraitsFields, SpeciesFieldLabels };
 
 function createBrowserFetchLoader(basePath: string): (relPath: string) => Promise<unknown> {
   const normalizedBase = basePath.replace(/\/+$/, "");
@@ -183,34 +196,12 @@ export function buildNpcActorCreateData(
   const mergedTags = Array.from(
     new Set([...npc.identity.tags, ...(options.extraTags ?? [])].map((t) => t.trim()).filter(Boolean)),
   );
-  const portraitPrompt = buildNpcPortraitPrompt(npc);
+  const speciesDefaults = getSpeciesFieldLabels(npc.identity.species);
 
-  const featureLine = npc.appearance.hairOrFeature
-    ? `${npc.appearance.hairOrFeature.type}: ${npc.appearance.hairOrFeature.color} (${npc.appearance.hairOrFeature.length})`
+  const featureLabel = npc.appearance.hairOrFeature?.type || speciesDefaults.featureLabel;
+  const featureDesc = npc.appearance.hairOrFeature
+    ? `${npc.appearance.hairOrFeature.color}, ${npc.appearance.hairOrFeature.length.toLowerCase()}`
     : "";
-  const appearanceParts = [
-    `${npc.appearance.heightCm} cm`,
-    `${npc.appearance.skinOrCovering.type}: ${npc.appearance.skinOrCovering.color}`,
-    ...(featureLine ? [featureLine] : []),
-    `Eyes: ${npc.appearance.eyeColor}`,
-  ];
-  const looksLine =
-    npc.appearance.descriptors.length > 0
-      ? `<p><strong>First Look:</strong> ${escapeHtml(npc.appearance.descriptors.join(", "))}</p>`
-      : "";
-  const demeanorLine =
-    npc.personality.demeanor.length > 0
-      ? `<p><strong>Demeanor:</strong> ${escapeHtml(npc.personality.demeanor.join(", "))}</p>`
-      : "";
-
-  const descriptionHtml = [
-    `<p><strong>${escapeHtml(npc.identity.species)}</strong> • ${escapeHtml(npc.identity.gender)} • Homeworld: ${escapeHtml(npc.identity.homeworld)}</p>`,
-    `<p><strong>Appearance:</strong> ${escapeHtml(appearanceParts.join(", "))}</p>`,
-    looksLine,
-    demeanorLine,
-  ]
-    .filter(Boolean)
-    .join("");
 
   const slug = npc.identity.slug || (
     npc.name.title
@@ -227,6 +218,17 @@ export function buildNpcActorCreateData(
     system: {
       slug,
       species: npc.identity.species,
+      gender: npc.identity.gender,
+      homeworld: npc.identity.homeworld,
+      height: `${npc.appearance.heightCm} cm`,
+      skinLabel: npc.appearance.skinOrCovering.type || speciesDefaults.skinLabel,
+      skinColor: npc.appearance.skinOrCovering.color,
+      featureLabel,
+      featureDesc,
+      eyeColor: npc.appearance.eyeColor,
+      firstLook: npc.appearance.descriptors.join(", "),
+      demeanor: npc.personality.demeanor.join(", "),
+      showTraits: true,
       factionName: "",
       factionUuid: "",
       factionRole: "",
@@ -237,14 +239,13 @@ export function buildNpcActorCreateData(
       tutorAbilities: [],
       tutorActions: [],
       contactTags: mergedTags,
-      description: descriptionHtml,
+      description: "",
       clocks: [],
       autoSortClocks: true,
       notes: "",
     },
     flags: {
       disjunctus: {
-        portraitPrompt,
         generatedNpcMeta: {
           seed: npc.meta.seed,
           generatorVersion: npc.meta.generatorVersion,

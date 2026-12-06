@@ -1,11 +1,14 @@
 import {
   CLOCK_CATEGORY_META,
+  SYSTEM_ID,
   type ClockCategory,
 } from "../data/constants.js";
 import { getWorldBooleanSetting, getWorldStringSetting } from "../logging/settings.js";
 import { advanceClockValue, getTotalClockCapacity } from "../logic/clocks.js";
 import type { EventBlueprint } from "../logic/events.js";
 import { resolveFolderSegments } from "../logic/folders.js";
+import { collectActorWhisperRecipients } from "../logic/rolls.js";
+import { buildSupplyTickPromptHtml } from "../logic/supply.js";
 import { getClockSystem } from "../types/system.js";
 import type { DisjunctusActor } from "./actor.js";
 import { cleanupTriggeringClock, handleClockCompleted } from "./events.js";
@@ -211,4 +214,44 @@ export async function createCategorizedClock(
     await ownerActor.linkClock(created.uuid);
   }
   return created;
+}
+
+/**
+ * Post a private (whispered to GM and owning player(s)) ChatMessage prompting whether
+ * to tick `clockDoc` (`+1`) after using an attached Supply item or NPC.
+ *
+ * @param clockDoc - Supply `clock` Actor being used.
+ * @param actor - Acting Character or Crew Actor.
+ * @param reason - Short human-readable usage note shown in the prompt.
+ */
+export async function postSupplyClockTickPrompt(
+  clockDoc: Actor,
+  actor: Actor,
+  reason: string,
+): Promise<void> {
+  if (clockDoc.type !== "clock") return;
+  const clkSys = getClockSystem(clockDoc);
+  const totalMax = getTotalClockCapacity(clkSys.max, clkSys.count);
+  const users = game.users?.contents ?? [];
+  const whisperIds = collectActorWhisperRecipients(actor, users, game.user?.id);
+
+  await ChatMessage.create({
+    whisper: whisperIds,
+    speaker: ChatMessage.getSpeaker({ actor }),
+    flags: {
+      [SYSTEM_ID]: {
+        supplyTickPrompt: {
+          clockUuid: clockDoc.uuid,
+          ticked: false,
+        },
+      },
+    },
+    content: buildSupplyTickPromptHtml({
+      clockUuid: clockDoc.uuid,
+      clockName: clockDoc.name,
+      clockValue: clkSys.value,
+      clockMax: totalMax,
+      reason,
+    }),
+  });
 }

@@ -6,23 +6,34 @@ import {
 } from "../logic/fonts.js";
 import {
   STATUS_CARD_THEME,
+  buildCharacterCardSnapshot,
+  buildCrewStatusCardSnapshot,
   buildFactionStatusCardSnapshot,
   buildNpcStatusCardSnapshot,
-  buildStatusCardSnapshot,
   buildZoneStatusCardSnapshot,
+  computeCharacterCompactLayout,
+  computeCharacterDowntimeLayout,
+  computeCharacterFullLayout,
+  computeCrewStatusCardLayout,
   computeFactionStatusCardLayout,
   computeNpcStatusCardLayout,
-  computeStatusCardLayout,
   computeZoneStatusCardLayout,
+  getTokenCardMode,
+  getTokenClockDisplayMode,
   isTokenStatusCard,
   supportsStatusCard,
+  type CharacterDowntimeLayout,
+  type CharacterFullLayout,
+  type CrewStatusCardLayout,
   type FactionStatusCardLayout,
   type NpcStatusCardLayout,
+  type StatusCardHarmRowLayout,
   type StatusCardLayout,
   type StatusCardPipRowLayout,
   type StatusCardPortraitRect,
   type StatusCardTextSlot,
   type StatusCardWorldSnapshot,
+  type ZoneStatusCardLayout,
 } from "../logic/status-cards.js";
 import {
   CLOCK_TOKEN_BG_COLOR,
@@ -30,6 +41,8 @@ import {
   CLOCK_TOKEN_STROKE_COLOR,
   buildWedgePolygonPoints,
   computeClockTokenLayout,
+  formatClockUnderLabel,
+  type ClockDisplayMode,
 } from "../logic/tokens.js";
 import {
   getCharacterSystem,
@@ -39,6 +52,17 @@ import {
   getNpcSystem,
   getZoneSystem,
 } from "../types/system.js";
+import {
+  createCanvasText,
+  drawActiveStatusPill,
+  drawFilledStrokedCircle,
+  drawFilledStrokedPoly,
+  drawFilledStrokedRect,
+  drawFilledStrokedRoundedRect,
+  drawLineSegment,
+  drawStatusIconBadge,
+  drawStrokedRoundedRect,
+} from "./token-icons.js";
 
 const loadedFontSignatures = new Set<string>();
 
@@ -67,161 +91,6 @@ function ensureDisplayFontLoaded(onReady: () => void): void {
   });
 }
 
-function drawFilledStrokedCircle(
-  gfx: PixiGraphicsInstance,
-  cx: number,
-  cy: number,
-  radius: number,
-  fillColor: number,
-  strokeColor: number,
-  strokeWidth: number,
-): void {
-  if (typeof gfx.circle === "function" && typeof gfx.fill === "function" && typeof gfx.stroke === "function") {
-    gfx.circle(cx, cy, radius)?.fill?.({ color: fillColor })?.stroke?.({ width: strokeWidth, color: strokeColor });
-    return;
-  }
-  gfx.lineStyle?.(strokeWidth, strokeColor, 1);
-  gfx.beginFill?.(fillColor, 1);
-  gfx.drawCircle?.(cx, cy, radius);
-  gfx.endFill?.();
-}
-
-function drawFilledStrokedPoly(
-  gfx: PixiGraphicsInstance,
-  points: number[],
-  fillColor: number,
-  strokeColor: number,
-  strokeWidth: number,
-): void {
-  if (typeof gfx.poly === "function" && typeof gfx.fill === "function" && typeof gfx.stroke === "function") {
-    gfx.poly(points, true)?.fill?.({ color: fillColor })?.stroke?.({ width: strokeWidth, color: strokeColor });
-    return;
-  }
-  gfx.lineStyle?.(strokeWidth, strokeColor, 1);
-  gfx.beginFill?.(fillColor, 1);
-  gfx.drawPolygon?.(points);
-  gfx.endFill?.();
-}
-
-function drawFilledStrokedRect(
-  gfx: PixiGraphicsInstance,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  fillColor: number,
-  strokeColor: number | null,
-  strokeWidth: number,
-): void {
-  if (typeof gfx.rect === "function" && typeof gfx.fill === "function") {
-    const chain = gfx.rect(x, y, width, height)?.fill?.({ color: fillColor });
-    if (strokeColor !== null && strokeWidth > 0 && typeof gfx.stroke === "function") {
-      chain?.stroke?.({ width: strokeWidth, color: strokeColor });
-    }
-    return;
-  }
-  gfx.lineStyle?.(strokeColor !== null ? strokeWidth : 0, strokeColor ?? fillColor, strokeColor !== null ? 1 : 0);
-  gfx.beginFill?.(fillColor, 1);
-  gfx.drawRect?.(x, y, width, height);
-  gfx.endFill?.();
-}
-
-function drawFilledStrokedRoundedRect(
-  gfx: PixiGraphicsInstance,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  radius: number,
-  fillColor: number,
-  strokeColor: number | null,
-  strokeWidth: number,
-  fillAlpha = 1,
-): void {
-  if (typeof gfx.roundRect === "function" && typeof gfx.fill === "function") {
-    const chain = gfx.roundRect(x, y, width, height, radius)?.fill?.({
-      color: fillColor,
-      alpha: fillAlpha,
-    });
-    if (strokeColor !== null && strokeWidth > 0 && typeof gfx.stroke === "function") {
-      chain?.stroke?.({ width: strokeWidth, color: strokeColor });
-    }
-    return;
-  }
-  gfx.lineStyle?.(strokeColor !== null ? strokeWidth : 0, strokeColor ?? fillColor, strokeColor !== null ? 1 : 0);
-  gfx.beginFill?.(fillColor, fillAlpha);
-  if (typeof gfx.drawRoundedRect === "function") {
-    gfx.drawRoundedRect(x, y, width, height, radius);
-  } else {
-    gfx.drawRect?.(x, y, width, height);
-  }
-  gfx.endFill?.();
-}
-
-function drawStrokedRoundedRect(
-  gfx: PixiGraphicsInstance,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  radius: number,
-  strokeColor: number,
-  strokeWidth: number,
-  strokeAlpha: number,
-): void {
-  if (typeof gfx.roundRect === "function" && typeof gfx.stroke === "function") {
-    gfx.roundRect(x, y, width, height, radius)?.stroke?.({
-      width: strokeWidth,
-      color: strokeColor,
-      alpha: strokeAlpha,
-    });
-    return;
-  }
-  gfx.lineStyle?.(strokeWidth, strokeColor, strokeAlpha);
-  if (typeof gfx.drawRoundedRect === "function") {
-    gfx.drawRoundedRect(x, y, width, height, radius);
-  } else {
-    gfx.drawRect?.(x, y, width, height);
-  }
-}
-
-function drawLineSegment(
-  gfx: PixiGraphicsInstance,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  color: number,
-  strokeWidth: number,
-): void {
-  if (typeof gfx.moveTo === "function" && typeof gfx.lineTo === "function" && typeof gfx.stroke === "function") {
-    gfx.moveTo(x1, y1)?.lineTo?.(x2, y2)?.stroke?.({ width: strokeWidth, color });
-    return;
-  }
-  gfx.lineStyle?.(strokeWidth, color, 1);
-  gfx.moveTo?.(x1, y1);
-  gfx.lineTo?.(x2, y2);
-}
-
-function createCanvasText(
-  content: string,
-  style: Record<string, unknown>,
-  anchorX: number,
-  anchorY: number,
-  x: number,
-  y: number,
-): PixiTextInstance | null {
-  const TextCtor =
-    (typeof PreciseText === "function" ? PreciseText : undefined) ??
-    (typeof PIXI !== "undefined" ? PIXI?.Text : undefined);
-  if (typeof TextCtor !== "function") return null;
-  const label = new TextCtor(content, style);
-  label.anchor.set(anchorX, anchorY);
-  label.x = x;
-  label.y = y;
-  return label;
-}
-
 function clearContainerChildren(container: PixiContainerInstance): void {
   const removed = container.removeChildren();
   for (const child of removed) {
@@ -248,31 +117,12 @@ async function resolveCanvasTexture(src: string): Promise<PixiTextureLike | null
   return null;
 }
 
-/**
- * Render `clock` Actor progress (1–4 pie clocks or multi-row tracks) directly into `gfx`.
- *
- * @param gfx - Target PixiJS Graphics container.
- * @param widthPx - Token width in canvas pixels.
- * @param heightPx - Token height in canvas pixels.
- * @param actor - Clock Actor document.
- */
-export function renderClockTokenGraphics(
+function drawClockShapesFromLayout(
   gfx: PixiGraphicsInstance,
   widthPx: number,
   heightPx: number,
-  actor: Actor,
+  layout: ReturnType<typeof computeClockTokenLayout>,
 ): void {
-  const sys = getClockSystem(actor);
-  const layout = computeClockTokenLayout(widthPx, heightPx, {
-    value: sys.value,
-    max: sys.max,
-    count: sys.count,
-    type: sys.type,
-    category: sys.category,
-  });
-
-  gfx.clear();
-
   if (layout.kind === "track") {
     const strokeW = Math.max(1.5, Math.min(widthPx, heightPx) * 0.018);
     for (const row of layout.rows) {
@@ -319,6 +169,126 @@ export function renderClockTokenGraphics(
   }
 }
 
+/**
+ * Render `clock` Actor progress (1–4 pie clocks or multi-row tracks) directly into `gfx`.
+ *
+ * @param gfx - Target PixiJS Graphics container.
+ * @param widthPx - Token width in canvas pixels.
+ * @param heightPx - Token height in canvas pixels.
+ * @param actor - Clock Actor document.
+ * @param displayMode - Clock label mode (`"under" | "overlay" | "native"`).
+ */
+export function renderClockTokenGraphics(
+  gfx: PixiGraphicsInstance,
+  widthPx: number,
+  heightPx: number,
+  actor: Actor,
+  displayMode: ClockDisplayMode = "under",
+): void {
+  const sys = getClockSystem(actor);
+  const layout = computeClockTokenLayout(
+    widthPx,
+    heightPx,
+    {
+      value: sys.value,
+      max: sys.max,
+      count: sys.count,
+      type: sys.type,
+      category: sys.category,
+    },
+    displayMode,
+  );
+  gfx.clear();
+  drawClockShapesFromLayout(gfx, widthPx, heightPx, layout);
+}
+
+function renderClockTokenContainer(
+  container: PixiContainerInstance,
+  widthPx: number,
+  heightPx: number,
+  actor: Actor,
+  displayMode: ClockDisplayMode,
+): void {
+  if (typeof PIXI === "undefined" || !PIXI?.Graphics) return;
+  const sys = getClockSystem(actor);
+  const layout = computeClockTokenLayout(
+    widthPx,
+    heightPx,
+    {
+      value: sys.value,
+      max: sys.max,
+      count: sys.count,
+      type: sys.type,
+      category: sys.category,
+    },
+    displayMode,
+  );
+
+  const gfx = new PIXI.Graphics();
+  container.addChild(gfx);
+  drawClockShapesFromLayout(gfx, widthPx, heightPx, layout);
+
+  const slot = layout.labelSlot;
+  if (!slot) return;
+
+  const rawClockName = (actor.name ?? "Clock").trim() || "Clock";
+  const wrapWidth = Math.max(16, slot.maxWidth - 10);
+  const labelString =
+    slot.mode === "under"
+      ? formatClockUnderLabel(rawClockName, wrapWidth, slot.fontSize, 2)
+      : rawClockName;
+  const { body: bodyFont } = getActiveFontStacks();
+  const txt = createCanvasText(
+    labelString,
+    {
+      fontFamily: bodyFont,
+      fontSize: slot.fontSize,
+      fontWeight: "700",
+      fill: STATUS_CARD_THEME.text,
+      align: "center",
+      lineHeight: Math.round(slot.fontSize * 1.15),
+      wordWrap: true,
+      wordWrapWidth: wrapWidth,
+      breakWords: true,
+    },
+    0.5,
+    0.5,
+    slot.x,
+    slot.y,
+  );
+  if (!txt) return;
+
+  const rawWidth = Math.max(1, txt.width);
+  const rawHeight =
+    typeof txt.height === "number" && txt.height > 0 ? txt.height : slot.fontSize;
+  const textMaxW = Math.max(12, slot.maxWidth - 10);
+  const textMaxH = Math.max(10, slot.maxHeight - 6);
+  const scaleX = rawWidth > textMaxW ? textMaxW / rawWidth : 1;
+  const scaleY = rawHeight > textMaxH ? textMaxH / rawHeight : 1;
+  const ratio = Math.min(scaleX, scaleY);
+  if (ratio < 1) {
+    txt.scale.set(ratio, ratio);
+  }
+
+  const finalW = Math.min(slot.maxWidth, rawWidth * ratio + 12);
+  const finalH = Math.min(slot.maxHeight, rawHeight * ratio + 6);
+  const pillGfx = new PIXI.Graphics();
+  drawFilledStrokedRoundedRect(
+    pillGfx,
+    slot.x - finalW / 2,
+    slot.y - finalH / 2,
+    finalW,
+    finalH,
+    Math.max(4, Math.min(8, Math.round(finalH * 0.28))),
+    STATUS_CARD_THEME.barBg,
+    slot.mode === "overlay" ? STATUS_CARD_THEME.border : null,
+    slot.mode === "overlay" ? 1 : 0,
+    slot.mode === "overlay" ? 0.62 : 0.78,
+  );
+  container.addChild(pillGfx);
+  container.addChild(txt);
+}
+
 function drawStatusCardPipRow(
   container: PixiContainerInstance,
   gfx: PixiGraphicsInstance,
@@ -339,7 +309,13 @@ function drawStatusCardPipRow(
     row.labelX,
     row.labelY,
   );
-  if (lbl) container.addChild(lbl);
+  if (lbl) {
+    if (row.labelMaxWidth > 0 && lbl.width > row.labelMaxWidth) {
+      const ratio = row.labelMaxWidth / lbl.width;
+      lbl.scale.set(ratio, ratio);
+    }
+    container.addChild(lbl);
+  }
 
   for (const box of row.boxes) {
     if (!box.filled && row.unfilledGlow) {
@@ -370,110 +346,181 @@ function drawStatusCardPipRow(
   }
 }
 
-function drawStatusCardVectorAndText(
+function drawHarmTallyRow(
   container: PixiContainerInstance,
-  layout: StatusCardLayout,
+  gfx: PixiGraphicsInstance,
+  harmRow: StatusCardHarmRowLayout,
 ): void {
-  if (typeof PIXI === "undefined" || !PIXI?.Graphics) return;
-  const gfx = new PIXI.Graphics();
-  container.addChild(gfx);
-
-  drawStatusCardPipRow(container, gfx, "STRESS", layout.stressRow);
-  drawStatusCardPipRow(container, gfx, "TRAUMA", layout.traumaRow);
-
   const { label: labelFont, body: bodyFont } = getActiveFontStacks();
-
-  // Harm label & tallies
   const harmLbl = createCanvasText(
     "HARM",
     {
       fontFamily: labelFont,
-      fontSize: layout.harmRow.labelFontSize,
+      fontSize: harmRow.labelFontSize,
       fontWeight: "700",
       fill: STATUS_CARD_THEME.textMuted,
     },
     0,
     0.5,
-    layout.harmRow.labelX,
-    layout.harmRow.labelY,
+    harmRow.labelX,
+    harmRow.labelY,
   );
-  if (harmLbl) container.addChild(harmLbl);
+  if (harmLbl) {
+    if (harmRow.labelMaxWidth > 0 && harmLbl.width > harmRow.labelMaxWidth) {
+      const ratio = harmRow.labelMaxWidth / harmLbl.width;
+      harmLbl.scale.set(ratio, ratio);
+    }
+    container.addChild(harmLbl);
+  }
 
-  if (layout.harmRow.isEmpty) {
+  if (harmRow.isEmpty) {
     const dash = createCanvasText(
       "—",
       {
         fontFamily: bodyFont,
-        fontSize: layout.harmRow.labelFontSize,
+        fontSize: harmRow.labelFontSize,
         fill: STATUS_CARD_THEME.textMuted,
       },
       0,
       0.5,
-      layout.harmRow.emptyX,
-      layout.harmRow.emptyY,
+      harmRow.emptyX,
+      harmRow.emptyY,
     );
     if (dash) container.addChild(dash);
-  } else {
-    const strokeW = Math.max(1.5, layout.harmRow.labelFontSize * 0.22);
-    for (const grp of layout.harmRow.groups) {
-      const lvlTxt = createCanvasText(
-        grp.label,
-        {
-          fontFamily: labelFont,
-          fontSize: layout.harmRow.labelFontSize,
-          fontWeight: "700",
-          fill: grp.labelColor,
-        },
-        0,
-        0.5,
-        grp.labelX,
-        grp.labelY,
-      );
-      if (lvlTxt) container.addChild(lvlTxt);
+    return;
+  }
 
-      for (const stroke of grp.tallies) {
-        drawLineSegment(gfx, stroke.x1, stroke.y1, stroke.x2, stroke.y2, grp.tallyColor, strokeW);
-      }
+  const strokeW = Math.max(1.5, harmRow.labelFontSize * 0.22);
+  for (const grp of harmRow.groups) {
+    const lvlTxt = createCanvasText(
+      grp.label,
+      {
+        fontFamily: labelFont,
+        fontSize: harmRow.labelFontSize,
+        fontWeight: "700",
+        fill: grp.labelColor,
+      },
+      0,
+      0.5,
+      grp.labelX,
+      grp.labelY,
+    );
+    if (lvlTxt) container.addChild(lvlTxt);
+
+    for (const stroke of grp.tallies) {
+      drawLineSegment(gfx, stroke.x1, stroke.y1, stroke.x2, stroke.y2, grp.tallyColor, strokeW);
     }
   }
 }
 
-function buildCanvasWorldSnapshot(): StatusCardWorldSnapshot {
+/**
+ * Snapshot all world Characters, Crews, Factions, NPCs, Zones, and Supply Clocks
+ * for Status Card layout calculation and Token HUD hitboxes.
+ *
+ * @returns Immutable world snapshot.
+ */
+export function buildCanvasWorldSnapshot(): StatusCardWorldSnapshot {
   const characters: Array<{
     id: string;
     uuid: string;
     contacts: ReturnType<typeof getCharacterSystem>["contacts"];
+    vicePurveyors: readonly string[];
   }> = [];
   const crews: Array<{
     id: string;
     uuid: string;
+    name: string;
+    activeZoneUuid: string;
+    zones: readonly string[];
     contacts: ReturnType<typeof getCrewSystem>["contacts"];
     relations: ReturnType<typeof getCrewSystem>["relations"];
+    armoryItems: Array<{ id: string; name: string; type: string; system: Record<string, unknown> }>;
   }> = [];
   const factions: Array<{ id: string; uuid: string; name: string }> = [];
+  const npcs: Array<{ id: string; uuid: string; name: string; system: Record<string, unknown> }> = [];
+  const zones: Array<{
+    id: string;
+    uuid: string;
+    name: string;
+    known: boolean;
+    pointOfContactUuid: string;
+    npcs: ReturnType<typeof getZoneSystem>["npcs"];
+    tutors: ReturnType<typeof getZoneSystem>["tutors"];
+    merchants: ReturnType<typeof getZoneSystem>["merchants"];
+    medics: ReturnType<typeof getZoneSystem>["medics"];
+  }> = [];
+  const supplyClocks: Array<{
+    id: string;
+    uuid: string;
+    name: string;
+    supplyNpcs: readonly string[];
+    gearItems: Array<{ id: string; name: string; type: string; system: Record<string, unknown> }>;
+  }> = [];
 
   const actors = typeof game !== "undefined" ? game?.actors?.contents ?? [] : [];
   for (const actor of actors) {
     if (actor.type === "character") {
+      const charSys = getCharacterSystem(actor);
       characters.push({
         id: actor.id,
         uuid: actor.uuid,
-        contacts: getCharacterSystem(actor).contacts,
+        contacts: charSys.contacts,
+        vicePurveyors: charSys.vicePurveyors,
       });
     } else if (actor.type === "crew") {
       const crewSys = getCrewSystem(actor);
       crews.push({
         id: actor.id,
         uuid: actor.uuid,
+        name: actor.name,
+        activeZoneUuid: crewSys.activeZoneUuid,
+        zones: crewSys.zones,
         contacts: crewSys.contacts,
         relations: crewSys.relations,
+        armoryItems: actor.items.contents.map((i) => ({
+          id: i.id,
+          name: i.name,
+          type: i.type,
+          system: i.system ?? {},
+        })),
       });
     } else if (actor.type === "faction") {
       factions.push({ id: actor.id, uuid: actor.uuid, name: actor.name });
+    } else if (actor.type === "npc") {
+      npcs.push({ id: actor.id, uuid: actor.uuid, name: actor.name, system: actor.system ?? {} });
+    } else if (actor.type === "zone") {
+      const zSys = getZoneSystem(actor);
+      zones.push({
+        id: actor.id,
+        uuid: actor.uuid,
+        name: actor.name,
+        known: zSys.known,
+        pointOfContactUuid: zSys.pointOfContactUuid,
+        npcs: zSys.npcs,
+        tutors: zSys.tutors,
+        merchants: zSys.merchants,
+        medics: zSys.medics,
+      });
+    } else if (actor.type === "clock") {
+      const cSys = getClockSystem(actor);
+      if (cSys.category === "supply") {
+        supplyClocks.push({
+          id: actor.id,
+          uuid: actor.uuid,
+          name: actor.name,
+          supplyNpcs: cSys.supplyNpcs,
+          gearItems: actor.items.contents.map((i) => ({
+            id: i.id,
+            name: i.name,
+            type: i.type,
+            system: i.system ?? {},
+          })),
+        });
+      }
     }
   }
 
-  return { characters, crews, factions };
+  return { characters, crews, factions, npcs, zones, supplyClocks };
 }
 
 function addCardTitleText(
@@ -510,7 +557,9 @@ function addCardTitleText(
 
 function addScaledCanvasText(container: PixiContainerInstance, slot: StatusCardTextSlot): void {
   const stacks = getActiveFontStacks();
-  const fontFamily = slot.role === "label" ? stacks.label : stacks.body;
+  const fontFamily =
+    slot.role === "label" ? stacks.label : slot.role === "title" ? stacks.title : stacks.body;
+  const anchorX = slot.align === "right" ? 1 : slot.align === "center" ? 0.5 : 0;
   const txt = createCanvasText(
     slot.text,
     {
@@ -519,7 +568,7 @@ function addScaledCanvasText(container: PixiContainerInstance, slot: StatusCardT
       fontWeight: slot.bold ? "700" : "400",
       fill: slot.color,
     },
-    slot.align === "right" ? 1 : 0,
+    anchorX,
     0.5,
     slot.x,
     slot.y,
@@ -530,6 +579,174 @@ function addScaledCanvasText(container: PixiContainerInstance, slot: StatusCardT
     txt.scale.set(ratio, ratio);
   }
   container.addChild(txt);
+}
+
+function drawCharacterCompactCard(
+  container: PixiContainerInstance,
+  layout: StatusCardLayout,
+  name: string,
+): void {
+  if (typeof PIXI === "undefined" || !PIXI?.Graphics) return;
+  const gfx = new PIXI.Graphics();
+  container.addChild(gfx);
+  const { label: labelFont } = getActiveFontStacks();
+
+  drawStatusCardPipRow(container, gfx, "STRESS", layout.stressRow);
+  drawStatusCardPipRow(container, gfx, "TRAUMA", layout.traumaRow);
+  drawHarmTallyRow(container, gfx, layout.harmRow);
+  if (layout.temptedPill) drawActiveStatusPill(container, gfx, layout.temptedPill, labelFont);
+  if (layout.edgeText) addScaledCanvasText(container, layout.edgeText);
+  addCardTitleText(container, name, layout);
+}
+
+function drawCharacterFullCard(
+  container: PixiContainerInstance,
+  layout: CharacterFullLayout,
+  name: string,
+): void {
+  if (typeof PIXI === "undefined" || !PIXI?.Graphics) return;
+  const gfx = new PIXI.Graphics();
+  container.addChild(gfx);
+  const { label: labelFont, body: bodyFont } = getActiveFontStacks();
+
+  addCardTitleText(container, name, layout);
+  if (layout.temptedPill) drawActiveStatusPill(container, gfx, layout.temptedPill, labelFont);
+  addScaledCanvasText(container, layout.edgeText);
+  if (layout.loadText) addScaledCanvasText(container, layout.loadText);
+  drawStatusCardPipRow(container, gfx, "STRESS", layout.stressRow);
+
+  drawLineSegment(gfx, layout.dividerH.x1, layout.dividerH.y, layout.dividerH.x2, layout.dividerH.y, STATUS_CARD_THEME.border, 1, 0.5);
+  drawLineSegment(gfx, layout.dividerV.x, layout.dividerV.y1, layout.dividerV.x, layout.dividerV.y2, STATUS_CARD_THEME.border, 1, 0.4);
+
+  addScaledCanvasText(container, layout.harmHeader);
+  if (layout.harmEmptyText) addScaledCanvasText(container, layout.harmEmptyText);
+  for (const hSlot of layout.harmEntries) {
+    drawFilledStrokedRoundedRect(
+      gfx,
+      hSlot.rect.x,
+      hSlot.rect.y,
+      hSlot.rect.width,
+      hSlot.rect.height,
+      3,
+      STATUS_CARD_THEME.surface,
+      hSlot.color,
+      1,
+      0.85,
+    );
+    addScaledCanvasText(container, {
+      text: hSlot.text,
+      x: hSlot.rect.x + 4,
+      y: hSlot.rect.y + hSlot.rect.height / 2,
+      fontSize: hSlot.fontSize,
+      maxWidth: Math.max(12, hSlot.rect.width - 8),
+      color: hSlot.color,
+      align: "left",
+      bold: true,
+      role: "body",
+    });
+  }
+
+  addScaledCanvasText(container, layout.traumaHeader);
+  if (layout.traumaEmptyText) addScaledCanvasText(container, layout.traumaEmptyText);
+  for (const tSlot of layout.traumaEntries) {
+    drawFilledStrokedRoundedRect(
+      gfx,
+      tSlot.rect.x,
+      tSlot.rect.y,
+      tSlot.rect.width,
+      tSlot.rect.height,
+      3,
+      STATUS_CARD_THEME.surface,
+      STATUS_CARD_THEME.stress,
+      1,
+      0.85,
+    );
+    addScaledCanvasText(container, {
+      text: tSlot.text,
+      x: tSlot.rect.x + 4,
+      y: tSlot.rect.y + tSlot.rect.height / 2,
+      fontSize: tSlot.fontSize,
+      maxWidth: Math.max(12, tSlot.rect.width - 8),
+      color: tSlot.color,
+      align: "left",
+      bold: true,
+      role: "body",
+    });
+  }
+
+  addScaledCanvasText(container, layout.itemsHeader);
+  if (layout.itemsEmptyText) addScaledCanvasText(container, layout.itemsEmptyText);
+  for (const line of layout.itemLines) {
+    const itemTxt = createCanvasText(
+      line.text,
+      {
+        fontFamily: bodyFont,
+        fontSize: line.fontSize,
+        fill: line.color,
+      },
+      0,
+      0.5,
+      line.x,
+      line.y,
+    );
+    if (itemTxt) {
+      if (itemTxt.width > line.maxWidth && line.maxWidth > 0) {
+        const ratio = line.maxWidth / itemTxt.width;
+        itemTxt.scale.set(ratio, ratio);
+      }
+      container.addChild(itemTxt);
+    }
+  }
+}
+
+function drawCharacterDowntimeCard(
+  container: PixiContainerInstance,
+  layout: CharacterDowntimeLayout,
+  name: string,
+): void {
+  if (typeof PIXI === "undefined" || !PIXI?.Graphics) return;
+  const gfx = new PIXI.Graphics();
+  container.addChild(gfx);
+  const { label: labelFont } = getActiveFontStacks();
+
+  addCardTitleText(container, name, layout);
+  if (layout.temptedPill) drawActiveStatusPill(container, gfx, layout.temptedPill, labelFont);
+  drawHarmTallyRow(container, gfx, layout.harmRow);
+  drawStatusCardPipRow(container, gfx, "STRESS", layout.stressRow);
+  drawLineSegment(gfx, layout.dividerH.x1, layout.dividerH.y, layout.dividerH.x2, layout.dividerH.y, STATUS_CARD_THEME.border, 1, 0.5);
+
+  addScaledCanvasText(container, layout.actionsLabel);
+  for (const pip of layout.actionPips) {
+    drawFilledStrokedRoundedRect(
+      gfx,
+      pip.x,
+      pip.y,
+      pip.width,
+      pip.height,
+      pip.radius,
+      pip.fillColor,
+      pip.borderColor,
+      pip.borderWidth,
+      pip.filled ? 1 : 0.72,
+    );
+  }
+
+  if (layout.tutorRow) {
+    addScaledCanvasText(container, layout.tutorRow.label);
+    drawFilledStrokedRoundedRect(
+      gfx,
+      layout.tutorRow.rect.x,
+      layout.tutorRow.rect.y,
+      layout.tutorRow.rect.width,
+      layout.tutorRow.rect.height,
+      4,
+      STATUS_CARD_THEME.surface,
+      STATUS_CARD_THEME.border,
+      1,
+      0.75,
+    );
+    addScaledCanvasText(container, layout.tutorRow.valueText);
+  }
 }
 
 function drawNpcStatusCard(
@@ -552,6 +769,9 @@ function drawNpcStatusCard(
   }
 
   addCardTitleText(container, name, layout);
+  for (const badge of layout.serviceIcons) {
+    drawStatusIconBadge(gfx, badge);
+  }
 
   if (layout.cohortHarmRow) {
     drawStatusCardPipRow(container, gfx, "HARM", layout.cohortHarmRow);
@@ -567,15 +787,47 @@ function drawNpcStatusCard(
   }
 }
 
+function drawCrewStatusCard(
+  container: PixiContainerInstance,
+  layout: CrewStatusCardLayout,
+  name: string,
+): void {
+  if (typeof PIXI === "undefined" || !PIXI?.Graphics) return;
+  const gfx = new PIXI.Graphics();
+  container.addChild(gfx);
+
+  addCardTitleText(container, name, layout);
+  addScaledCanvasText(container, layout.tierText);
+  if (layout.activeZoneText) {
+    addScaledCanvasText(container, layout.activeZoneText);
+  }
+  drawStatusCardPipRow(container, gfx, "INFAMY", layout.infamyRow);
+  if (layout.metaText) {
+    addScaledCanvasText(container, layout.metaText);
+  }
+}
+
 function drawFactionStatusCard(
   container: PixiContainerInstance,
   layout: FactionStatusCardLayout,
   name: string,
 ): void {
+  if (typeof PIXI === "undefined" || !PIXI?.Graphics) return;
+  const gfx = new PIXI.Graphics();
+  container.addChild(gfx);
+
+  if (layout.treeConnector) {
+    const tc = layout.treeConnector;
+    drawLineSegment(gfx, tc.x1, tc.y1, tc.cornerX, tc.cornerY, STATUS_CARD_THEME.border, 1.75, 0.85);
+    drawLineSegment(gfx, tc.cornerX, tc.cornerY, tc.x2, tc.cornerY, STATUS_CARD_THEME.border, 1.75, 0.85);
+  }
   addCardTitleText(container, name, layout);
   addScaledCanvasText(container, layout.tierText);
   if (layout.statusText) {
     addScaledCanvasText(container, layout.statusText);
+  }
+  if (layout.statusIcon) {
+    drawStatusIconBadge(gfx, layout.statusIcon);
   }
   if (layout.subtitleText) {
     addScaledCanvasText(container, layout.subtitleText);
@@ -584,17 +836,17 @@ function drawFactionStatusCard(
 
 function drawZoneStatusCard(
   container: PixiContainerInstance,
-  layout: ReturnType<typeof computeZoneStatusCardLayout>,
+  layout: ZoneStatusCardLayout,
   name: string,
 ): void {
   if (typeof PIXI === "undefined" || !PIXI?.Graphics) return;
   const gfx = new PIXI.Graphics();
   container.addChild(gfx);
+  const { label: labelFont } = getActiveFontStacks();
 
   addCardTitleText(container, name, layout);
-  if (layout.knownText) {
-    addScaledCanvasText(container, layout.knownText);
-  }
+  drawActiveStatusPill(container, gfx, layout.currentZonePill, labelFont);
+  drawActiveStatusPill(container, gfx, layout.knownPill, labelFont);
   if (layout.metaText) {
     addScaledCanvasText(container, layout.metaText);
   }
@@ -604,9 +856,9 @@ function drawZoneStatusCard(
 
 /**
  * Extend Foundry's canvas `Token` placeable class so:
- * - `clock` Actor tokens render crisp, live-updating vector Clocks/Tracks.
- * - `character`, `npc`, `faction`, and `zone` tokens with `flags.disjunctus.statusCard = true`
- *   render transparent `6:1` holo-blue Tabletop Status Cards.
+ * - `clock` Actor tokens render crisp vector Clocks/Tracks with 3 selectable label modes.
+ * - `character`, `npc`, `crew`, `faction`, and `zone` tokens with a non-`"normal"` mode
+ *   render transparent holo-blue Tabletop Status Cards tailored for 80px+ grids.
  *
  * Safe no-op in headless Node unit tests where `foundry.canvas` / `PIXI` are absent.
  */
@@ -618,22 +870,22 @@ export function registerDisjunctusTokenClass(): void {
   }
 
   class DisjunctusToken extends BaseToken {
-    #clockGraphic: PixiGraphicsInstance | null = null;
+    #clockContainer: PixiContainerInstance | null = null;
     #statusCardContainer: PixiContainerInstance | null = null;
     readonly #portraitTextures = new Map<string, PixiTextureLike>();
     #renderGeneration = 0;
 
-    #ensureClockGraphic(): PixiGraphicsInstance | null {
-      if (this.#clockGraphic) return this.#clockGraphic;
-      if (typeof PIXI === "undefined" || !PIXI?.Graphics) return null;
-      const gfx = new PIXI.Graphics();
+    #ensureClockContainer(): PixiContainerInstance | null {
+      if (this.#clockContainer) return this.#clockContainer;
+      if (typeof PIXI === "undefined" || !PIXI?.Container) return null;
+      const cont = new PIXI.Container();
       if (typeof this.addChildAt === "function") {
-        this.addChildAt(gfx, 0);
+        this.addChildAt(cont, 0);
       } else {
-        this.addChild?.(gfx);
+        this.addChild?.(cont);
       }
-      this.#clockGraphic = gfx;
-      return gfx;
+      this.#clockContainer = cont;
+      return cont;
     }
 
     #ensureStatusCardContainer(): PixiContainerInstance | null {
@@ -650,7 +902,7 @@ export function registerDisjunctusTokenClass(): void {
     }
 
     #getPixelDimensions(): { readonly widthPx: number; readonly heightPx: number } {
-      const gridSize = typeof canvas !== "undefined" ? canvas?.grid?.size ?? 100 : 100;
+      const gridSize = typeof canvas !== "undefined" ? canvas?.grid?.size ?? 80 : 80;
       const widthPx =
         typeof this.w === "number" && this.w > 0
           ? this.w
@@ -699,7 +951,7 @@ export function registerDisjunctusTokenClass(): void {
     }
 
     /**
-     * Redraw Clock vectors or PC/NPC/Faction/Zone Status Card overlay according to the linked Actor & token flags.
+     * Redraw Clock vectors/labels or Status Card overlay according to linked Actor & token flags.
      */
     refreshVisualOverlay(): void {
       const actor = this.actor;
@@ -707,9 +959,9 @@ export function registerDisjunctusTokenClass(): void {
       const isStatusCard = this.#isStatusCardActive();
       const generation = ++this.#renderGeneration;
 
-      if (!isClock && this.#clockGraphic) {
-        this.#clockGraphic.clear();
-        this.#clockGraphic.visible = false;
+      if (!isClock && this.#clockContainer) {
+        clearContainerChildren(this.#clockContainer);
+        this.#clockContainer.visible = false;
       }
       if (!isStatusCard && this.#statusCardContainer) {
         clearContainerChildren(this.#statusCardContainer);
@@ -721,11 +973,18 @@ export function registerDisjunctusTokenClass(): void {
           this.mesh.renderable = false;
           this.mesh.alpha = 0;
         }
-        const gfx = this.#ensureClockGraphic();
-        if (!gfx) return;
+        const container = this.#ensureClockContainer();
+        if (!container) return;
+        clearContainerChildren(container);
+        container.visible = true;
+        ensureDisplayFontLoaded(() => {
+          const placeables = typeof canvas !== "undefined" ? canvas?.tokens?.placeables ?? [] : [];
+          for (const tok of placeables) {
+            if (tok.actor?.type === "clock") tok.refreshClockGraphic?.();
+          }
+        });
         const { widthPx, heightPx } = this.#getPixelDimensions();
-        gfx.visible = true;
-        renderClockTokenGraphics(gfx, widthPx, heightPx, actor);
+        renderClockTokenContainer(container, widthPx, heightPx, actor, getTokenClockDisplayMode(this.document));
         return;
       }
 
@@ -750,18 +1009,44 @@ export function registerDisjunctusTokenClass(): void {
 
         const { widthPx, heightPx } = this.#getPixelDimensions();
         const tokenSrc = this.document?.texture?.src;
+        const world = buildCanvasWorldSnapshot();
         let pRect: StatusCardPortraitRect | null = null;
         let pSrc: string | null = null;
 
         if (actor.type === "character") {
-          const data = buildStatusCardSnapshot(
-            { name: actor.name, img: actor.img, system: getCharacterSystem(actor) },
+          const charSys = getCharacterSystem(actor);
+          const mode = getTokenCardMode(this.document, "character");
+          const data = buildCharacterCardSnapshot(
+            {
+              id: actor.id,
+              uuid: actor.uuid,
+              name: actor.name,
+              img: actor.img,
+              ...(actor.flags ? { flags: actor.flags } : {}),
+              items: actor.items.contents.map((i) => ({
+                id: i.id,
+                name: i.name,
+                type: i.type,
+                system: i.system ?? {},
+              })),
+              system: charSys,
+            },
+            world,
             tokenSrc,
           );
-          const layout = computeStatusCardLayout(widthPx, heightPx, data);
-          drawStatusCardVectorAndText(container, layout);
-          addCardTitleText(container, data.name, layout);
-          pRect = layout.portraitRect;
+          if (mode === "compact") {
+            const layout = computeCharacterCompactLayout(widthPx, heightPx, data);
+            drawCharacterCompactCard(container, layout, data.name);
+            pRect = layout.portraitRect;
+          } else if (mode === "downtime") {
+            const layout = computeCharacterDowntimeLayout(widthPx, heightPx, data);
+            drawCharacterDowntimeCard(container, layout, data.name);
+            pRect = layout.portraitRect;
+          } else {
+            const layout = computeCharacterFullLayout(widthPx, heightPx, data);
+            drawCharacterFullCard(container, layout, data.name);
+            pRect = layout.portraitRect;
+          }
           pSrc = data.portraitSrc;
         } else if (actor.type === "npc") {
           const data = buildNpcStatusCardSnapshot(
@@ -772,33 +1057,54 @@ export function registerDisjunctusTokenClass(): void {
               img: actor.img,
               system: getNpcSystem(actor),
             },
-            buildCanvasWorldSnapshot(),
+            world,
             tokenSrc,
           );
           const layout = computeNpcStatusCardLayout(widthPx, heightPx, data);
           drawNpcStatusCard(container, layout, data.name);
           pRect = layout.portraitRect;
           pSrc = data.portraitSrc;
+        } else if (actor.type === "crew") {
+          const data = buildCrewStatusCardSnapshot(
+            { name: actor.name, img: actor.img, system: getCrewSystem(actor) },
+            world,
+            tokenSrc,
+          );
+          const layout = computeCrewStatusCardLayout(widthPx, heightPx, data);
+          drawCrewStatusCard(container, layout, data.name);
+          pRect = layout.portraitRect;
+          pSrc = data.portraitSrc;
         } else if (actor.type === "faction") {
+          const facSys = getFactionSystem(actor);
+          const hasParent = facSys.parentUuid.trim().length > 0;
+          const rawMode = getTokenCardMode(this.document, "faction", hasParent);
+          const mode = rawMode === "subfaction" ? "subfaction" : "default";
           const data = buildFactionStatusCardSnapshot(
             {
               id: actor.id,
               uuid: actor.uuid,
               name: actor.name,
               img: actor.img,
-              system: getFactionSystem(actor),
+              system: facSys,
             },
-            buildCanvasWorldSnapshot(),
+            world,
             tokenSrc,
           );
-          const layout = computeFactionStatusCardLayout(widthPx, heightPx, data);
+          const layout = computeFactionStatusCardLayout(widthPx, heightPx, data, mode);
           drawFactionStatusCard(container, layout, data.name);
           pRect = layout.portraitRect;
           pSrc = data.portraitSrc;
         } else if (actor.type === "zone") {
           const data = buildZoneStatusCardSnapshot(
-            { name: actor.name, img: actor.img, system: getZoneSystem(actor) },
+            {
+              id: actor.id,
+              uuid: actor.uuid,
+              name: actor.name,
+              img: actor.img,
+              system: getZoneSystem(actor),
+            },
             tokenSrc,
+            world,
           );
           const layout = computeZoneStatusCardLayout(widthPx, heightPx, data);
           drawZoneStatusCard(container, layout, data.name);
@@ -896,9 +1202,10 @@ export function registerDisjunctusTokenClass(): void {
 
     override destroy(options?: unknown): void {
       this.#renderGeneration += 1;
-      if (this.#clockGraphic) {
-        this.#clockGraphic.destroy?.();
-        this.#clockGraphic = null;
+      if (this.#clockContainer) {
+        clearContainerChildren(this.#clockContainer);
+        this.#clockContainer.destroy?.();
+        this.#clockContainer = null;
       }
       if (this.#statusCardContainer) {
         clearContainerChildren(this.#statusCardContainer);
@@ -930,7 +1237,7 @@ export function refreshClockTokenGraphics(actorId: string): void {
 
 /**
  * Trigger an immediate redraw on any placed Status Card tokens linked to `actorId`
- * (called locally on all clients whenever a Character, NPC, Faction, or Zone updates).
+ * (called locally on all clients whenever a Character, NPC, Crew, Faction, or Zone updates).
  *
  * @param actorId - Updated Actor ID.
  */
@@ -947,8 +1254,7 @@ export function refreshStatusCardTokenGraphics(actorId: string): void {
 }
 
 /**
- * Trigger an immediate redraw on placed Status Card tokens matching any Actor type in `actorTypes`
- * (used when a PC/Crew contact standing or relation change affects NPC or Faction tokens).
+ * Trigger an immediate redraw on placed Status Card tokens matching any Actor type in `actorTypes`.
  *
  * @param actorTypes - Target Actor types whose placed Status Card tokens should redraw.
  */

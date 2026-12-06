@@ -660,9 +660,17 @@
       border-radius: 4px;
       padding: 0.2rem 0;
     }
+
+    &.gear-supply-section {
+      background: var(--dj-supply-gear-bg);
+      box-shadow: 0 0 6px var(--dj-supply-gear-glow);
+      border-radius: 4px;
+      padding: 0.2rem 0;
+    }
   }
 
-  .gear-list + .gear-personal-section {
+  .gear-list + .gear-personal-section,
+  .gear-list + .gear-supply-section {
     margin-top: 0.25rem;
   }
 
@@ -1000,6 +1008,53 @@
       }
     }
 
+    .dt-vice-block {
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+      padding: 0.35rem 0.5rem;
+      border: 1px solid var(--dj-border-subtle);
+      border-radius: 4px;
+      background: var(--dj-surface-alt);
+
+      .dt-vice-row,
+      .dt-purveyors-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 0.35rem;
+      }
+
+      .dt-purveyor-pills {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 0.3rem;
+      }
+
+      .dt-purveyor-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+        padding: 0.1rem 0.45rem;
+        border: 1px solid var(--dj-border);
+        border-radius: 999px;
+        background: var(--dj-surface);
+        font-size: 0.82rem;
+
+        a {
+          cursor: pointer;
+          color: var(--dj-text);
+          text-decoration: none;
+        }
+      }
+
+      .dt-add-purveyor-btn {
+        font-size: 0.75rem;
+        padding: 0.1rem 0.4rem;
+      }
+    }
+
     .dt-two-col {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1128,6 +1183,27 @@
       font-family: var(--dj-font-mono);
       font-weight: 700;
       color: var(--dj-lifestyle);
+    }
+
+    .dt-supply-merchants {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      margin-top: 0.25rem;
+      padding-top: 0.35rem;
+      border-top: 1px solid var(--dj-border-subtle);
+      font-size: 0.85em;
+    }
+
+    .dt-supply-merchant-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.35rem;
+      padding: 0.2rem 0.4rem;
+      border-radius: 4px;
+      background: var(--dj-supply-gear-bg);
+      box-shadow: 0 0 5px var(--dj-supply-gear-glow);
     }
   }
 

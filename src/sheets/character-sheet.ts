@@ -3,14 +3,17 @@ import {
   ATTRIBUTE_KEYS,
   DEFAULT_XP_PER_LEVEL,
   STANDARD_TRAUMA_CONDITIONS,
+  SYSTEM_ID,
+  matchesActorRef,
   normalizeAbilityCategory,
   normalizeClockCategory,
   type AttributeKey,
   type Standing,
 } from "../data/constants.js";
-import { createCategorizedClock } from "../documents/clock.js";
+import { createCategorizedClock, postSupplyClockTickPrompt } from "../documents/clock.js";
 import { pushPendingEventToActor, triggerBreakTemptationEvent } from "../documents/events.js";
 import { resolveAutoContactFolder } from "../documents/folders.js";
+import { ensureNpcObserverOwnership } from "../documents/gm-queries.js";
 import { openGenerateNpcDialog } from "../documents/npc-generator.js";
 import { recordSheetChange } from "../logging/change-log.js";
 import {
@@ -22,9 +25,11 @@ import { resolveCharacterXpTriggers, willOverindulge } from "../logic/downtime.j
 import { partitionCharacterGear } from "../logic/gear.js";
 import { collectAvailableTutorUuids } from "../logic/relations.js";
 import { computeCarriedLoad } from "../logic/rolls.js";
+import { makeSupplyCarryKey } from "../logic/supply.js";
+import { getActorSelectedTutorUuid } from "../logic/status-card-modes.js";
 import { transformCharacterSubmitData } from "../logic/sheet-submit.js";
 import { getUnlockedEnhancements } from "../logic/upgrades.js";
-import { isDefaultDocumentImage } from "../logic/text.js";
+import { escapeHtml, isDefaultDocumentImage } from "../logic/text.js";
 import { promptDarkSideCheck } from "../rolls/dark-side-check.js";
 import { openRollDialog } from "../rolls/roll-dialog.js";
 import { openUseTheForceDialog } from "../rolls/use-force-dialog.js";
@@ -56,6 +61,7 @@ import {
   handleRemoveXpEvent,
   handleResetDowntime,
   handleTrain,
+  handleWork,
   handleWorkForCoin,
   handleWorkOnProject,
 } from "./character-downtime.js";
@@ -64,10 +70,13 @@ import { getStandingDisplay } from "./contact-sheet.js";
 import { openFlashbackDialog, openGrantXpDialog, openInvokeDialog } from "./downtime-dialogs.js";
 import { openEventBuilderDialog } from "./event-dialogs.js";
 import { EventWindow } from "./event-window.js";
+import { MerchantShopWindow } from "./merchant-shop.js";
 import {
+  buildSupplyZoneSnapshots,
   enrichRichTextField,
   removeArrayEntry,
   resolveLinkedClocks,
+  resolveSupplyClockBundles,
   updateArrayEntry,
 } from "./sheet-helpers.js";
 
@@ -75,7 +84,7 @@ import {
  * Character sheet for Player Characters (`character` Actors).
  */
 export class CharacterSheet extends BaseDisjunctusActorSheet {
-  #selectedTutorUuid = "";
+  #selectedTutorSupplyClockUuid = "";
 
   static override DEFAULT_OPTIONS: foundry.applications.api.ApplicationConfiguration = {
     classes: ["character"],
@@ -120,14 +129,18 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       openContact: CharacterSheet.prototype._onOpenContact,
       unlinkContact: CharacterSheet.prototype._onUnlinkContact,
       indulgeVice: CharacterSheet.prototype._onIndulgeVice,
+      addVicePurveyor: CharacterSheet.prototype._onAddVicePurveyor,
+      unlinkVicePurveyor: CharacterSheet.prototype._onUnlinkVicePurveyor,
       toggleDowntimeSpendCoin: CharacterSheet.prototype._onToggleDowntimeSpendCoin,
       resetDowntime: CharacterSheet.prototype._onResetDowntime,
       acquire: CharacterSheet.prototype._onAcquire,
+      work: CharacterSheet.prototype._onWork,
       workForCoin: CharacterSheet.prototype._onWorkForCoin,
       workOnProject: CharacterSheet.prototype._onWorkOnProject,
       recover: CharacterSheet.prototype._onRecover,
       selectTrainTutor: CharacterSheet.prototype._onSelectTrainTutor,
       train: CharacterSheet.prototype._onTrain,
+      openSupplyMerchantShop: CharacterSheet.prototype._onOpenSupplyMerchantShop,
       openPendingEvents: CharacterSheet.prototype._onOpenPendingEvents,
       createAdHocEvent: CharacterSheet.prototype._onCreateAdHocEvent,
       grantXp: CharacterSheet.prototype._onGrantXp,
@@ -279,7 +292,10 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       readonly id: string;
       readonly armoryItemId: string;
       readonly crewUuid: string;
+      readonly supplyItemId: string;
+      readonly supplyClockUuid: string;
       readonly isPersonal: boolean;
+      readonly isSupply: boolean;
       readonly name: string;
       readonly load: number;
       readonly carried: boolean;
@@ -296,7 +312,10 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
           id: item.id,
           armoryItemId: "",
           crewUuid: "",
+          supplyItemId: "",
+          supplyClockUuid: "",
           isPersonal: true,
+          isSupply: false,
           name: item.name,
           load: gSys.load,
           carried: gSys.carried,
@@ -317,7 +336,10 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
             id: item.id,
             armoryItemId: item.id,
             crewUuid: resolvedCrew.uuid,
+            supplyItemId: "",
+            supplyClockUuid: "",
             isPersonal: false,
+            isSupply: false,
             name: item.name,
             load: gSys.load,
             carried: carriedArmorySet.has(item.id),
@@ -328,11 +350,50 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
         })
       : [];
 
-    const gearPartition = partitionCharacterGear(armoryGear, personalGear);
+    const activeZoneUuid =
+      resolvedCrew ? getCrewSystem(resolvedCrew).activeZoneUuid.trim() : "";
+    const supplyBundles = await resolveSupplyClockBundles(
+      sys.clocks,
+      activeZoneUuid,
+      buildSupplyZoneSnapshots(),
+    );
+    const carriedSupplySet = new Set(sys.load.carriedSupplyKeys);
+    const supplyLoadItems: Array<{
+      readonly supplyKey: string;
+      readonly type: string;
+      readonly system: Record<string, unknown>;
+    }> = [];
+    const supplyGear: CharacterGearView[] = [];
+    for (const bundle of supplyBundles) {
+      for (const item of bundle.gearItems) {
+        const gSys = getGearSystem(item);
+        const supplyKey = makeSupplyCarryKey(bundle.clock.uuid, item.id);
+        supplyLoadItems.push({ supplyKey, type: item.type, system: item.system });
+        supplyGear.push({
+          id: item.id,
+          armoryItemId: "",
+          crewUuid: "",
+          supplyItemId: item.id,
+          supplyClockUuid: bundle.clock.uuid,
+          isPersonal: false,
+          isSupply: true,
+          name: item.name,
+          load: gSys.load,
+          carried: carriedSupplySet.has(supplyKey),
+          fine: gSys.fine,
+          isZeroLoad: gSys.load === 0,
+          summary: gSys.summary,
+        });
+      }
+    }
+
+    const gearPartition = partitionCharacterGear(armoryGear, personalGear, supplyGear);
     const carriedLoad = computeCarriedLoad(
       actor.items.contents,
       armoryGearItems,
       sys.load.carriedArmoryIds,
+      supplyLoadItems,
+      sys.load.carriedSupplyKeys,
     );
 
     const currentConditions = [...sys.trauma.conditions];
@@ -377,6 +438,24 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
     const stash = sys.stash;
     const downtimeActionsTaken = sys.downtime.actionsTaken;
     const downtimeSpendCoin = sys.downtime.spendCoin;
+    const linkedVicePurveyors: Array<{
+      readonly uuid: string;
+      readonly name: string;
+      readonly slug: string;
+      readonly vicePurveyorType: string;
+    }> = [];
+    for (const vpUuid of sys.vicePurveyors) {
+      if (!vpUuid.trim()) continue;
+      const vpDoc = await fromUuid(vpUuid.trim());
+      if (!vpDoc || !("items" in vpDoc) || vpDoc.type !== "npc") continue;
+      const vpSys = getNpcSystem(vpDoc);
+      linkedVicePurveyors.push({
+        uuid: vpDoc.uuid,
+        name: vpDoc.name,
+        slug: vpSys.slug,
+        vicePurveyorType: vpSys.vicePurveyorType,
+      });
+    }
 
     const level = sys.levelUp.level;
     const xp = sys.levelUp.xp;
@@ -396,7 +475,9 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
     const gmContactTemplate = getWorldStringSetting("defaultContactFolder") || "@name Contacts";
     const linkedCrew = resolvedCrew ? { uuid: resolvedCrew.uuid, name: resolvedCrew.name } : null;
 
-    // Collect unlocked Tutors from the Crew's Active Zone (or across all linked Zones).
+    // Collect unlocked Tutors from the Crew's Active Zone (or across all linked Zones),
+    // plus usable Tutors and Merchants from linked Supply Clocks.
+    const persistedTutorUuid = getActorSelectedTutorUuid(actor);
     let hasActiveZoneFilter = false;
     let activeZoneName = "";
     const availableTutors: Array<{
@@ -404,6 +485,9 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       readonly name: string;
       readonly slug: string;
       readonly zoneName: string;
+      readonly isSupply: boolean;
+      readonly supplyClockUuid: string;
+      readonly supplyClockName: string;
       readonly selected: boolean;
     }> = [];
     if (crewDoc && "items" in crewDoc && crewDoc.type === "crew") {
@@ -447,17 +531,53 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
           name: tutorDoc.name,
           slug: getNpcSystem(tutorDoc).slug,
           zoneName: cand.zoneName,
-          selected: this.#selectedTutorUuid === tutorDoc.uuid,
+          isSupply: false,
+          supplyClockUuid: "",
+          supplyClockName: "",
+          selected:
+            persistedTutorUuid === tutorDoc.uuid && !this.#selectedTutorSupplyClockUuid,
         });
       }
-      if (
-        this.#selectedTutorUuid &&
-        !availableTutors.some((t) => t.uuid === this.#selectedTutorUuid)
-      ) {
-        this.#selectedTutorUuid = "";
+    }
+
+    const supplyMerchants: Array<{
+      readonly uuid: string;
+      readonly name: string;
+      readonly slug: string;
+      readonly supplyClockUuid: string;
+      readonly supplyClockName: string;
+    }> = [];
+    for (const bundle of supplyBundles) {
+      for (const npcDoc of bundle.usableNpcs) {
+        const nSys = getNpcSystem(npcDoc);
+        if (nSys.isTutor && !availableTutors.some((t) => t.uuid === npcDoc.uuid)) {
+          availableTutors.push({
+            uuid: npcDoc.uuid,
+            name: npcDoc.name,
+            slug: nSys.slug,
+            zoneName: `Supply: ${bundle.clock.name}`,
+            isSupply: true,
+            supplyClockUuid: bundle.clock.uuid,
+            supplyClockName: bundle.clock.name,
+            selected: persistedTutorUuid === npcDoc.uuid,
+          });
+        }
+        if (nSys.isMerchant && !supplyMerchants.some((m) => m.uuid === npcDoc.uuid)) {
+          supplyMerchants.push({
+            uuid: npcDoc.uuid,
+            name: npcDoc.name,
+            slug: nSys.slug,
+            supplyClockUuid: bundle.clock.uuid,
+            supplyClockName: bundle.clock.name,
+          });
+        }
       }
-    } else {
-      this.#selectedTutorUuid = "";
+    }
+    const effectiveSelectedTutorUuid = availableTutors.some((t) => t.uuid === persistedTutorUuid)
+      ? persistedTutorUuid
+      : "";
+    if (!effectiveSelectedTutorUuid) {
+      this.#selectedTutorSupplyClockUuid = "";
     }
     const [lookField, biographyField, notesField] = await Promise.all([
       enrichRichTextField(sys.look, actor, this.isEditable),
@@ -508,17 +628,20 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       discreetGear: gearPartition.discreet,
       discreetArmoryGear: gearPartition.discreetArmory,
       discreetPersonalGear: gearPartition.discreetPersonal,
+      discreetSupplyGear: gearPartition.discreetSupply,
       conspicuousGear: gearPartition.conspicuous,
       conspicuousArmoryGear: gearPartition.conspicuousArmory,
       conspicuousPersonalGear: gearPartition.conspicuousPersonal,
+      conspicuousSupplyGear: gearPartition.conspicuousSupply,
       embeddedClass: actor.items.contents.find((i) => i.type === "class") ?? null,
       embeddedHeritage: actor.items.contents.find((i) => i.type === "heritage") ?? null,
       linkedCrew,
       availableTutors,
+      supplyMerchants,
       hasActiveZoneFilter,
       activeZoneName,
-      selectedTutorUuid: this.#selectedTutorUuid,
-      soloTutorSelected: this.#selectedTutorUuid === "",
+      selectedTutorUuid: effectiveSelectedTutorUuid,
+      soloTutorSelected: effectiveSelectedTutorUuid === "",
       abilities: actor.items
         .filter((i) => i.type === "ability")
         .map((item) => {
@@ -539,6 +662,7 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       linkedContacts,
       downtimeActionsTaken,
       downtimeSpendCoin,
+      linkedVicePurveyors,
       level,
       xp,
       xpPerLevel,
@@ -579,6 +703,21 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
         const crew = await fromUuid(crewUuid);
         if (crew && "items" in crew) {
           crew.items.get(armoryItemId)?.sheet?.render(true);
+        }
+      });
+    });
+
+    this.element.querySelectorAll<HTMLElement>("[data-supply-item-id]").forEach((el) => {
+      if (el.dataset.supplyContextBound === "true") return;
+      el.dataset.supplyContextBound = "true";
+      el.addEventListener("contextmenu", async (ev) => {
+        ev.preventDefault();
+        const clockUuid = el.dataset.supplyClockUuid;
+        const supplyItemId = el.dataset.supplyItemId;
+        if (!clockUuid || !supplyItemId) return;
+        const clockDoc = await fromUuid(clockUuid);
+        if (clockDoc && "items" in clockDoc) {
+          clockDoc.items.get(supplyItemId)?.sheet?.render(true);
         }
       });
     });
@@ -635,8 +774,19 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
     return result;
   }
 
-  override async _onDropActor(_event: DragEvent, actor: Actor): Promise<Actor | null> {
+  override async _onDropActor(event: DragEvent, actor: Actor): Promise<Actor | null> {
     if (!this.isEditable) return null;
+    const targetEl = event.target instanceof HTMLElement ? event.target : null;
+    if (actor.type === "npc" && targetEl?.closest(".dt-vice-block")) {
+      const current = getCharacterSystem(this.actor).vicePurveyors;
+      if (!current.some((u) => matchesActorRef(u, actor))) {
+        await this.actor.update({ "system.vicePurveyors": [...current, actor.uuid] });
+        if (game.user?.isGM === true) {
+          await ensureNpcObserverOwnership(actor);
+        }
+      }
+      return actor;
+    }
     return handleCharacterActorDrop(this.disjunctusActor, actor);
   }
 
@@ -754,7 +904,9 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
     const idx = Number(target.dataset.index ?? -1);
     const entry = getCharacterSystem(this.actor).harm.entries[idx];
     if (entry) {
-      await openInvokeDialog(this.disjunctusActor, "Harm", `L${entry.level} ${entry.label}`);
+      await openInvokeDialog(this.disjunctusActor, "Harm", `L${entry.level} ${entry.label}`, {
+        harmIndex: idx,
+      });
     }
   }
 
@@ -895,6 +1047,33 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       return;
     }
 
+    const supplyRow = target.closest<HTMLElement>("[data-supply-item-id]");
+    const supplyItemId = supplyRow?.dataset.supplyItemId;
+    const supplyClockUuid = supplyRow?.dataset.supplyClockUuid;
+    if (supplyItemId && supplyClockUuid) {
+      const supplyKey = makeSupplyCarryKey(supplyClockUuid, supplyItemId);
+      const currentKeys = getCharacterSystem(this.actor).load.carriedSupplyKeys;
+      const isCarried = currentKeys.includes(supplyKey);
+      const nextKeys = isCarried
+        ? currentKeys.filter((k) => k !== supplyKey)
+        : [...currentKeys, supplyKey];
+      const clockDoc = await fromUuid(supplyClockUuid);
+      const supplyItemName =
+        clockDoc && "items" in clockDoc
+          ? (clockDoc.items.get(supplyItemId)?.name ?? "Supply Item")
+          : "Supply Item";
+      await this.disjunctusActor.updateLogged(
+        "gear",
+        `${isCarried ? "Stowed" : "Carried"} ${supplyItemName}`,
+        "system.load.carriedSupplyKeys",
+        nextKeys,
+      );
+      if (!isCarried && clockDoc && "items" in clockDoc && clockDoc.type === "clock") {
+        await postSupplyClockTickPrompt(clockDoc, this.actor, `Carried supply item: ${supplyItemName}`);
+      }
+      return;
+    }
+
     const itemId = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId;
     const item = itemId ? this.actor.items.get(itemId) : undefined;
     if (!item) return;
@@ -1011,6 +1190,68 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
     await handleIndulgeVice(this.disjunctusActor);
   }
 
+  async _onAddVicePurveyor(): Promise<void> {
+    if (!this.isEditable) return;
+    const current = getCharacterSystem(this.actor).vicePurveyors;
+    const candidates = game.actors
+      .filter((a) => a.type === "npc" && !current.some((u) => matchesActorRef(u, a)))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    if (candidates.length === 0) {
+      ui.notifications.info("No available NPCs to link as a Vice Purveyor.");
+      return;
+    }
+    const purveyors = candidates.filter((a) => getNpcSystem(a).isVicePurveyor);
+    const others = candidates.filter((a) => !getNpcSystem(a).isVicePurveyor);
+    const renderOption = (a: Actor): string => {
+      const npcSys = getNpcSystem(a);
+      const hint = npcSys.vicePurveyorType || npcSys.slug;
+      const suffix = hint ? ` (${hint})` : "";
+      return `<option value="${escapeHtml(a.uuid)}">${escapeHtml(a.name + suffix)}</option>`;
+    };
+    const optionsHtml = [
+      purveyors.length > 0
+        ? `<optgroup label="Vice Purveyors">${purveyors.map(renderOption).join("")}</optgroup>`
+        : "",
+      others.length > 0
+        ? `<optgroup label="Other NPCs">${others.map(renderOption).join("")}</optgroup>`
+        : "",
+    ].join("");
+    const selectedUuid = (await foundry.applications.api.DialogV2.wait({
+      window: { title: `Add Vice Purveyor — ${this.actor.name}` },
+      content: `<form class="disjunctus-roll-dialog"><div class="form-group"><label>Vice Purveyor</label><select name="purveyorUuid">${optionsHtml}</select></div></form>`,
+      buttons: [
+        {
+          action: "add",
+          label: "Link Purveyor",
+          default: true,
+          callback: (_ev, _btn, dialog) =>
+            dialog.element.querySelector<HTMLSelectElement>('select[name="purveyorUuid"]')?.value ?? "",
+        },
+        { action: "cancel", label: "Cancel" },
+      ],
+      rejectClose: false,
+    })) as string | null;
+    if (!selectedUuid || selectedUuid === "cancel") return;
+    const chosen = await fromUuid(selectedUuid);
+    if (!chosen || !("items" in chosen) || chosen.type !== "npc") return;
+    if (!current.some((u) => matchesActorRef(u, chosen))) {
+      await this.actor.update({ "system.vicePurveyors": [...current, chosen.uuid] });
+      if (game.user?.isGM === true) {
+        await ensureNpcObserverOwnership(chosen);
+      }
+    }
+  }
+
+  async _onUnlinkVicePurveyor(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    const uuid = target.dataset.uuid;
+    if (!uuid) return;
+    const next = getCharacterSystem(this.actor).vicePurveyors.filter(
+      (u) => !matchesActorRef(u, { uuid, id: uuid.split(".").pop() ?? "" }),
+    );
+    await this.actor.update({ "system.vicePurveyors": next });
+  }
+
   async _onToggleDowntimeSpendCoin(): Promise<void> {
     if (!this.isEditable) return;
     const current = getCharacterSystem(this.actor).downtime.spendCoin;
@@ -1025,6 +1266,11 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
   async _onAcquire(): Promise<void> {
     if (!this.isEditable) return;
     await handleAcquire(this.disjunctusActor);
+  }
+
+  async _onWork(): Promise<void> {
+    if (!this.isEditable) return;
+    await handleWork(this.disjunctusActor);
   }
 
   async _onWorkForCoin(): Promise<void> {
@@ -1042,20 +1288,44 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
     await handleRecover(this.disjunctusActor);
   }
 
-  _onSelectTrainTutor(_event: Event, target: HTMLElement): void {
-    this.#selectedTutorUuid = target.dataset.tutorUuid ?? "";
+  async _onSelectTrainTutor(_event: Event, target: HTMLElement): Promise<void> {
+    const nextUuid = (target.dataset.tutorUuid ?? "").trim();
+    this.#selectedTutorSupplyClockUuid = target.dataset.supplyClockUuid ?? "";
+    if (this.isEditable) {
+      await this.actor.update({ [`flags.${SYSTEM_ID}.selectedTutorUuid`]: nextUuid });
+    }
   }
 
   async _onTrain(): Promise<void> {
     if (!this.isEditable) return;
+    const selectedUuid = getActorSelectedTutorUuid(this.actor);
     let tutorActor: Actor | null = null;
-    if (this.#selectedTutorUuid) {
-      const doc = await fromUuid(this.#selectedTutorUuid);
+    if (selectedUuid) {
+      const doc = await fromUuid(selectedUuid);
       if (doc && "items" in doc) {
         tutorActor = doc;
       }
     }
-    await handleTrain(this.disjunctusActor, tutorActor);
+    let supplyClockActor: Actor | null = null;
+    if (this.#selectedTutorSupplyClockUuid) {
+      const cDoc = await fromUuid(this.#selectedTutorSupplyClockUuid);
+      if (cDoc && "items" in cDoc && cDoc.type === "clock") {
+        supplyClockActor = cDoc;
+      }
+    }
+    await handleTrain(this.disjunctusActor, tutorActor, supplyClockActor);
+  }
+
+  async _onOpenSupplyMerchantShop(_event: Event, target: HTMLElement): Promise<void> {
+    const merchantUuid = target.dataset.merchantUuid;
+    const supplyClockUuid = target.dataset.supplyClockUuid;
+    if (!merchantUuid) return;
+    const doc = await fromUuid(merchantUuid);
+    if (doc && "items" in doc && doc.type === "npc") {
+      await MerchantShopWindow.openForMerchant(doc, {
+        ...(supplyClockUuid ? { supplyClockUuid } : {}),
+      });
+    }
   }
 
   async _onOpenPendingEvents(): Promise<void> {

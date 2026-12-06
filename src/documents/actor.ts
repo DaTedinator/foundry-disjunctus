@@ -16,7 +16,8 @@ import {
 } from "../logic/attributes.js";
 import { computeCarriedLoad, computeLifestyleRating } from "../logic/rolls.js";
 import { computeStressChange } from "../logic/stress.js";
-import { getCharacterSystem, getCrewSystem } from "../types/system.js";
+import { makeSupplyCarryKey } from "../logic/supply.js";
+import { getCharacterSystem, getClockSystem, getCrewSystem } from "../types/system.js";
 import { GRANT_CONTACT_OBSERVER_QUERY } from "./actor-links.js";
 import { queueEnterTemptationEvent, queueTraumaEvent } from "./events.js";
 
@@ -58,10 +59,33 @@ export class DisjunctusActor extends Actor {
           )
         : undefined;
     const armoryItems = crewActor ? crewActor.items.contents.filter((i) => i.type === "gear") : [];
+    const supplyLoadItems: Array<{
+      readonly supplyKey: string;
+      readonly type: string;
+      readonly system: Record<string, unknown>;
+    }> = [];
+    if (typeof game !== "undefined" && Array.isArray(game.actors?.contents)) {
+      for (const clkRef of sys.clocks) {
+        const clk = game.actors.contents.find(
+          (a) => a.type === "clock" && matchesActorRef(clkRef, a),
+        );
+        if (!clk || getClockSystem(clk).category !== "supply") continue;
+        for (const it of clk.items.contents) {
+          if (it.type !== "gear") continue;
+          supplyLoadItems.push({
+            supplyKey: makeSupplyCarryKey(clk.uuid, it.id),
+            type: it.type,
+            system: it.system,
+          });
+        }
+      }
+    }
     const carriedLoad = computeCarriedLoad(
       this.items.contents,
       armoryItems,
       sys.load.carriedArmoryIds,
+      supplyLoadItems,
+      sys.load.carriedSupplyKeys,
     );
     const lifestyle = computeLifestyleRating(sys.stash);
 

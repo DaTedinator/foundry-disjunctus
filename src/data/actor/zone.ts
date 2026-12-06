@@ -53,6 +53,12 @@ export class ZoneData extends foundry.abstract.TypeDataModel {
           unlocked: new fields.BooleanField({ required: true, initial: false }),
         }),
       ),
+      medics: new fields.ArrayField(
+        new fields.SchemaField({
+          actorUuid: new fields.DocumentUUIDField({ type: "Actor" }),
+          unlocked: new fields.BooleanField({ required: true, initial: false }),
+        }),
+      ),
       clocks: new fields.ArrayField(new fields.DocumentUUIDField({ type: "Actor" })),
       autoSortClocks: new fields.BooleanField({ required: true, initial: true }),
       description: new fields.HTMLField({ required: true, blank: true, initial: "" }),

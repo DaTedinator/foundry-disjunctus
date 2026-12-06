@@ -47,6 +47,11 @@ export type ZoneTutorEntry = ZoneUnlockableNpcEntry;
 export type ZoneMerchantEntry = ZoneUnlockableNpcEntry;
 
 /**
+ * Zone Medic association entry stored on `ZoneData.system.medics`.
+ */
+export type ZoneMedicEntry = ZoneUnlockableNpcEntry;
+
+/**
  * Grouped Zone Upgrade display bucket keyed by `ZoneUpgradeType`.
  */
 export interface ZoneUpgradeGroup<T> {
@@ -538,6 +543,89 @@ export function collectAvailableTutorUuids(
       if (seen.has(tutor.actorUuid)) continue;
       seen.add(tutor.actorUuid);
       result.push({ tutorUuid: tutor.actorUuid, zoneName: zone.name });
+    }
+  }
+  return result;
+}
+
+/**
+ * Immutably add an NPC Medic association to `ZoneData.medics` (idempotent; preserves
+ * existing `unlocked` state if already linked).
+ *
+ * @param medics - Existing `system.medics` array.
+ * @param targetRef - Target Medic NPC `uuid` and `id`.
+ * @param unlocked - Initial unlocked state when inserting a new Medic (default `false`).
+ * @returns New `ZoneMedicEntry[]` array.
+ */
+export function upsertZoneMedic(
+  medics: unknown,
+  targetRef: { readonly uuid: string; readonly id: string },
+  unlocked = false,
+): ZoneMedicEntry[] {
+  return upsertZoneUnlockable(medics, targetRef, unlocked);
+}
+
+/**
+ * Immutably remove a Medic entry matching `targetRef` from `ZoneData.medics`.
+ *
+ * @param medics - Existing `system.medics` array.
+ * @param targetRef - Target Medic NPC `uuid` and `id`.
+ * @returns Filtered `ZoneMedicEntry[]` array.
+ */
+export function removeZoneMedic(
+  medics: unknown,
+  targetRef: { readonly uuid: string; readonly id: string },
+): ZoneMedicEntry[] {
+  return removeZoneUnlockable(medics, targetRef);
+}
+
+/**
+ * Immutably toggle a Medic's `unlocked` state in `ZoneData.medics`.
+ *
+ * @param medics - Existing `system.medics` array.
+ * @param targetRef - Target Medic NPC `uuid` and `id`.
+ * @returns Updated `medics` array, whether a match changed, and resulting `unlocked` value.
+ */
+export function toggleZoneMedicUnlocked(
+  medics: unknown,
+  targetRef: { readonly uuid: string; readonly id: string },
+): { readonly medics: ZoneMedicEntry[]; readonly changed: boolean; readonly unlocked: boolean } {
+  const res = toggleZoneUnlockable(medics, targetRef);
+  return { medics: res.entries, changed: res.changed, unlocked: res.unlocked };
+}
+
+/**
+ * Collect unlocked Medic UUIDs available for PC recovery from the Crew's linked Zones.
+ * When `activeZoneUuid` resolves to one of the linked Zones, filters strictly to unlocked
+ * Medics in that active Zone; otherwise falls back to all unlocked Medics across all linked Zones.
+ *
+ * @param activeZoneUuid - Crew's `system.activeZoneUuid` (may be empty).
+ * @param zones - Resolved Crew Zones with their Medic lists.
+ * @returns Deduplicated array of `{ medicUuid, zoneName }`.
+ */
+export function collectAvailableMedicUuids(
+  activeZoneUuid: string,
+  zones: ReadonlyArray<{
+    readonly uuid: string;
+    readonly id: string;
+    readonly name: string;
+    readonly medics: readonly ZoneMedicEntry[];
+  }>,
+): Array<{ readonly medicUuid: string; readonly zoneName: string }> {
+  const trimmedActive = activeZoneUuid.trim();
+  const activeZone = trimmedActive
+    ? zones.find((z) => matchesActorRef(trimmedActive, { uuid: z.uuid, id: z.id }))
+    : undefined;
+  const scopeZones = activeZone ? [activeZone] : zones;
+
+  const seen = new Set<string>();
+  const result: Array<{ readonly medicUuid: string; readonly zoneName: string }> = [];
+  for (const zone of scopeZones) {
+    for (const medic of zone.medics) {
+      if (!medic.unlocked || !medic.actorUuid.trim()) continue;
+      if (seen.has(medic.actorUuid)) continue;
+      seen.add(medic.actorUuid);
+      result.push({ medicUuid: medic.actorUuid, zoneName: zone.name });
     }
   }
   return result;

@@ -39,6 +39,7 @@ import type {
 } from "../logic/attributes.js";
 import type {
   FactionRelationEntry,
+  ZoneMedicEntry,
   ZoneMerchantEntry,
   ZoneNpcEntry,
   ZoneTutorEntry,
@@ -96,6 +97,7 @@ export type {
   UpgradeOption,
   UpgradeScope,
   UpgradeType,
+  ZoneMedicEntry,
   ZoneMerchantEntry,
   ZoneNpcEntry,
   ZoneTutorEntry,
@@ -201,6 +203,7 @@ export interface LoadState {
   readonly discreetMax: number;
   readonly conspicuousMax: number;
   readonly carriedArmoryIds: readonly string[];
+  readonly carriedSupplyKeys: readonly string[];
 }
 
 /**
@@ -208,6 +211,7 @@ export interface LoadState {
  */
 export interface DowntimeState {
   readonly actionsTaken: number;
+  readonly extraCoinActions: number;
   readonly spendCoin: boolean;
 }
 
@@ -277,6 +281,7 @@ export interface CharacterSystem {
   readonly useAliasAsName: boolean;
   readonly look: string;
   readonly vice: string;
+  readonly vicePurveyors: readonly string[];
   readonly notes: string;
   readonly biography: string;
   readonly crewUuid: string;
@@ -307,6 +312,17 @@ export interface CharacterSystem {
 export interface NpcSystem {
   readonly slug: string;
   readonly species: string;
+  readonly gender: string;
+  readonly homeworld: string;
+  readonly height: string;
+  readonly skinLabel: string;
+  readonly skinColor: string;
+  readonly featureLabel: string;
+  readonly featureDesc: string;
+  readonly eyeColor: string;
+  readonly firstLook: string;
+  readonly demeanor: string;
+  readonly showTraits: boolean;
   readonly factionName: string;
   readonly factionUuid: string;
   readonly factionRole: string;
@@ -315,6 +331,10 @@ export interface NpcSystem {
   readonly isCohort: boolean;
   readonly isTutor: boolean;
   readonly isMerchant: boolean;
+  readonly isMedic: boolean;
+  readonly medicTier: number;
+  readonly isVicePurveyor: boolean;
+  readonly vicePurveyorType: string;
   readonly tutorAbilities: readonly string[];
   readonly tutorActions: readonly string[];
   readonly cohortKind: CohortKind;
@@ -341,6 +361,7 @@ export interface ClockSystem {
   readonly completionEvent: EventBlueprint | null;
   readonly completionTriggered: boolean;
   readonly deleteOnComplete: boolean;
+  readonly supplyNpcs: readonly string[];
 }
 
 /**
@@ -372,6 +393,7 @@ export interface ZoneSystem {
   readonly npcs: readonly ZoneNpcEntry[];
   readonly tutors: readonly ZoneTutorEntry[];
   readonly merchants: readonly ZoneMerchantEntry[];
+  readonly medics: readonly ZoneMedicEntry[];
   readonly clocks: readonly string[];
   readonly autoSortClocks: boolean;
   readonly description: string;
@@ -522,11 +544,35 @@ export type DisjunctusItemSystem = ItemSystemByType[ItemType];
 /**
  * Custom Disjunctus flags stored on `ChatMessage.flags.disjunctus`.
  */
+export interface DisjunctusChatSentRollFlag {
+  readonly kind: "roll" | "useForce";
+  readonly actorUuid: string;
+  readonly config?: Record<string, unknown>;
+}
+
+export interface DisjunctusChatInvokePromptFlag {
+  readonly actorUuid: string;
+  readonly kind: "Harm" | "Trauma";
+  readonly label: string;
+  readonly harmIndex: number | null;
+  readonly reason: string;
+  readonly resolved: boolean;
+  readonly resolution: "accepted" | "toughedOut" | null;
+}
+
+export interface DisjunctusChatSupplyTickPromptFlag {
+  readonly clockUuid: string;
+  readonly ticked: boolean;
+}
+
 export interface DisjunctusChatFlags {
   readonly changeLog?: ChangeLogFlag;
   readonly desperateXpClaimed?: boolean;
   readonly critEdgeClaimed?: boolean;
   readonly darkCallsApplied?: boolean;
+  readonly sentRoll?: DisjunctusChatSentRollFlag;
+  readonly invokePrompt?: DisjunctusChatInvokePromptFlag;
+  readonly supplyTickPrompt?: DisjunctusChatSupplyTickPromptFlag;
 }
 
 /**
@@ -802,6 +848,7 @@ export function getCharacterSystem(actor: SystemCarrier | null | undefined): Cha
     useAliasAsName: sys.useAliasAsName === true,
     look: asString(sys.look),
     vice: asString(sys.vice),
+    vicePurveyors: asStringList(sys.vicePurveyors),
     notes: asString(sys.notes),
     biography: asString(sys.biography),
     crewUuid: asString(sys.crewUuid),
@@ -834,6 +881,7 @@ export function getCharacterSystem(actor: SystemCarrier | null | undefined): Cha
       discreetMax: asInt(rawLoad.discreetMax, 0, undefined, 4),
       conspicuousMax: asInt(rawLoad.conspicuousMax, 0, undefined, 6),
       carriedArmoryIds: asStringList(rawLoad.carriedArmoryIds),
+      carriedSupplyKeys: asStringList(rawLoad.carriedSupplyKeys),
     },
     clocks: asStringList(sys.clocks),
     contacts: normalizeContactList(sys.contacts),
@@ -841,6 +889,7 @@ export function getCharacterSystem(actor: SystemCarrier | null | undefined): Cha
     stash: asInt(sys.stash, 0, undefined, 0),
     downtime: {
       actionsTaken: asInt(rawDt.actionsTaken, 0, undefined, 0),
+      extraCoinActions: asInt(rawDt.extraCoinActions, 0, undefined, 0),
       spendCoin: rawDt.spendCoin === true,
     },
     levelUp: normalizeLevelUp(sys.levelUp),
@@ -860,6 +909,17 @@ export function getNpcSystem(actor: SystemCarrier | null | undefined): NpcSystem
   return {
     slug: asString(sys.slug),
     species: asString(sys.species),
+    gender: asString(sys.gender),
+    homeworld: asString(sys.homeworld),
+    height: asString(sys.height),
+    skinLabel: asString(sys.skinLabel),
+    skinColor: asString(sys.skinColor),
+    featureLabel: asString(sys.featureLabel),
+    featureDesc: asString(sys.featureDesc),
+    eyeColor: asString(sys.eyeColor),
+    firstLook: asString(sys.firstLook),
+    demeanor: asString(sys.demeanor),
+    showTraits: asBool(sys.showTraits, true),
     factionName: asString(sys.factionName),
     factionUuid: asString(sys.factionUuid),
     factionRole: asString(sys.factionRole),
@@ -868,6 +928,10 @@ export function getNpcSystem(actor: SystemCarrier | null | undefined): NpcSystem
     isCohort: sys.isCohort === true,
     isTutor: sys.isTutor === true,
     isMerchant: sys.isMerchant === true,
+    isMedic: sys.isMedic === true,
+    medicTier: asInt(sys.medicTier, 1, 4, 1),
+    isVicePurveyor: sys.isVicePurveyor === true,
+    vicePurveyorType: asString(sys.vicePurveyorType),
     tutorAbilities: asStringList(sys.tutorAbilities, true),
     tutorActions: asStringList(sys.tutorActions, true),
     cohortKind: sys.cohortKind === "expert" ? "expert" : "gang",
@@ -902,6 +966,7 @@ export function getClockSystem(actor: SystemCarrier | null | undefined): ClockSy
     completionEvent: normalizeEventBlueprint(sys.completionEvent),
     completionTriggered: sys.completionTriggered === true,
     deleteOnComplete: sys.deleteOnComplete === true,
+    supplyNpcs: asStringList(sys.supplyNpcs),
   };
 }
 
@@ -965,6 +1030,7 @@ export function getZoneSystem(actor: SystemCarrier | null | undefined): ZoneSyst
     npcs,
     tutors: normalizeZoneUnlockableList(sys.tutors),
     merchants: normalizeZoneUnlockableList(sys.merchants),
+    medics: normalizeZoneUnlockableList(sys.medics),
     clocks: asStringList(sys.clocks),
     autoSortClocks: sys.autoSortClocks === true,
     description: asString(sys.description),

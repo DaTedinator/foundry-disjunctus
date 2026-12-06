@@ -89,6 +89,59 @@
 
   <div class="npc-sheet-layout">
     <div class="sheet-body">
+      {{#if (and showTraits (or editable hasAnyTraits))}}
+        <div class="npc-traits-grid">
+          {{#if (or editable system.gender)}}
+            <div class="npc-trait-cell">
+              <strong class="npc-trait-label">Gender:</strong>
+              {{> disjunctus-inline-edit editable=editable name="system.gender" value=system.gender placeholder="—" title="Click to edit Gender" containerClass="npc-trait-edit" displayClass="npc-trait-val" }}
+            </div>
+          {{/if}}
+          {{#if (or editable system.homeworld)}}
+            <div class="npc-trait-cell">
+              <strong class="npc-trait-label">Homeworld:</strong>
+              {{> disjunctus-inline-edit editable=editable name="system.homeworld" value=system.homeworld placeholder="—" title="Click to edit Homeworld" containerClass="npc-trait-edit" displayClass="npc-trait-val" }}
+            </div>
+          {{/if}}
+          {{#if (or editable system.height)}}
+            <div class="npc-trait-cell">
+              <strong class="npc-trait-label">Height:</strong>
+              {{> disjunctus-inline-edit editable=editable name="system.height" value=system.height placeholder="—" title="Click to edit Height" containerClass="npc-trait-edit" displayClass="npc-trait-val" }}
+            </div>
+          {{/if}}
+          {{#if (or editable system.skinColor)}}
+            <div class="npc-trait-cell">
+              <strong class="npc-trait-label">{{resolvedSkinLabel}}:</strong>
+              {{> disjunctus-inline-edit editable=editable name="system.skinColor" value=system.skinColor placeholder="—" title="Click to edit" containerClass="npc-trait-edit" displayClass="npc-trait-val" }}
+            </div>
+          {{/if}}
+          {{#if (or editable system.featureDesc)}}
+            <div class="npc-trait-cell">
+              <strong class="npc-trait-label">{{resolvedFeatureLabel}}:</strong>
+              {{> disjunctus-inline-edit editable=editable name="system.featureDesc" value=system.featureDesc placeholder="—" title="Click to edit" containerClass="npc-trait-edit" displayClass="npc-trait-val" }}
+            </div>
+          {{/if}}
+          {{#if (or editable system.eyeColor)}}
+            <div class="npc-trait-cell">
+              <strong class="npc-trait-label">Eyes:</strong>
+              {{> disjunctus-inline-edit editable=editable name="system.eyeColor" value=system.eyeColor placeholder="—" title="Click to edit Eyes" containerClass="npc-trait-edit" displayClass="npc-trait-val" }}
+            </div>
+          {{/if}}
+          {{#if (or editable system.firstLook)}}
+            <div class="npc-trait-cell wide">
+              <strong class="npc-trait-label">First Look:</strong>
+              {{> disjunctus-inline-edit editable=editable name="system.firstLook" value=system.firstLook placeholder="—" title="Click to edit First Look" containerClass="npc-trait-edit" displayClass="npc-trait-val" }}
+            </div>
+          {{/if}}
+          {{#if (or editable system.demeanor)}}
+            <div class="npc-trait-cell wide">
+              <strong class="npc-trait-label">Demeanor:</strong>
+              {{> disjunctus-inline-edit editable=editable name="system.demeanor" value=system.demeanor placeholder="—" title="Click to edit Demeanor" containerClass="npc-trait-edit" displayClass="npc-trait-val" }}
+            </div>
+          {{/if}}
+        </div>
+      {{/if}}
+
       {{> disjunctus-rich-text field=descriptionField name="system.description" label="Description" headingTag="h3" headingClass="section-bar-label npc-desc-header" editable=editable}}
 
       {{#if isCohort}}
@@ -245,6 +298,58 @@
         </div>
       {{/if}}
 
+      {{#if isMedic}}
+        <div class="medic-block">
+          <header class="section-bar-header">
+            <h3 class="section-bar-title">Medic</h3>
+          </header>
+          <div class="npc-medic-row">
+            <label for="npc-medic-tier-{{actor.id}}"><strong>Medic Tier:</strong></label>
+            {{#if editable}}
+              <select id="npc-medic-tier-{{actor.id}}" name="system.medicTier" data-dtype="Number">
+                {{#each medicTierOptions}}
+                  <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+                {{/each}}
+              </select>
+            {{else}}
+              <span>Tier {{medicTier}}</span>
+            {{/if}}
+          </div>
+        </div>
+      {{/if}}
+
+      {{#if isVicePurveyor}}
+        <div class="vice-purveyor-block">
+          <header class="section-bar-header">
+            <h3 class="section-bar-title">Vice Purveyor</h3>
+          </header>
+          <div class="npc-vice-meta">
+            <strong>Vice / Establishment:</strong>
+            {{> disjunctus-inline-edit
+              editable=editable
+              name="system.vicePurveyorType"
+              value=vicePurveyorType
+              placeholder="e.g., Pleasure Den / Sabacc Parlor"
+              title="Click to edit Vice / Establishment"
+              containerClass="npc-vice-edit"
+              displayClass="npc-meta-display"
+            }}
+          </div>
+          {{#if vicePurveyorPcs.length}}
+            <div class="standings-pills">
+              {{#each vicePurveyorPcs}}
+                <a class="standing-pill" data-action="openPc" data-uuid="{{this.uuid}}" title="Open {{this.name}}">
+                  {{#if this.hasCustomImage}}
+                    <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
+                  {{/if}}
+                  <strong>{{this.name}}</strong>
+                </a>
+              {{/each}}
+            </div>
+          {{/if}}
+        </div>
+      {{/if}}
+
       {{#if isContact}}
         <div class="standings-block">
           <h3 class="section-bar-label">PC Standings</h3>
@@ -332,6 +437,18 @@
           <span>Merchant (Shop &amp; Wares)</span>
         </label>
         <label class="setting-toggle">
+          <input type="checkbox" name="system.isMedic" {{#if isMedic}}checked{{/if}} />
+          <span>Medic (Zone Upgrade)</span>
+        </label>
+        <label class="setting-toggle">
+          <input type="checkbox" name="system.isVicePurveyor" {{#if isVicePurveyor}}checked{{/if}} />
+          <span>Vice Purveyor</span>
+        </label>
+        <label class="setting-toggle">
+          <input type="checkbox" name="system.showTraits" {{#if showTraits}}checked{{/if}} />
+          <span>Show Appearance &amp; Traits</span>
+        </label>
+        <label class="setting-toggle">
           <input type="checkbox" name="system.autoSortClocks" {{#if system.autoSortClocks}}checked{{/if}} />
           <span>Automatically sort clocks into folders</span>
         </label>
@@ -342,11 +459,8 @@
         {{#if isGM}}
           <div class="npc-portrait-prompt-box">
             <div class="npc-portrait-prompt-head">
-              <strong>Portrait Prompt (GM)</strong>
+              <strong>Live Portrait Prompt (GM)</strong>
               <div class="npc-portrait-prompt-btns">
-                <button type="button" class="icon-btn-subtle" data-action="buildPortraitPrompt" title="Build Prompt from NPC Fields">
-                  <i class="fas fa-wand-magic-sparkles"></i>
-                </button>
                 <button type="button" class="icon-btn-subtle" data-action="copyPortraitPrompt" title="Copy Portrait Prompt" {{#unless hasPortraitPrompt}}disabled{{/unless}}>
                   <i class="fas fa-copy"></i>
                 </button>
@@ -354,9 +468,9 @@
             </div>
             <textarea
               class="npc-portrait-prompt-textarea"
-              name="flags.disjunctus.portraitPrompt"
               rows="5"
-              placeholder="Generated image prompt..."
+              readonly
+              placeholder="Live image prompt..."
             >{{portraitPrompt}}</textarea>
           </div>
         {{/if}}

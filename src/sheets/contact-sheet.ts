@@ -1,6 +1,9 @@
-import { ATTRIBUTE_ACTIONS, ATTRIBUTE_KEYS, SYSTEM_ID, matchesActorRef, type Standing } from "../data/constants.js";
+import { ATTRIBUTE_ACTIONS, ATTRIBUTE_KEYS, matchesActorRef, type Standing } from "../data/constants.js";
 import { createCategorizedClock } from "../documents/clock.js";
-import { buildPortraitPromptFromActorSnapshot } from "../logic/npc-generator/index.js";
+import {
+  buildLiveNpcPortraitPrompt,
+  getSpeciesFieldLabels,
+} from "../logic/npc-generator/index.js";
 import { compareGearByLoadAndName, resolveGearCost } from "../logic/gear.js";
 import { capitalizeLabel, escapeHtml, isDefaultDocumentImage } from "../logic/text.js";
 import {
@@ -99,7 +102,6 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
       removeTutorAction: ContactSheet.prototype._onRemoveTutorAction,
       openShop: ContactSheet.prototype._onOpenShop,
       copyPortraitPrompt: ContactSheet.prototype._onCopyPortraitPrompt,
-      buildPortraitPrompt: ContactSheet.prototype._onBuildPortraitPrompt,
     },
   };
 
@@ -170,9 +172,51 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
       enrichRichTextField(sys.notes, this.actor, this.isEditable),
     ]);
 
-    const djFlags = (this.actor.flags?.[SYSTEM_ID] ?? {}) as Record<string, unknown>;
-    const portraitPrompt =
-      typeof djFlags.portraitPrompt === "string" ? djFlags.portraitPrompt : "";
+    const vicePurveyorPcs = game.actors
+      .filter(
+        (pc) =>
+          pc.type === "character" &&
+          getCharacterSystem(pc).vicePurveyors.some((u) => matchesActorRef(u, this.actor)),
+      )
+      .map((pc) => ({
+        uuid: pc.uuid,
+        name: pc.name,
+        img: pc.img,
+        hasCustomImage: !isDefaultDocumentImage(pc.img),
+      }));
+
+    const speciesDefaults = getSpeciesFieldLabels(sys.species);
+    const resolvedSkinLabel = sys.skinLabel.trim() || speciesDefaults.skinLabel;
+    const resolvedFeatureLabel = sys.featureLabel.trim() || speciesDefaults.featureLabel;
+    const hasAnyTraits = Boolean(
+      sys.gender.trim() ||
+        sys.homeworld.trim() ||
+        sys.height.trim() ||
+        sys.skinColor.trim() ||
+        sys.featureDesc.trim() ||
+        sys.eyeColor.trim() ||
+        sys.firstLook.trim() ||
+        sys.demeanor.trim(),
+    );
+    const portraitPrompt = buildLiveNpcPortraitPrompt({
+      name: this.actor.name,
+      species: sys.species,
+      slug: sys.slug,
+      factionName,
+      factionRole,
+      gender: sys.gender,
+      homeworld: sys.homeworld,
+      height: sys.height,
+      skinLabel: resolvedSkinLabel,
+      skinColor: sys.skinColor,
+      featureLabel: resolvedFeatureLabel,
+      featureDesc: sys.featureDesc,
+      eyeColor: sys.eyeColor,
+      firstLook: sys.firstLook,
+      demeanor: sys.demeanor,
+      tags: sys.contactTags,
+      descriptionText: sys.description,
+    });
 
     return {
       actor: this.actor,
@@ -180,6 +224,10 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
       isGM: game.user?.isGM === true,
       portraitPrompt,
       hasPortraitPrompt: portraitPrompt.trim().length > 0,
+      showTraits: sys.showTraits,
+      hasAnyTraits,
+      resolvedSkinLabel,
+      resolvedFeatureLabel,
       descriptionField,
       notesField,
       factionName,
@@ -191,6 +239,16 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
       isCohort: sys.isCohort,
       isTutor: sys.isTutor,
       isMerchant: sys.isMerchant,
+      isMedic: sys.isMedic,
+      medicTier: sys.medicTier,
+      medicTierOptions: [1, 2, 3, 4].map((t) => ({
+        value: t,
+        label: `Tier ${t}`,
+        selected: sys.medicTier === t,
+      })),
+      isVicePurveyor: sys.isVicePurveyor,
+      vicePurveyorType: sys.vicePurveyorType,
+      vicePurveyorPcs,
       merchantItems,
       tutorAbilities,
       tutorActions,
@@ -216,6 +274,37 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
   ): Promise<void> {
     await super._onRender(context, options);
     this.bindCommonEnhancements(this.element, { bindItemContextMenu: true });
+
+    const header =
+      this.element.querySelector<HTMLElement>(".window-header") ??
+      this.element.closest?.<HTMLElement>(".application")?.querySelector<HTMLElement>(".window-header") ??
+      null;
+    if (header) {
+      const existingPromptBtn = header.querySelector<HTMLButtonElement>(".disjunctus-header-prompt-btn");
+      if (game.user?.isGM !== true) {
+        existingPromptBtn?.remove();
+      } else if (!existingPromptBtn) {
+        const promptBtn = document.createElement("button");
+        promptBtn.type = "button";
+        promptBtn.className = "header-control icon fa-solid fa-wand-magic-sparkles disjunctus-header-prompt-btn";
+        promptBtn.title = "Copy Portrait Prompt";
+        promptBtn.setAttribute("data-tooltip", "Copy Portrait Prompt");
+        promptBtn.setAttribute("aria-label", "Copy Portrait Prompt");
+        promptBtn.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          void this._onCopyPortraitPrompt();
+        });
+        const insertBeforeTarget =
+          header.querySelector<HTMLElement>('[data-action="copyUuid"]')?.nextSibling ??
+          header.querySelector<HTMLElement>('[data-action="close"]');
+        if (insertBeforeTarget) {
+          header.insertBefore(promptBtn, insertBeforeTarget);
+        } else {
+          header.appendChild(promptBtn);
+        }
+      }
+    }
   }
 
   override async _onDropActor(_event: DragEvent, actor: Actor): Promise<Actor | null> {
@@ -384,28 +473,37 @@ export class ContactSheet extends BaseDisjunctusActorSheet {
 
   async _onCopyPortraitPrompt(): Promise<void> {
     if (game.user?.isGM !== true) return;
-    const djFlags = (this.actor.flags?.[SYSTEM_ID] ?? {}) as Record<string, unknown>;
-    const prompt = typeof djFlags.portraitPrompt === "string" ? djFlags.portraitPrompt.trim() : "";
+    const sys = getNpcSystem(this.actor);
+    const defaults = getSpeciesFieldLabels(sys.species);
+    const rawFactionUuid = sys.factionUuid.trim();
+    const linkedFaction = rawFactionUuid ? await fromUuid(rawFactionUuid) : null;
+    const factionName = linkedFaction ? linkedFaction.name : sys.factionName;
+    const prompt = buildLiveNpcPortraitPrompt({
+      name: this.actor.name,
+      species: sys.species,
+      slug: sys.slug,
+      factionName,
+      factionRole: sys.factionRole,
+      gender: sys.gender,
+      homeworld: sys.homeworld,
+      height: sys.height,
+      skinLabel: sys.skinLabel.trim() || defaults.skinLabel,
+      skinColor: sys.skinColor,
+      featureLabel: sys.featureLabel.trim() || defaults.featureLabel,
+      featureDesc: sys.featureDesc,
+      eyeColor: sys.eyeColor,
+      firstLook: sys.firstLook,
+      demeanor: sys.demeanor,
+      tags: sys.contactTags,
+      descriptionText: sys.description,
+    }).trim();
     if (!prompt) {
-      ui.notifications.info("No portrait prompt saved yet — click Build Prompt first.");
+      ui.notifications.info("No portrait prompt available.");
       return;
     }
     if (navigator?.clipboard?.writeText) {
       await navigator.clipboard.writeText(prompt);
       ui.notifications.info(`Copied portrait prompt for ${this.actor.name}.`);
     }
-  }
-
-  async _onBuildPortraitPrompt(): Promise<void> {
-    if (!this.isEditable || game.user?.isGM !== true) return;
-    const sys = getNpcSystem(this.actor);
-    const prompt = buildPortraitPromptFromActorSnapshot({
-      name: this.actor.name,
-      species: sys.species,
-      slug: sys.slug,
-      tags: sys.contactTags,
-      descriptionText: sys.description,
-    });
-    await this.actor.update({ [`flags.${SYSTEM_ID}.portraitPrompt`]: prompt });
   }
 }

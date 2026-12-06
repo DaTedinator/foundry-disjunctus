@@ -1,10 +1,12 @@
 import { ATTRIBUTE_KEYS, SYSTEM_ID } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
+import { sendRollDialogToOwner } from "../documents/gm-queries.js";
 import {
   computeThreatDicePool,
   evaluatePushRoll,
   evaluateSingleThreatOutcome,
   groupDieResults,
+  type RollDialogConfig,
   type RollOutcome,
 } from "../logic/rolls.js";
 import { escapeHtml } from "../logic/text.js";
@@ -178,6 +180,7 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
     window: { title: "Disjunctus — Roll", resizable: true },
     actions: {
       switchTab: DisjunctusRollDialog.prototype._onSwitchTab,
+      sendToPlayer: DisjunctusRollDialog.prototype._onSendToPlayer,
       executeRoll: DisjunctusRollDialog.prototype._onExecuteRoll,
       cancel: DisjunctusRollDialog.prototype._onCancel,
     },
@@ -189,11 +192,30 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
     },
   };
 
-  constructor(actor: DisjunctusActor, initialTab: RollTab, initialStat: string) {
+  constructor(
+    actor: DisjunctusActor,
+    initialTab: RollTab,
+    initialStat: string,
+    initialConfig?: Partial<RollDialogConfig>,
+  ) {
     super({});
     this.#actor = actor;
-    this.#activeTab = initialTab;
-    this.#selectedStat = initialStat;
+    this.#activeTab = initialConfig?.tab ?? initialTab;
+    this.#selectedStat = initialConfig?.selectedStat ?? initialStat;
+    if (initialConfig) {
+      if (typeof initialConfig.extraDice === "number") this.#extraDice = initialConfig.extraDice;
+      if (typeof initialConfig.desperate === "boolean") this.#desperate = initialConfig.desperate;
+      if (typeof initialConfig.dontUseForcePips === "boolean") {
+        this.#dontUseForcePips = initialConfig.dontUseForcePips;
+      }
+      if (typeof initialConfig.threatText === "string") this.#threatText = initialConfig.threatText;
+      if (typeof initialConfig.extraThreats === "number") {
+        this.#extraThreats = initialConfig.extraThreats;
+      }
+      if (Array.isArray(initialConfig.extraThreatTexts)) {
+        this.#extraThreatTexts = [...initialConfig.extraThreatTexts];
+      }
+    }
   }
 
   #buildStatOptions(): RollStatOption[] {
@@ -228,6 +250,7 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
     }));
 
     return {
+      isGM: game.user?.isGM === true,
       activeTab: this.#activeTab,
       isThreat: this.#activeTab === "threat",
       isPush: this.#activeTab === "push",
@@ -300,6 +323,36 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
       this.#captureFormState();
       void this.render();
     });
+
+    const form = this.element.querySelector("form");
+    form?.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      if (game.user?.isGM === true) {
+        void this._onSendToPlayer();
+      } else {
+        void this._onExecuteRoll();
+      }
+    });
+  }
+
+  #buildConfigSnapshot(): RollDialogConfig {
+    return {
+      tab: this.#activeTab,
+      selectedStat: this.#selectedStat,
+      extraDice: this.#extraDice,
+      desperate: this.#desperate,
+      dontUseForcePips: this.#dontUseForcePips,
+      threatText: this.#threatText,
+      extraThreats: this.#extraThreats,
+      extraThreatTexts: this.#extraThreatTexts.slice(0, this.#extraThreats),
+    };
+  }
+
+  async _onSendToPlayer(): Promise<void> {
+    if (game.user?.isGM !== true) return;
+    this.#captureFormState();
+    const sent = await sendRollDialogToOwner(this.#actor, this.#buildConfigSnapshot());
+    if (sent) await this.close();
   }
 
   async _onSwitchTab(_event: Event, target: HTMLElement): Promise<void> {
@@ -479,7 +532,8 @@ export async function openRollDialog(
   actor: DisjunctusActor,
   initialTab: RollTab = "threat",
   initialStat = "attr:resolve",
+  initialConfig?: Partial<RollDialogConfig>,
 ): Promise<void> {
-  const dialog = new DisjunctusRollDialog(actor, initialTab, initialStat);
+  const dialog = new DisjunctusRollDialog(actor, initialTab, initialStat, initialConfig);
   await dialog.render(true);
 }

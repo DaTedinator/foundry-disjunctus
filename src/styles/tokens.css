@@ -67,6 +67,15 @@
   --dj-die-failure-text: #9c2227;
   --dj-personal-gear-bg: rgba(212, 136, 30, 0.1);
   --dj-personal-gear-glow: rgba(212, 136, 30, 0.34);
+  --dj-supply-gear-bg: rgba(123, 66, 204, 0.1);
+  --dj-supply-gear-glow: rgba(123, 66, 204, 0.34);
+  --dj-hud-pill-bg: rgba(21, 25, 32, 0.88);
+  --dj-hud-ghost-bg: rgba(21, 25, 32, 0.72);
+  --dj-hud-hitbox-hover: rgba(222, 244, 248, 0.16);
+  --dj-hud-holo-text: #def4f8;
+  --dj-hud-holo-muted: #a8d8e6;
+  --dj-hud-good: #2ec497;
+  --dj-hud-downtime-blue: #38a5e0;
 }
 
 .theme-dark {
@@ -126,4 +135,13 @@
   --dj-die-failure-text: #ff7c80;
   --dj-personal-gear-bg: rgba(224, 159, 62, 0.12);
   --dj-personal-gear-glow: rgba(224, 159, 62, 0.42);
+  --dj-supply-gear-bg: rgba(165, 110, 240, 0.14);
+  --dj-supply-gear-glow: rgba(165, 110, 240, 0.44);
+  --dj-hud-pill-bg: rgba(21, 25, 32, 0.9);
+  --dj-hud-ghost-bg: rgba(21, 25, 32, 0.76);
+  --dj-hud-hitbox-hover: rgba(222, 244, 248, 0.18);
+  --dj-hud-holo-text: #def4f8;
+  --dj-hud-holo-muted: #a8d8e6;
+  --dj-hud-good: #2ec497;
+  --dj-hud-downtime-blue: #38a5e0;
 }

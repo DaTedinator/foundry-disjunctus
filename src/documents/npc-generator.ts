@@ -99,7 +99,7 @@ function renderNpcDialogPreviewHtml(npc: GeneratedNpc): string {
       </div>
       <div class="dj-npc-preview-line"><strong>Demeanor:</strong> ${escapeHtml(demeanor)}</div>
       <div class="dj-npc-preview-line">
-        <strong>Portrait Prompt (saved to flags):</strong>
+        <strong>Portrait Prompt (live preview):</strong>
         <div class="dj-npc-preview-prompt">${escapeHtml(prompt)}</div>
       </div>
     </div>

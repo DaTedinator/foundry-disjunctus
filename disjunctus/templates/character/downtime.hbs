@@ -11,6 +11,41 @@
           <span>Coin: <strong>{{coin}}</strong> <span class="muted">(Stash {{stash}})</span></span>
         </div>
       </div>
+      <div class="dt-vice-block">
+        <div class="dt-vice-row">
+          <strong>Vice:</strong>
+          {{> disjunctus-inline-edit
+            editable=editable
+            name="system.vice"
+            value=system.vice
+            placeholder="Add vice..."
+            title="Click to edit Vice"
+            containerClass="dt-vice-edit"
+            displayClass="dt-vice-display"
+          }}
+        </div>
+        <div class="dt-purveyors-row">
+          <strong class="dt-purveyor-label">Purveyors:</strong>
+          <div class="dt-purveyor-pills">
+            {{#each linkedVicePurveyors}}
+              <span class="dt-purveyor-pill">
+                <a data-action="openActor" data-uuid="{{this.uuid}}" title="{{#if this.vicePurveyorType}}{{this.vicePurveyorType}}{{else}}Open {{this.name}}{{/if}}">
+                  <strong>{{this.name}}</strong>
+                  {{#if this.vicePurveyorType}}<small class="muted">({{this.vicePurveyorType}})</small>{{/if}}
+                </a>
+                {{#if @root.editable}}
+                  <button type="button" class="subtle-x" data-action="unlinkVicePurveyor" data-uuid="{{this.uuid}}" title="Remove Purveyor">×</button>
+                {{/if}}
+              </span>
+            {{else}}
+              <span class="muted">None</span>
+            {{/each}}
+            {{#if editable}}
+              <button type="button" class="icon-btn-subtle dt-add-purveyor-btn" data-action="addVicePurveyor" title="Add Vice Purveyor">+ Purveyor</button>
+            {{/if}}
+          </div>
+        </div>
+      </div>
       <div class="dt-actions-bar">
         <span>Downtime Actions Taken: <strong>{{downtimeActionsTaken}}</strong></span>
         {{#if editable}}
@@ -38,17 +73,32 @@
       <div class="dt-cell">
         <button type="button" class="section-bar-btn-full" data-action="acquire" {{#unless editable}}disabled{{/unless}}>Acquire</button>
         {{> disjunctus-clock-list clocks=supplyClocks emptyText="No Supply clocks." compact=true editable=@root.editable}}
+        {{#if supplyMerchants.length}}
+          <div class="dt-supply-merchants">
+            {{#each supplyMerchants}}
+              <div class="dt-supply-merchant-row">
+                <span>
+                  <a data-action="openActor" data-uuid="{{this.uuid}}"><strong>{{this.name}}</strong></a>
+                  <small class="muted">({{this.supplyClockName}})</small>
+                </span>
+                <button
+                  type="button"
+                  class="upgrade-improve-btn"
+                  data-action="openSupplyMerchantShop"
+                  data-merchant-uuid="{{this.uuid}}"
+                  data-supply-clock-uuid="{{this.supplyClockUuid}}"
+                  title="Open Shop"
+                >
+                  <i class="fas fa-store"></i> Shop
+                </button>
+              </div>
+            {{/each}}
+          </div>
+        {{/if}}
       </div>
 
       <div class="dt-cell">
-        <div class="section-bar-header dt-static-bar">
-          <h3 class="section-bar-title">Work</h3>
-        </div>
-        <div class="dt-work-actions">
-          <button type="button" class="dt-text-action" data-action="workForCoin" {{#unless editable}}disabled{{/unless}}>For Coin</button>
-          <span class="dt-work-sep">|</span>
-          <button type="button" class="dt-text-action" data-action="workOnProject" {{#unless editable}}disabled{{/unless}}>On Project</button>
-        </div>
+        <button type="button" class="section-bar-btn-full" data-action="work" {{#unless editable}}disabled{{/unless}}>Work</button>
         {{> disjunctus-clock-list clocks=projectClocks emptyText="No Project clocks." compact=true editable=@root.editable}}
       </div>
     </div>
@@ -124,11 +174,16 @@
                   value="{{this.uuid}}"
                   data-action="selectTrainTutor"
                   data-tutor-uuid="{{this.uuid}}"
+                  data-supply-clock-uuid="{{this.supplyClockUuid}}"
                   {{#if this.selected}}checked{{/if}}
                 />
                 <span>
                   {{this.name}}
-                  {{#unless ../hasActiveZoneFilter}}<small class="muted">({{this.zoneName}})</small>{{/unless}}
+                  {{#if this.isSupply}}
+                    <small class="muted">({{this.zoneName}})</small>
+                  {{else}}
+                    {{#unless ../hasActiveZoneFilter}}<small class="muted">({{this.zoneName}})</small>{{/unless}}
+                  {{/if}}
                 </span>
               </label>
             {{/each}}

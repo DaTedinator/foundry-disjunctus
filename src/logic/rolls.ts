@@ -129,17 +129,26 @@ export function evaluatePushRoll(
 
 /**
  * Sum the total Load of all carried `gear` items on a character, including
- * inherited Crew Armory items toggled via `carriedArmoryIds`.
+ * inherited Crew Armory items toggled via `carriedArmoryIds` and Supply Clock items
+ * toggled via `carriedSupplyKeys`.
  *
  * @param items - Character's embedded items (only `type === "gear"` with `system.carried === true` count).
  * @param armoryItems - Optional Crew Armory items (`type === "gear"`).
  * @param carriedArmoryIds - Optional list of carried Crew Armory item IDs (`system.load.carriedArmoryIds`).
+ * @param supplyItems - Optional Supply Clock gear entries with canonical `supplyKey` (`clockUuid::itemId`).
+ * @param carriedSupplyKeys - Optional list of carried Supply item keys (`system.load.carriedSupplyKeys`).
  * @returns Total carried Load (`>= 0`).
  */
 export function computeCarriedLoad(
   items: ReadonlyArray<{ readonly type: string; readonly system: Record<string, unknown> }>,
   armoryItems: ReadonlyArray<{ readonly id: string; readonly type: string; readonly system: Record<string, unknown> }> = [],
   carriedArmoryIds: readonly string[] = [],
+  supplyItems: ReadonlyArray<{
+    readonly supplyKey: string;
+    readonly type: string;
+    readonly system: Record<string, unknown>;
+  }> = [],
+  carriedSupplyKeys: readonly string[] = [],
 ): number {
   let total = 0;
   for (const item of items) {
@@ -152,6 +161,14 @@ export function computeCarriedLoad(
     const carriedSet = new Set(carriedArmoryIds);
     for (const item of armoryItems) {
       if (item.type !== "gear" || !carriedSet.has(item.id)) continue;
+      const load = typeof item.system.load === "number" ? item.system.load : 0;
+      total += Math.max(0, load);
+    }
+  }
+  if (supplyItems.length > 0 && carriedSupplyKeys.length > 0) {
+    const supplySet = new Set(carriedSupplyKeys);
+    for (const item of supplyItems) {
+      if (item.type !== "gear" || !supplySet.has(item.supplyKey)) continue;
       const load = typeof item.system.load === "number" ? item.system.load : 0;
       total += Math.max(0, load);
     }
@@ -232,4 +249,168 @@ export function groupDieResults(
     groups.push({ tier: def.tier, heading: def.heading, dice });
   }
   return groups;
+}
+
+/**
+ * Valid tabs inside the unified Disjunctus Roll Dialog.
+ */
+export type RollDialogTab = "threat" | "push" | "fortune";
+
+/**
+ * Serializable snapshot of a Disjunctus Roll Dialog configuration, used when a GM
+ * forwards a prefilled roll setup to a PC's owning player.
+ */
+export interface RollDialogConfig {
+  readonly tab: RollDialogTab;
+  readonly selectedStat: string;
+  readonly extraDice: number;
+  readonly desperate: boolean;
+  readonly dontUseForcePips: boolean;
+  readonly threatText: string;
+  readonly extraThreats: number;
+  readonly extraThreatTexts: readonly string[];
+}
+
+/**
+ * Valid tabs inside the Use the Force Dialog.
+ */
+export type UseForceDialogTab = "push" | "edge";
+
+/**
+ * Serializable snapshot of a Use the Force dialog configuration for GM-to-player forwarding.
+ */
+export interface UseForceDialogConfig {
+  readonly tab: UseForceDialogTab;
+  readonly selectedStat: string;
+  readonly extraDice: number;
+}
+
+/**
+ * Normalize an untrusted payload into a valid `RollDialogConfig`.
+ *
+ * @param raw - Candidate configuration object (e.g., from a GM query or chat flag).
+ * @returns Strictly normalized `RollDialogConfig`.
+ */
+export function normalizeRollDialogConfig(raw: unknown): RollDialogConfig {
+  const rec = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
+  const tab: RollDialogTab =
+    rec.tab === "push" || rec.tab === "fortune" ? rec.tab : "threat";
+  const selectedStat =
+    typeof rec.selectedStat === "string" && rec.selectedStat.trim()
+      ? rec.selectedStat.trim()
+      : "attr:resolve";
+  const rawExtra = Number(rec.extraDice);
+  const extraDice = Number.isFinite(rawExtra)
+    ? Math.max(-5, Math.min(5, Math.trunc(rawExtra)))
+    : 0;
+  const desperate = rec.desperate === true;
+  const dontUseForcePips = rec.dontUseForcePips === true;
+  const threatText = typeof rec.threatText === "string" ? rec.threatText : "";
+  const rawThreats = Number(rec.extraThreats);
+  const extraThreats = Number.isFinite(rawThreats)
+    ? Math.max(0, Math.min(5, Math.trunc(rawThreats)))
+    : 0;
+  const rawTexts = Array.isArray(rec.extraThreatTexts) ? rec.extraThreatTexts : [];
+  const extraThreatTexts = Array.from({ length: extraThreats }, (_, idx) =>
+    typeof rawTexts[idx] === "string" ? rawTexts[idx] : "",
+  );
+  return {
+    tab,
+    selectedStat,
+    extraDice,
+    desperate,
+    dontUseForcePips,
+    threatText,
+    extraThreats,
+    extraThreatTexts,
+  };
+}
+
+/**
+ * Normalize an untrusted payload into a valid `UseForceDialogConfig`.
+ *
+ * @param raw - Candidate configuration object.
+ * @returns Strictly normalized `UseForceDialogConfig`.
+ */
+export function normalizeUseForceDialogConfig(raw: unknown): UseForceDialogConfig {
+  const rec = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
+  const tab: UseForceDialogTab = rec.tab === "edge" ? "edge" : "push";
+  const selectedStat =
+    typeof rec.selectedStat === "string" && rec.selectedStat.trim()
+      ? rec.selectedStat.trim()
+      : "attr:resolve";
+  const rawExtra = Number(rec.extraDice);
+  const extraDice = Number.isFinite(rawExtra)
+    ? Math.max(-5, Math.min(5, Math.trunc(rawExtra)))
+    : 0;
+  return { tab, selectedStat, extraDice };
+}
+
+/**
+ * Identify non-GM player user IDs who own `actor` (either via assigned `user.character`
+ * or `actor.ownership[userId] >= 3`, falling back to `ownership.default >= 3` if no explicit
+ * non-GM owners exist).
+ *
+ * @param actor - Target Actor snapshot with `id` and `ownership`.
+ * @param users - Candidate Foundry users.
+ * @returns Deduplicated `activeOwnerIds` (online now) and `allOwnerIds`.
+ */
+export function findOwningPlayerIds(
+  actor: { readonly id: string; readonly ownership?: Readonly<Record<string, number>> },
+  users: ReadonlyArray<{
+    readonly id: string;
+    readonly isGM: boolean;
+    readonly active?: boolean;
+    readonly character?: { readonly id: string } | null;
+  }>,
+): { readonly activeOwnerIds: string[]; readonly allOwnerIds: string[] } {
+  const players = users.filter((u) => !u.isGM && Boolean(u.id));
+  const ownership = actor.ownership ?? {};
+  const explicitOwners = players.filter(
+    (u) => u.character?.id === actor.id || (ownership[u.id] ?? 0) >= 3,
+  );
+  const matched =
+    explicitOwners.length > 0
+      ? explicitOwners
+      : (ownership.default ?? 0) >= 3
+        ? players
+        : [];
+
+  const allOwnerIds: string[] = [];
+  const activeOwnerIds: string[] = [];
+  const seen = new Set<string>();
+  for (const user of matched) {
+    if (seen.has(user.id)) continue;
+    seen.add(user.id);
+    allOwnerIds.push(user.id);
+    if (user.active === true) {
+      activeOwnerIds.push(user.id);
+    }
+  }
+  return { activeOwnerIds, allOwnerIds };
+}
+
+/**
+ * Build a deduplicated list of Foundry user IDs for private whispers concerning `actor`:
+ * all non-GM owners of `actor`, every GM user, and the optional `currentUserId`.
+ *
+ * @param actor - Target Actor snapshot with `id` and `ownership`.
+ * @param users - World users list.
+ * @param currentUserId - Optional current triggering user ID.
+ * @returns Deduplicated array of user IDs for `ChatMessage.whisper`.
+ */
+export function collectActorWhisperRecipients(
+  actor: { readonly id: string; readonly ownership?: Readonly<Record<string, number>> },
+  users: ReadonlyArray<{
+    readonly id: string;
+    readonly isGM: boolean;
+    readonly active?: boolean;
+    readonly character?: { readonly id: string } | null;
+  }>,
+  currentUserId?: string | null,
+): string[] {
+  const { allOwnerIds } = findOwningPlayerIds(actor, users);
+  const gmIds = users.filter((u) => u.isGM && Boolean(u.id)).map((u) => u.id);
+  const raw = [...allOwnerIds, ...gmIds, ...(currentUserId ? [currentUserId] : [])];
+  return Array.from(new Set(raw.filter(Boolean)));
 }

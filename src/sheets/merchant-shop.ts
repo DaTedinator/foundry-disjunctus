@@ -1,3 +1,4 @@
+import { postSupplyClockTickPrompt } from "../documents/clock.js";
 import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
 import {
   compareGearByLoadAndName,
@@ -12,11 +13,13 @@ import {
   getGearSystem,
   getNpcSystem,
 } from "../types/system.js";
+import { findUsableSupplyClockForNpc } from "./sheet-helpers.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
 export interface MerchantShopWindowOptions extends Record<string, unknown> {
   readonly merchant: Actor;
+  readonly supplyClockUuid?: string;
 }
 
 /**
@@ -27,6 +30,7 @@ export class MerchantShopWindow extends HandlebarsApplicationMixin(ApplicationV2
   static readonly #openWindows = new Map<string, MerchantShopWindow>();
 
   readonly #merchant: Actor;
+  #supplyClockUuid: string;
 
   static DEFAULT_OPTIONS: foundry.applications.api.ApplicationConfiguration = {
     classes: ["disjunctus", "event-window", "merchant-shop"],
@@ -54,6 +58,7 @@ export class MerchantShopWindow extends HandlebarsApplicationMixin(ApplicationV2
       },
     });
     this.#merchant = options.merchant;
+    this.#supplyClockUuid = options.supplyClockUuid?.trim() ?? "";
     MerchantShopWindow.#openWindows.set(key, this);
   }
 
@@ -61,17 +66,27 @@ export class MerchantShopWindow extends HandlebarsApplicationMixin(ApplicationV2
    * Open (or focus and refresh) the `MerchantShopWindow` for a Merchant NPC Actor.
    *
    * @param merchant - Target `npc` Actor marked as a Merchant.
+   * @param options - Optional storefront context (`supplyClockUuid`).
    * @returns Rendered `MerchantShopWindow` instance.
    */
-  static async openForMerchant(merchant: Actor): Promise<MerchantShopWindow> {
+  static async openForMerchant(
+    merchant: Actor,
+    options: { readonly supplyClockUuid?: string } = {},
+  ): Promise<MerchantShopWindow> {
     const key = merchant.uuid || merchant.id;
     const existing = MerchantShopWindow.#openWindows.get(key);
     if (existing && existing.rendered) {
+      if (options.supplyClockUuid !== undefined) {
+        existing.#supplyClockUuid = options.supplyClockUuid.trim();
+      }
       await existing.render(true);
       existing.bringToTop?.();
       return existing;
     }
-    const win = new MerchantShopWindow({ merchant });
+    const win = new MerchantShopWindow({
+      merchant,
+      ...(options.supplyClockUuid ? { supplyClockUuid: options.supplyClockUuid } : {}),
+    });
     await win.render(true);
     return win;
   }
@@ -212,6 +227,18 @@ export class MerchantShopWindow extends HandlebarsApplicationMixin(ApplicationV2
     ui.notifications.info(
       `${buyer.name} bought ${item.name} for ${purchase.coinSpent} Coin.`,
     );
+    const supplyClock = await findUsableSupplyClockForNpc(
+      buyer,
+      this.#merchant,
+      this.#supplyClockUuid,
+    );
+    if (supplyClock) {
+      await postSupplyClockTickPrompt(
+        supplyClock,
+        buyer,
+        `Purchased ${item.name} from Supply Merchant: ${this.#merchant.name}`,
+      );
+    }
     await this.render();
   }
 }

@@ -35,7 +35,12 @@
       </div>
 
       <footer class="dialog-buttons">
-        <button type="button" data-action="executePush">Roll Push</button>
+        {{#if isGM}}
+          <button type="submit" class="default-action-btn" data-action="sendToPlayer">Send to Player</button>
+          <button type="button" data-action="executePush">Roll Push</button>
+        {{else}}
+          <button type="submit" class="default-action-btn" data-action="executePush">Roll Push</button>
+        {{/if}}
         <button type="button" data-action="cancel">Cancel</button>
       </footer>
     {{else}}
@@ -47,7 +52,12 @@
       </div>
 
       <footer class="dialog-buttons">
-        <button type="button" data-action="spendEdge" {{#unless canSpendEdge}}disabled{{/unless}}>Spend 1 Edge</button>
+        {{#if isGM}}
+          <button type="submit" class="default-action-btn" data-action="sendToPlayer">Send to Player</button>
+          <button type="button" data-action="spendEdge" {{#unless canSpendEdge}}disabled{{/unless}}>Spend 1 Edge</button>
+        {{else}}
+          <button type="submit" class="default-action-btn" data-action="spendEdge" {{#unless canSpendEdge}}disabled{{/unless}}>Spend 1 Edge</button>
+        {{/if}}
         <button type="button" data-action="cancel">Cancel</button>
       </footer>
     {{/if}}

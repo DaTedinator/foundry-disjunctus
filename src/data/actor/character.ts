@@ -22,6 +22,7 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
       useAliasAsName: new fields.BooleanField({ required: true, initial: false }),
       look: new fields.StringField({ required: true, blank: true, initial: "" }),
       vice: new fields.StringField({ required: true, blank: true, initial: "" }),
+      vicePurveyors: new fields.ArrayField(new fields.DocumentUUIDField({ type: "Actor" })),
       notes: new fields.HTMLField({ required: true, blank: true, initial: "" }),
       biography: new fields.HTMLField({ required: true, blank: true, initial: "" }),
 
@@ -100,6 +101,7 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
         discreetMax: new fields.NumberField({ required: true, integer: true, min: 0, initial: 4 }),
         conspicuousMax: new fields.NumberField({ required: true, integer: true, min: 0, initial: 6 }),
         carriedArmoryIds: new fields.ArrayField(new fields.StringField({ blank: false })),
+        carriedSupplyKeys: new fields.ArrayField(new fields.StringField({ blank: false })),
       }),
 
       clocks: new fields.ArrayField(new fields.DocumentUUIDField({ type: "Actor" })),
@@ -121,6 +123,7 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
 
       downtime: new fields.SchemaField({
         actionsTaken: new fields.NumberField({ required: true, integer: true, min: 0, initial: 0 }),
+        extraCoinActions: new fields.NumberField({ required: true, integer: true, min: 0, initial: 0 }),
         spendCoin: new fields.BooleanField({ required: true, initial: false }),
       }),
 

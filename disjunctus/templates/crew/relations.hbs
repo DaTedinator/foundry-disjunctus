@@ -27,13 +27,16 @@
         <h3 class="section-bar-label">Cohorts</h3>
         <ul class="actor-link-list">
           {{#each cohorts}}
-            <li class="actor-link-row cohort-rel-row" data-actor-uuid="{{this.uuid}}">
+            <li class="actor-link-row cohort-rel-row {{#if this.isSupplyCohort}}cohort-supply{{/if}}" data-actor-uuid="{{this.uuid}}">
               {{#if this.hasCustomImage}}
                 <img class="contact-thumb" src="{{this.img}}" alt="{{this.name}}" width="24" height="36" />
               {{/if}}
               <div class="actor-link-info">
                 <a data-action="openActor"><strong>{{this.name}}</strong></a>
                 <small class="muted">{{this.kindLabel}}{{#if this.cohortType}} • {{this.cohortType}}{{/if}}</small>
+                {{#if this.isSupplyCohort}}
+                  <small class="muted">Supply: {{this.supplyClockName}}{{#if this.fromPcName}} ({{this.fromPcName}}){{/if}}</small>
+                {{/if}}
               </div>
               <div class="cohort-pips-mini">
                 <span class="cohort-pips-label">Harm</span>
@@ -68,7 +71,7 @@
                   {{/if}}
                 </span>
               </div>
-              {{#if @root.editable}}
+              {{#if (and @root.editable (not this.isSupplyCohort))}}
                 <button type="button" class="icon-btn-subtle" data-action="unlinkContact" title="Unlink Cohort"><i class="fas fa-unlink"></i></button>
               {{/if}}
             </li>

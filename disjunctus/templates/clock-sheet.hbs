@@ -42,6 +42,48 @@
       </div>
 
       {{> disjunctus-rich-text field=descriptionField name="system.description" label="Description" compact=true editable=editable}}
+
+      {{#if isSupply}}
+        <div class="clock-supply-block">
+          <header class="section-bar-header">
+            <h3 class="section-bar-title">Supply Contents</h3>
+          </header>
+
+          <strong class="clock-supply-subhead">Items</strong>
+          <ul class="clock-supply-list">
+            {{#each supplyItems}}
+              <li class="clock-supply-row" data-item-id="{{this.id}}">
+                <a
+                  class="{{#if this.fine}}item-fine{{/if}}"
+                  data-action="openSupplyItem"
+                  {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}
+                >{{this.name}}</a>
+                <span class="muted">({{this.load}} Load)</span>
+                {{#if @root.editable}}
+                  <button type="button" class="subtle-x" data-action="deleteSupplyItem" title="Remove Item">×</button>
+                {{/if}}
+              </li>
+            {{else}}
+              <li class="muted">{{#if editable}}Drop Gear items here to attach to this Supply clock.{{else}}None{{/if}}</li>
+            {{/each}}
+          </ul>
+
+          <strong class="clock-supply-subhead">NPCs</strong>
+          <ul class="clock-supply-list">
+            {{#each supplyNpcs}}
+              <li class="clock-supply-row" data-npc-uuid="{{this.uuid}}">
+                <a data-action="openSupplyNpc"><strong>{{this.name}}</strong></a>
+                {{#if this.rolesLabel}}<span class="muted">({{this.rolesLabel}})</span>{{else if this.slug}}<span class="muted">({{this.slug}})</span>{{/if}}
+                {{#if @root.editable}}
+                  <button type="button" class="subtle-x" data-action="unlinkSupplyNpc" title="Unlink NPC">×</button>
+                {{/if}}
+              </li>
+            {{else}}
+              <li class="muted">{{#if editable}}Drop NPCs here to attach to this Supply clock.{{else}}None{{/if}}</li>
+            {{/each}}
+          </ul>
+        </div>
+      {{/if}}
     </div>
 
     {{#if setupOpen}}

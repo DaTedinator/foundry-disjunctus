@@ -46,6 +46,7 @@ import {
   handleGrantCrewAbilityQuery,
   handleGrantCrewMembersResourceQuery,
   handleSyncFactionRelationQuery,
+  handleToggleZoneMedicQuery,
   handleToggleZoneMerchantQuery,
   handleToggleZoneTutorQuery,
   handleToggleZoneUpgradeQuery,
@@ -53,6 +54,7 @@ import {
   handleUpdateZoneStateQuery,
   handleUpdateZoneUpgradeQuery,
   requestAdvanceClock,
+  sendRollDialogToOwner,
   warnGmRequired,
 } from "../src/documents/gm-queries.js";
 import {
@@ -115,9 +117,13 @@ import {
   partitionShopItems,
   resolveGearCost,
 } from "../src/logic/gear.js";
-import { planUniversalGearMigration } from "../src/logic/migrations.js";
+import {
+  planNpcDescriptionMigration,
+  planUniversalGearMigration,
+} from "../src/logic/migrations.js";
 import {
   clampRelationStatus,
+  collectAvailableMedicUuids,
   collectAvailableTutorUuids,
   computeCrewInfamy,
   computeZoneHeatUpdate,
@@ -129,9 +135,11 @@ import {
   removeZoneMerchant,
   removeZoneNpc,
   removeZoneTutor,
+  toggleZoneMedicUnlocked,
   toggleZoneMerchantUnlocked,
   toggleZoneTutorUnlocked,
   upsertFactionRelation,
+  upsertZoneMedic,
   upsertZoneMerchant,
   upsertZoneNpc,
   upsertZoneTutor,
@@ -140,13 +148,20 @@ import {
 import {
   advanceWorldClock,
   adjustSelectedClocks,
+  postSupplyClockTickPrompt,
 } from "../src/documents/clock.js";
 import {
+  cycleTokenDisplayMode,
   getDesiredTokenPatchForActor,
   syncAllActorTokens,
   toggleStatusCardTokens,
   toggleTokenStatusCard,
 } from "../src/documents/tokens.js";
+import {
+  handleIndulgeVice,
+  handleResetDowntime,
+} from "../src/sheets/character-downtime.js";
+import { consumeDowntimeAction } from "../src/sheets/downtime-dialogs.js";
 import { buildVaultExportBundle } from "../src/import/vault-exporter.js";
 import {
   DEEP_CUTS_OVERINDULGE_CHOICES,
@@ -200,22 +215,34 @@ import {
   type LevelUpEngineInput,
 } from "../src/logic/level-up.js";
 import {
+  buildLiveNpcPortraitPrompt,
   buildNpcActorCreateData,
   buildNpcPortraitPrompt,
   buildPortraitPromptFromActorSnapshot,
   createNpcGenerator,
   generateNpcSlug,
+  getSpeciesFieldLabels,
+  parseGeneratedNpcDescription,
   translateContactTagsToGeneratorOverrides,
 } from "../src/logic/npc-generator/index.js";
 import {
   classifyDieResult,
+  collectActorWhisperRecipients,
   computeCarriedLoad,
   computeLifestyleRating,
   computeThreatDicePool,
   evaluatePushRoll,
   evaluateSingleThreatOutcome,
+  findOwningPlayerIds,
   groupDieResults,
+  normalizeRollDialogConfig,
+  normalizeUseForceDialogConfig,
 } from "../src/logic/rolls.js";
+import {
+  buildSupplyTickPromptHtml,
+  isSupplyNpcUsableInActiveZone,
+  makeSupplyCarryKey,
+} from "../src/logic/supply.js";
 import {
   transformCharacterSubmitData,
   transformClockSubmitData,
@@ -240,25 +267,38 @@ import {
   TOKEN_DISPOSITION_FRIENDLY,
   TOKEN_DISPOSITION_HOSTILE,
   TOKEN_DISPOSITION_NEUTRAL,
+  buildCharacterCardSnapshot,
+  buildCrewStatusCardSnapshot,
   buildFactionStatusCardSnapshot,
   buildNpcStatusCardSnapshot,
   buildStatusCardSnapshot,
   buildWedgePolygonPoints,
   buildZoneStatusCardSnapshot,
   computeActorTokenDisposition,
+  computeCharacterCompactLayout,
+  computeCharacterDowntimeLayout,
+  computeCharacterFullLayout,
   computeClockTokenDimensions,
   computeClockTokenDisposition,
   computeClockTokenLayout,
+  computeCrewStatusCardLayout,
   computeFactionStatusCardLayout,
   computeNpcStatusCardLayout,
   computeStatusCardLayout,
   computeZoneStatusCardLayout,
+  formatClockUnderLabel,
+  getActorSelectedTutorUuid,
   getDefaultStatusCardCreatePatch,
+  getNextCycledTutorUuid,
+  getStatusCardDimensions,
+  getTokenCardMode,
+  getTokenClockDisplayMode,
   isTokenStatusCard,
   resolveFactionCrewStatus,
   resolveNpcBestStanding,
   resolveStatusCardPortraitSrc,
   supportsStatusCard,
+  toRomanNumeral,
 } from "../src/logic/tokens.js";
 import {
   getActiveUpgradeEffect,
@@ -286,7 +326,7 @@ import { ClocksSidebarTab } from "../src/sheets/clocks-tab.js";
 import { collectPcStandings, ContactSheet } from "../src/sheets/contact-sheet.js";
 import { CrewSheet } from "../src/sheets/crew-sheet.js";
 import { shouldRefreshDirectoriesOnUpdate } from "../src/sheets/directory-meta.js";
-import { openGrantXpDialog } from "../src/sheets/downtime-dialogs.js";
+import { openGrantXpDialog, openInvokeDialog, WorkDowntimeDialog } from "../src/sheets/downtime-dialogs.js";
 import { EntanglementsDialog } from "../src/sheets/entanglements-dialog.js";
 import { EventWindow } from "../src/sheets/event-window.js";
 import { FactionSheet } from "../src/sheets/faction-sheet.js";
@@ -450,7 +490,7 @@ test("stress & dark side act: reversal while tempted, temptation overflow, and a
   });
   assert.deepEqual(evaluateDarkSideAct(5), {
     kind: "severe",
-    stressCost: 1,
+    stressCost: 0,
     enterTemptation: true,
   });
 });
@@ -2355,6 +2395,7 @@ test("src/types/system.ts boundary accessors normalize defaults, bounds, and par
     completionEvent: null,
     completionTriggered: false,
     deleteOnComplete: false,
+    supplyNpcs: [],
   });
 
   const fac = getFactionSystem({ system: { tier: 0, category: "ISB", relations: [{ actorUuid: "Actor.c1", status: -8 }] } });
@@ -2602,6 +2643,7 @@ test("Phase 6: template PARTS coverage, data-action <-> sheet action wiring, and
     UpgradeSheet,
     DisjunctusRollDialog,
     UseTheForceDialog,
+    WorkDowntimeDialog,
     EntanglementsDialog,
   ];
 
@@ -5534,8 +5576,30 @@ test("Wave 3: Integrated NPC generator, contact tag translation, portrait prompt
     const actorData = buildNpcActorCreateData(npcA, { isContact: true, grantObserver: true, extraTags: ["core"] });
     assert.equal(actorData.name, npcA.name.full);
     assert.equal(actorData.type, "npc");
-    assert.equal((actorData.flags as { disjunctus: { portraitPrompt: string } }).disjunctus.portraitPrompt, prompt);
-    assert.ok((actorData.system as { contactTags: string[] }).contactTags.includes("core"));
+    const npcSys = actorData.system as Record<string, unknown>;
+    assert.equal(npcSys.description, "");
+    assert.equal(npcSys.gender, npcA.identity.gender);
+    assert.equal(npcSys.skinColor, npcA.appearance.skinOrCovering.color);
+    assert.equal(npcSys.featureLabel, "Lekku");
+    assert.ok(typeof npcSys.featureDesc === "string" && npcSys.featureDesc.length > 0);
+    assert.ok((npcSys.contactTags as string[]).includes("core"));
+    const livePrompt = buildLiveNpcPortraitPrompt({
+      name: String(actorData.name),
+      species: String(npcSys.species),
+      slug: String(npcSys.slug),
+      gender: String(npcSys.gender),
+      homeworld: String(npcSys.homeworld),
+      height: String(npcSys.height),
+      skinLabel: String(npcSys.skinLabel),
+      skinColor: String(npcSys.skinColor),
+      featureLabel: String(npcSys.featureLabel),
+      featureDesc: String(npcSys.featureDesc),
+      eyeColor: String(npcSys.eyeColor),
+      firstLook: String(npcSys.firstLook),
+      demeanor: String(npcSys.demeanor),
+      tags: npcSys.contactTags as string[],
+    });
+    assert.ok(livePrompt.includes("Twi'lek") && livePrompt.includes("lekku"));
 
     // 4. completeClassDropSetup generates fresh NPCs via system generator & links them onto PC
     g.fetch = async (url: string) => {
@@ -5609,7 +5673,7 @@ test("Wave 3: Integrated NPC generator, contact tag translation, portrait prompt
     await completeClassDropSetup(pcForClass as unknown as never, classItem as unknown as Item, null, null);
     assert.equal(createdNpcs.length, 2);
     assert.deepEqual(linkedContacts, ["Actor.gen-npc-1", "Actor.gen-npc-2"]);
-    assert.ok((createdNpcs[0]!.flags as { disjunctus: { portraitPrompt: string } }).disjunctus.portraitPrompt.length > 20);
+    assert.ok(String((createdNpcs[0]!.system as { skinColor?: string }).skinColor ?? "").length > 0);
     assert.equal((createdNpcs[1]!.system as { species: string }).species, "Droid");
 
     // 5. GM-only guards on templates & directory button config
@@ -5618,7 +5682,10 @@ test("Wave 3: Integrated NPC generator, contact tag translation, portrait prompt
     assert.ok(genIdx > 0 && detailsTpl.slice(0, genIdx).includes("isGM"));
 
     const contactTpl = fs.readFileSync("disjunctus/templates/contact-sheet.hbs", "utf8");
-    assert.ok(contactTpl.includes('name="flags.disjunctus.portraitPrompt"') && contactTpl.includes('data-action="copyPortraitPrompt"'));
+    assert.ok(
+      contactTpl.includes('name="system.featureDesc"') &&
+        contactTpl.includes('data-action="copyPortraitPrompt"'),
+    );
   } finally {
     g.fetch = prevFetch;
     (g.Actor as { create: unknown }).create = prevActorCreate;
@@ -6304,13 +6371,13 @@ test("tokens: clock dimensions & vector layout, relation-based dispositions, syn
   assert.equal(clk4.prototypeToken.name, "clk4");
   assert.equal(clk4.prototypeToken.width, 2);
   assert.equal(clk4.prototypeToken.height, 2);
-  assert.equal(clk4.prototypeToken.displayName, TOKEN_DISPLAY_NAME_ALWAYS);
+  assert.equal(clk4.prototypeToken.displayName, TOKEN_DISPLAY_NAME_NONE);
   assert.equal(clk4.prototypeToken.disposition, TOKEN_DISPOSITION_HOSTILE);
   assert.equal(clkTok.name, "clk4");
   assert.equal(clkTok.width, 2);
   assert.equal(clkTok.height, 2);
   assert.equal(clkTok.actorLink, true);
-  assert.equal(clkTok.displayName, TOKEN_DISPLAY_NAME_ALWAYS);
+  assert.equal(clkTok.displayName, TOKEN_DISPLAY_NAME_NONE);
   assert.equal(clkTok.disposition, TOKEN_DISPOSITION_HOSTILE);
   assert.equal(npcAlly.prototypeToken.disposition, TOKEN_DISPOSITION_FRIENDLY);
   assert.equal(facSync.prototypeToken.disposition, TOKEN_DISPOSITION_FRIENDLY);
@@ -6484,9 +6551,10 @@ test("tokens: clock dimensions & vector layout, relation-based dispositions, syn
       flags: {} as Record<string, unknown>,
       async update(payload: Record<string, unknown>) {
         for (const [k, v] of Object.entries(payload)) {
-          if (k === "flags.disjunctus.statusCard") {
+          if (k.startsWith("flags.disjunctus.")) {
+            const key = k.slice("flags.disjunctus.".length);
             const cur = (pcTokDoc.flags.disjunctus as Record<string, unknown> | undefined) ?? {};
-            pcTokDoc.flags.disjunctus = { ...cur, statusCard: v };
+            pcTokDoc.flags.disjunctus = { ...cur, [key]: v };
           } else {
             (pcTokDoc as Record<string, unknown>)[k] = v;
           }
@@ -6498,7 +6566,7 @@ test("tokens: clock dimensions & vector layout, relation-based dispositions, syn
     assert.equal(enabledState, true);
     assert.equal(isTokenStatusCard(pcTokDoc), true);
     assert.equal(pcTokDoc.width, 6);
-    assert.equal(pcTokDoc.height, 1);
+    assert.equal(pcTokDoc.height, 2);
     assert.equal(pcTokDoc.displayName, TOKEN_DISPLAY_NAME_NONE);
     assert.equal(pcTokDoc.disposition, TOKEN_DISPOSITION_FRIENDLY);
 
@@ -6520,20 +6588,22 @@ test("tokens: clock dimensions & vector layout, relation-based dispositions, syn
     // 8. Multi-type Status Cards (NPC, Faction, Zone) & default-on placement patches
     assert.equal(supportsStatusCard("character"), true);
     assert.equal(supportsStatusCard("npc"), true);
+    assert.equal(supportsStatusCard("crew"), true);
     assert.equal(supportsStatusCard("faction"), true);
     assert.equal(supportsStatusCard("zone"), true);
     assert.equal(supportsStatusCard("clock"), false);
-    assert.equal(supportsStatusCard("crew"), false);
 
     assert.deepEqual(getDefaultStatusCardCreatePatch("npc", undefined, true), {
       "prototypeToken.flags.disjunctus.statusCard": true,
-      "prototypeToken.width": 6,
+      "prototypeToken.flags.disjunctus.cardMode": "default",
+      "prototypeToken.width": 5,
       "prototypeToken.height": 1,
       "prototypeToken.displayName": TOKEN_DISPLAY_NAME_NONE,
     });
     assert.deepEqual(getDefaultStatusCardCreatePatch("zone", {}, false), {
       "flags.disjunctus.statusCard": true,
-      width: 6,
+      "flags.disjunctus.cardMode": "default",
+      width: 5,
       height: 1,
       displayName: TOKEN_DISPLAY_NAME_NONE,
     });
@@ -6682,7 +6752,7 @@ test("tokens: clock dimensions & vector layout, relation-based dispositions, syn
     );
     const facLayout = computeFactionStatusCardLayout(600, 100, facSnap);
     assert.equal(facLayout.portraitRect, null);
-    assert.equal(facLayout.tierText.text, "TIER 4");
+    assert.equal(facLayout.tierText.text, "TIER IV");
     assert.equal(facLayout.statusText?.text, "+2");
     assert.equal(facLayout.statusText?.color, STATUS_CARD_THEME.good);
     assert.equal(facLayout.subtitleText?.text, "Criminal  •  Black Sun Syndicate  •  Syndicate");
@@ -6734,9 +6804,10 @@ test("tokens: clock dimensions & vector layout, relation-based dispositions, syn
       flags: {} as Record<string, unknown>,
       async update(payload: Record<string, unknown>) {
         for (const [k, v] of Object.entries(payload)) {
-          if (k === "flags.disjunctus.statusCard") {
+          if (k.startsWith("flags.disjunctus.")) {
+            const key = k.slice("flags.disjunctus.".length);
             const cur = (hostileNpcTok.flags.disjunctus as Record<string, unknown> | undefined) ?? {};
-            hostileNpcTok.flags.disjunctus = { ...cur, statusCard: v };
+            hostileNpcTok.flags.disjunctus = { ...cur, [key]: v };
           } else {
             (hostileNpcTok as Record<string, unknown>)[k] = v;
           }
@@ -6746,7 +6817,7 @@ test("tokens: clock dimensions & vector layout, relation-based dispositions, syn
     };
     await toggleTokenStatusCard(hostileNpcTok as never);
     assert.equal(isTokenStatusCard(hostileNpcTok), true);
-    assert.equal(hostileNpcTok.width, 6);
+    assert.equal(hostileNpcTok.width, 5);
     assert.equal(hostileNpcTok.disposition, TOKEN_DISPOSITION_HOSTILE);
   } finally {
     g.canvas = prevCanvas;
@@ -7529,4 +7600,836 @@ test("character gear ordering: crew armory items first, personal items in highli
   const charCss = fs.readFileSync(path.resolve("src/styles/character.css"), "utf8");
   assert.equal(charCss.includes("&.gear-personal-section"), true);
   assert.equal(charCss.includes("&.gear-personal {"), false);
+});
+
+test("TODO batch 3: GM roll send, GM invoke whisper, Work tabs, Vice Purveyors, Medics, Supply items/NPCs & NPC traits migration", async () => {
+  const g = globalThis as unknown as {
+    game: Record<string, unknown>;
+    ChatMessage: { create: (data: Record<string, unknown>) => Promise<unknown>; getSpeaker: (o?: unknown) => unknown };
+    fromUuid: (uuid: string) => Promise<unknown>;
+    foundry: { applications: { api: { DialogV2: { wait: (o: unknown) => Promise<unknown> } } } };
+  };
+  const gameObj = g.game as {
+    user: Record<string, unknown>;
+    users: { contents: Array<Record<string, unknown>>; activeGM?: unknown };
+  };
+  const prevUser = gameObj.user;
+  const prevUsers = gameObj.users;
+  const prevChatCreate = g.ChatMessage.create;
+  const prevChatGetSpeaker = g.ChatMessage.getSpeaker;
+  const prevWait = g.foundry.applications.api.DialogV2.wait;
+  const prevFromUuid = g.fromUuid;
+  const prevActors = [...mockState.actorStore];
+
+  try {
+    // 1. findOwningPlayerIds, collectActorWhisperRecipients & roll config normalization
+    const pcOwnerTest = { id: "pcOwn", ownership: { default: 0, "user-p1": 3 } };
+    const usersList = [
+      { id: "gm1", name: "GM", isGM: true, active: true, character: null },
+      { id: "user-p1", name: "Alice", isGM: false, active: true, character: { id: "pcOwn" } },
+      { id: "user-p2", name: "Bob", isGM: false, active: false, character: { id: "pcOther" } },
+    ];
+    assert.deepEqual(findOwningPlayerIds(pcOwnerTest, usersList), {
+      activeOwnerIds: ["user-p1"],
+      allOwnerIds: ["user-p1"],
+    });
+    assert.deepEqual(collectActorWhisperRecipients(pcOwnerTest, usersList, "gm1"), [
+      "user-p1",
+      "gm1",
+    ]);
+
+    const normCfg = normalizeRollDialogConfig({
+      tab: "threat",
+      selectedStat: "action:prowess:brawl",
+      extraDice: 99,
+      desperate: true,
+      dontUseForcePips: false,
+      threatText: "Stormtroopers",
+      extraThreats: 2,
+      extraThreatTexts: ["Alarm", "Reinforcements", "Ignored"],
+    });
+    assert.equal(normCfg.extraDice, 5);
+    assert.equal(normCfg.desperate, true);
+    assert.deepEqual(normCfg.extraThreatTexts, ["Alarm", "Reinforcements"]);
+    assert.equal(normalizeUseForceDialogConfig({ tab: "edge", extraDice: -10 }).extraDice, -5);
+
+    // sendRollDialogToOwner dispatches query to active owner user
+    const queriedCalls: Array<{ queryName: string; payload: unknown }> = [];
+    gameObj.user = { id: "gm1", isGM: true, isActiveGM: true };
+    gameObj.users = {
+      contents: [
+        { id: "gm1", name: "GM", isGM: true, active: true },
+        {
+          id: "user-p1",
+          name: "Alice",
+          isGM: false,
+          active: true,
+          character: { id: "pcOwn" },
+          query: async (queryName: string, payload: unknown) => {
+            queriedCalls.push({ queryName, payload });
+            return true;
+          },
+        },
+      ],
+    };
+    const sentOk = await sendRollDialogToOwner(
+      { id: "pcOwn", uuid: "Actor.pcOwn", name: "Korr", ownership: { "user-p1": 3 } } as unknown as never,
+      normCfg,
+    );
+    assert.equal(sentOk, true);
+    assert.equal(queriedCalls.length, 1);
+    assert.equal(queriedCalls[0]?.queryName, "disjunctus.sendRollDialog");
+
+    // Offline owner falls back to whispered chat prompt
+    const chatCreated: Array<Record<string, unknown>> = [];
+    g.ChatMessage.create = async (data: Record<string, unknown>) => {
+      chatCreated.push(data);
+      return { id: "msg-1", ...data };
+    };
+    g.ChatMessage.getSpeaker = (opts?: unknown) => {
+      const rec = (opts ?? {}) as { actor?: { id?: string; name?: string } };
+      return { actor: rec.actor?.id ?? null, alias: rec.actor?.name ?? "Actor" };
+    };
+    gameObj.users = {
+      contents: [
+        { id: "gm1", name: "GM", isGM: true, active: true },
+        { id: "user-p1", name: "Alice", isGM: false, active: false, character: { id: "pcOwn" } },
+      ],
+    };
+    await sendRollDialogToOwner(
+      { id: "pcOwn", uuid: "Actor.pcOwn", name: "Korr", ownership: { "user-p1": 3 } } as unknown as never,
+      normCfg,
+    );
+    assert.equal(chatCreated.length, 1);
+    assert.deepEqual(chatCreated[0]?.whisper, ["user-p1", "gm1"]);
+    assert.ok(String(chatCreated[0]?.content).includes('data-action="open-sent-roll"'));
+
+    // 2. GM Harm invoke whispers prompt with Accept & Tough Out buttons
+    g.foundry.applications.api.DialogV2.wait = async () => "Broken ribs hamper sprint";
+    chatCreated.length = 0;
+    await openInvokeDialog(
+      {
+        id: "pcOwn",
+        uuid: "Actor.pcOwn",
+        name: "Korr",
+        ownership: { "user-p1": 3 },
+      } as unknown as never,
+      "Harm",
+      "L2 Cracked Ribs",
+      { harmIndex: 0 },
+    );
+    assert.equal(chatCreated.length, 1);
+    assert.deepEqual(chatCreated[0]?.whisper, ["user-p1", "gm1"]);
+    assert.ok(String(chatCreated[0]?.content).includes('data-action="accept-invoke-prompt"'));
+    assert.ok(String(chatCreated[0]?.content).includes('data-action="tough-out-invoke-prompt"'));
+
+    // 3. WorkDowntimeDialog context exposes Project & Coin tabs
+    const workPc = {
+      id: "pcWork",
+      uuid: "Actor.pcWork",
+      name: "Bex",
+      type: "character",
+      derived: {
+        attributes: {
+          insight: { rating: 2, displayName: "Insight" },
+          prowess: { rating: 1, displayName: "Prowess" },
+          resolve: { rating: 1, displayName: "Resolve" },
+        },
+      },
+      system: {
+        coin: 3,
+        stash: 5,
+        forceSensitive: false,
+        attributes: {
+          insight: { actions: { study: { pips: 2, forcePips: 0, visible: true } } },
+          prowess: { actions: {} },
+          resolve: { actions: {} },
+        },
+      },
+    };
+    const workWin = new WorkDowntimeDialog(workPc as unknown as never, [], "project");
+    const workCtx = await workWin._prepareContext({});
+    assert.equal(workCtx.isProject, true);
+    assert.equal(workCtx.isCoin, false);
+    assert.equal(workCtx.coin, 3);
+    assert.equal(workCtx.stash, 5);
+
+    // 4. Supply Clock items, NPCs, Zone restriction & Crew supply cohorts
+    const zAlderaan = {
+      id: "zAld",
+      uuid: "Actor.zAld",
+      name: "Alderaan",
+      type: "zone",
+      items: makeMockItems([]),
+      update: async (patch: Record<string, unknown>) => {
+        if ("system.medics" in patch) {
+          zAlderaan.system.medics = patch["system.medics"] as typeof zAlderaan.system.medics;
+        }
+        return zAlderaan;
+      },
+      system: {
+        heat: 1,
+        rep: 2,
+        known: true,
+        pointOfContactUuid: "",
+        npcs: [{ actorUuid: "Actor.npcZ", role: "Smuggler" }],
+        tutors: [],
+        merchants: [],
+        medics: [{ actorUuid: "Actor.npcMed", unlocked: true }],
+      },
+    };
+    const npcMed = {
+      id: "npcMed",
+      uuid: "Actor.npcMed",
+      name: "Dr. Kal",
+      type: "npc",
+      img: "icons/svg/mystery-man.svg",
+      isOwner: true,
+      items: makeMockItems([]),
+      system: { isMedic: true, medicTier: 3, isVicePurveyor: true, vicePurveyorType: "Spice" },
+    };
+    const npcZoneBound = {
+      id: "npcZ",
+      uuid: "Actor.npcZ",
+      name: "Kaelen",
+      type: "npc",
+      img: "icons/svg/mystery-man.svg",
+      isOwner: true,
+      items: makeMockItems([]),
+      system: { isCohort: true, cohortKind: "gang", cohortHarm: 1, cohortArmor: false },
+    };
+    const npcFree = {
+      id: "npcF",
+      uuid: "Actor.npcF",
+      name: "Vexx",
+      type: "npc",
+      img: "icons/svg/mystery-man.svg",
+      isOwner: true,
+      items: makeMockItems([]),
+      system: { isTutor: true, isCohort: true, cohortKind: "expert", cohortHarm: 0, cohortArmor: true },
+    };
+    const supplyClk = {
+      id: "supClk",
+      uuid: "Actor.supClk",
+      name: "Black Market Cache",
+      type: "clock",
+      isOwner: true,
+      items: makeMockItems([
+        { id: "sg1", name: "Thermal Detonator", type: "gear", system: { load: 1, summary: "" } },
+      ]),
+      system: { category: "supply", value: 1, max: 4, count: 1, supplyNpcs: ["Actor.npcZ", "Actor.npcF"] },
+    };
+    const crewSup = {
+      id: "crewSup",
+      uuid: "Actor.crewSup",
+      name: "Outriders",
+      type: "crew",
+      isOwner: true,
+      items: makeMockItems([]),
+      system: { activeZoneUuid: "Actor.zOther", zones: ["Actor.zAld"], clocks: [], contacts: [] },
+    };
+    const pcSup = {
+      id: "pcSup",
+      uuid: "Actor.pcSup",
+      name: "Jyn",
+      type: "character",
+      isOwner: true,
+      derived: null,
+      items: makeMockItems([]),
+      system: {
+        crewUuid: "Actor.crewSup",
+        vicePurveyors: ["Actor.npcMed"],
+        clocks: ["Actor.supClk"],
+        trauma: { max: 4, conditions: [] },
+        stress: { value: 0, max: 6 },
+        harm: { entries: [], healingValue: 0 },
+        armor: { entries: [] },
+        load: {
+          selected: "discreet",
+          discreetMax: 4,
+          conspicuousMax: 6,
+          carriedArmoryIds: [],
+          carriedSupplyKeys: [makeSupplyCarryKey("Actor.supClk", "sg1")],
+        },
+        attributes: getCharacterSystem({ system: {} }).attributes,
+        downtime: { actionsTaken: 0, spendCoin: false },
+        levelUp: { level: 1, xp: 0, pendingDraws: 0, triggers: [] },
+      },
+    };
+    mockState.actorStore.push(
+      zAlderaan as never,
+      npcMed as never,
+      npcZoneBound as never,
+      npcFree as never,
+      supplyClk as never,
+      crewSup as never,
+      pcSup as never,
+    );
+    g.fromUuid = async (uuid: string) => mockState.actorStore.find((a) => a.uuid === uuid) ?? null;
+
+    // Zone-bound NPC blocked when crew activeZoneUuid is elsewhere, usable when unconstrained or matched
+    const zoneSnapshots = [
+      {
+        uuid: zAlderaan.uuid,
+        id: zAlderaan.id,
+        name: zAlderaan.name,
+        pointOfContactUuid: "",
+        npcs: zAlderaan.system.npcs,
+        tutors: [],
+        merchants: [],
+        medics: zAlderaan.system.medics,
+      },
+    ];
+    assert.equal(isSupplyNpcUsableInActiveZone(npcZoneBound, "Actor.zOther", zoneSnapshots).usable, false);
+    assert.equal(isSupplyNpcUsableInActiveZone(npcZoneBound, "Actor.zAld", zoneSnapshots).usable, true);
+    assert.equal(isSupplyNpcUsableInActiveZone(npcFree, "Actor.zOther", zoneSnapshots).usable, true);
+
+    assert.equal(
+      computeCarriedLoad(
+        [],
+        [],
+        [],
+        [{ supplyKey: makeSupplyCarryKey("Actor.supClk", "sg1"), type: "gear", system: { load: 1 } }],
+        [makeSupplyCarryKey("Actor.supClk", "sg1")],
+      ),
+      1,
+    );
+
+    const charSheet = new CharacterSheet({ document: pcSup });
+    const pcCtx = await charSheet._prepareContext({});
+    assert.equal((pcCtx.linkedVicePurveyors as Array<{ name: string }>)[0]?.name, "Dr. Kal");
+    assert.equal((pcCtx.discreetSupplyGear as Array<{ name: string }>)[0]?.name, "Thermal Detonator");
+    assert.equal((pcCtx.availableTutors as Array<{ name: string; isSupply: boolean }>)[0]?.name, "Vexx");
+
+    const crewSheet = new CrewSheet({ document: crewSup });
+    const crewCtx = await crewSheet._prepareContext({});
+    const crewCohorts = crewCtx.cohorts as Array<{ name: string; isSupplyCohort: boolean }>;
+    // Only Vexx is usable in zOther; Kaelen is bound to Alderaan
+    assert.deepEqual(
+      crewCohorts.map((c) => c.name),
+      ["Vexx"],
+    );
+    assert.equal(crewCohorts[0]?.isSupplyCohort, true);
+
+    // Medic Zone collect helper + prompt HTML
+    assert.deepEqual(
+      collectAvailableMedicUuids("Actor.zAld", [
+        { uuid: "Actor.zAld", id: "zAld", name: "Alderaan", medics: zAlderaan.system.medics },
+      ]),
+      [{ medicUuid: "Actor.npcMed", zoneName: "Alderaan" }],
+    );
+    const medRes = upsertZoneMedic([], npcMed);
+    assert.equal(toggleZoneMedicUnlocked(medRes, npcMed).unlocked, true);
+    assert.equal(
+      await handleToggleZoneMedicQuery(
+        { crewUuid: "Actor.crewSup", zoneUuid: "Actor.zAld", medicUuid: "Actor.npcMed" },
+        { user: { id: "gm1", isGM: true } },
+      ),
+      true,
+    );
+
+    chatCreated.length = 0;
+    await postSupplyClockTickPrompt(supplyClk as unknown as Actor, pcSup as unknown as Actor, "Test usage");
+    assert.equal(chatCreated.length, 1);
+    assert.ok(String(chatCreated[0]?.content).includes('data-action="tick-supply-clock"'));
+    assert.ok(buildSupplyTickPromptHtml({ clockUuid: "Actor.supClk", clockName: "Cache", clockValue: 1, clockMax: 4, reason: "R" }).includes("tick-supply-clock"));
+
+    // 5. NPC Generator traits labels, migration parser, & live portrait prompt
+    assert.deepEqual(getSpeciesFieldLabels("Twi'lek"), { skinLabel: "Skin", featureLabel: "Lekku" });
+    assert.deepEqual(getSpeciesFieldLabels("Devaronian"), { skinLabel: "Skin", featureLabel: "Horns" });
+
+    const legacyDesc = [
+      "<p><strong>Twi'lek</strong> • Female • Homeworld: Ryloth</p>",
+      "<p><strong>Appearance:</strong> 172 cm, Skin: Teal, Lekku: Blue (Mid-back), Eyes: Amber</p>",
+      "<p><strong>First Look:</strong> scarred</p>",
+      "<p><strong>Demeanor:</strong> guarded</p>",
+      "<p>Owns a hidden docking bay in Level 1313.</p>",
+    ].join("");
+    const parsedDesc = parseGeneratedNpcDescription(legacyDesc);
+    assert.equal(parsedDesc.didMigrate, true);
+    assert.equal(parsedDesc.extracted.gender, "Female");
+    assert.equal(parsedDesc.extracted.homeworld, "Ryloth");
+    assert.equal(parsedDesc.extracted.height, "172 cm");
+    assert.equal(parsedDesc.extracted.skinLabel, "Skin");
+    assert.equal(parsedDesc.extracted.skinColor, "Teal");
+    assert.equal(parsedDesc.extracted.featureLabel, "Lekku");
+    assert.equal(parsedDesc.extracted.featureDesc, "Blue, mid-back");
+    assert.equal(parsedDesc.extracted.eyeColor, "Amber");
+    assert.equal(parsedDesc.extracted.firstLook, "scarred");
+    assert.equal(parsedDesc.extracted.demeanor, "guarded");
+    assert.equal(parsedDesc.remainingHtml, "<p>Owns a hidden docking bay in Level 1313.</p>");
+
+    // Unparseable Appearance stays safely in description
+    const weirdDesc = "<p><strong>Appearance:</strong> glowing tattoos everywhere without colons</p><p><strong>Demeanor:</strong> sly</p>";
+    const weirdParsed = parseGeneratedNpcDescription(weirdDesc);
+    assert.equal(weirdParsed.didMigrate, true);
+    assert.equal(weirdParsed.extracted.demeanor, "sly");
+    assert.ok(weirdParsed.remainingHtml.includes("glowing tattoos everywhere without colons"));
+
+    const migPlan = planNpcDescriptionMigration([
+      {
+        id: "nMig",
+        name: "Sora",
+        species: "",
+        gender: "",
+        homeworld: "",
+        height: "",
+        skinLabel: "",
+        skinColor: "",
+        featureLabel: "",
+        featureDesc: "",
+        eyeColor: "",
+        firstLook: "",
+        demeanor: "",
+        description: legacyDesc,
+      },
+    ]);
+    assert.equal(migPlan.length, 1);
+    assert.equal(migPlan[0]?.patch["system.featureDesc"], "Blue, mid-back");
+    assert.equal(migPlan[0]?.patch["system.description"], "<p>Owns a hidden docking bay in Level 1313.</p>");
+  } finally {
+    gameObj.user = prevUser;
+    gameObj.users = prevUsers;
+    g.ChatMessage.create = prevChatCreate;
+    g.ChatMessage.getSpeaker = prevChatGetSpeaker;
+    g.foundry.applications.api.DialogV2.wait = prevWait;
+    g.fromUuid = prevFromUuid;
+    mockState.actorStore.length = 0;
+    mockState.actorStore.push(...prevActors);
+  }
+});
+
+test("Token Status Menu revamp: multi-mode PC/NPC/Crew/Faction/Zone cards, 80px grid layouts, 3-mode Clock labels, and downtime coin pips", async () => {
+  // 1. Display mode cycling & dimensions across actor types
+  const makeCycleToken = (actor: Record<string, unknown>, initFlags: Record<string, unknown> = {}) => {
+    const tok: Record<string, unknown> = {
+      id: `tok-${String(actor.id)}`,
+      actorId: actor.id,
+      actor,
+      actorLink: true,
+      displayName: TOKEN_DISPLAY_NAME_NONE,
+      width: 6,
+      height: 2,
+      disposition: 1,
+      flags: initFlags,
+      async update(payload: Record<string, unknown>) {
+        for (const [k, v] of Object.entries(payload)) {
+          if (k.startsWith("flags.disjunctus.")) {
+            const key = k.slice("flags.disjunctus.".length);
+            const cur = ((tok.flags as Record<string, unknown>).disjunctus as Record<string, unknown> | undefined) ?? {};
+            (tok.flags as Record<string, unknown>).disjunctus = { ...cur, [key]: v };
+          } else {
+            tok[k] = v;
+          }
+        }
+        return tok;
+      },
+    };
+    return tok;
+  };
+
+  const pcActorMock = { id: "pcCyc", uuid: "Actor.pcCyc", type: "character", name: "Korr", system: {} };
+  const pcTok = makeCycleToken(pcActorMock);
+  assert.equal(getTokenCardMode(pcTok as never, "character"), "full");
+  assert.deepEqual(getStatusCardDimensions("character", "full"), { width: 6, height: 2 });
+
+  // Full (6×2) -> Compact (6×1) -> Downtime (5×2) -> Normal (1×1) -> Full (6×2)
+  await cycleTokenDisplayMode(pcTok as never);
+  assert.equal(getTokenCardMode(pcTok as never, "character"), "compact");
+  assert.equal(pcTok.width, 6);
+  assert.equal(pcTok.height, 1);
+
+  await cycleTokenDisplayMode(pcTok as never);
+  assert.equal(getTokenCardMode(pcTok as never, "character"), "downtime");
+  assert.equal(pcTok.width, 5);
+  assert.equal(pcTok.height, 2);
+
+  await cycleTokenDisplayMode(pcTok as never);
+  assert.equal(getTokenCardMode(pcTok as never, "character"), "normal");
+  assert.equal(isTokenStatusCard(pcTok as never), false);
+  assert.equal(pcTok.width, 1);
+  assert.equal(pcTok.height, 1);
+  assert.equal(pcTok.displayName, TOKEN_DISPLAY_NAME_OWNER_HOVER);
+
+  await cycleTokenDisplayMode(pcTok as never);
+  assert.equal(getTokenCardMode(pcTok as never, "character"), "full");
+  assert.equal(pcTok.width, 6);
+  assert.equal(pcTok.height, 2);
+  assert.equal(pcTok.displayName, TOKEN_DISPLAY_NAME_NONE);
+
+  // Faction with parent cycles default (4×1) -> subfaction (4×1) -> normal (1×1) -> default
+  const childFacMock = {
+    id: "facSub",
+    uuid: "Actor.facSub",
+    type: "faction",
+    name: "Inquisitorius",
+    system: { parentUuid: "Actor.facEmp", relations: [] },
+  };
+  const subFacTok = makeCycleToken(childFacMock, { disjunctus: { cardMode: "default", statusCard: true } });
+  await cycleTokenDisplayMode(subFacTok as never);
+  assert.equal(getTokenCardMode(subFacTok as never, "faction", true), "subfaction");
+  assert.equal(subFacTok.width, 4);
+  assert.equal(subFacTok.height, 1);
+  // Coerces back to "default" safely if parent disappears
+  assert.equal(getTokenCardMode(subFacTok as never, "faction", false), "default");
+  await cycleTokenDisplayMode(subFacTok as never);
+  assert.equal(getTokenCardMode(subFacTok as never, "faction", true), "normal");
+  await cycleTokenDisplayMode(subFacTok as never);
+  assert.equal(getTokenCardMode(subFacTok as never, "faction", true), "default");
+
+  // Clock display modes: under (default) -> overlay -> native (displayName=50) -> under (displayName=0)
+  const clkActorMock = { id: "clkMode", uuid: "Actor.clkMode", type: "clock", name: "Patrol", system: { category: "mission-bad" } };
+  const clkModeTok = makeCycleToken(clkActorMock);
+  assert.equal(getTokenClockDisplayMode(clkModeTok as never), "under");
+  await cycleTokenDisplayMode(clkModeTok as never);
+  assert.equal(getTokenClockDisplayMode(clkModeTok as never), "overlay");
+  assert.equal(clkModeTok.displayName, TOKEN_DISPLAY_NAME_NONE);
+  await cycleTokenDisplayMode(clkModeTok as never);
+  assert.equal(getTokenClockDisplayMode(clkModeTok as never), "native");
+  assert.equal(clkModeTok.displayName, TOKEN_DISPLAY_NAME_ALWAYS);
+  await cycleTokenDisplayMode(clkModeTok as never);
+  assert.equal(getTokenClockDisplayMode(clkModeTok as never), "under");
+  assert.equal(clkModeTok.displayName, TOKEN_DISPLAY_NAME_NONE);
+
+  // Clock 3-mode vector layouts at 80px grid
+  const clkUnderLayout = computeClockTokenLayout(80, 80, { value: 2, max: 4, count: 1, type: "clock", category: "project" }, "under");
+  assert.equal(clkUnderLayout.labelSlot?.mode, "under");
+  if (clkUnderLayout.kind === "clock" && clkUnderLayout.labelSlot) {
+    assert.ok(clkUnderLayout.circles[0]!.cy < clkUnderLayout.labelSlot.y, "Clock circle sits cleanly above under-label band");
+    assert.ok(clkUnderLayout.labelSlot.y + clkUnderLayout.labelSlot.maxHeight / 2 <= 80, "Under label stays inside 80px token bounds");
+  }
+  const clkOverlayLayout = computeClockTokenLayout(160, 80, { value: 3, max: 6, count: 2, type: "clock", category: "mission-other" }, "overlay");
+  assert.equal(clkOverlayLayout.labelSlot?.mode, "overlay");
+  assert.equal(clkOverlayLayout.labelSlot?.x, 80);
+  assert.equal(clkOverlayLayout.labelSlot?.y, 40);
+  assert.ok((clkOverlayLayout.labelSlot?.maxHeight ?? 0) >= 70, "Overlay mode allows using full vertical interior for long names");
+  const clkNativeLayout = computeClockTokenLayout(160, 160, { value: 4, max: 8, count: 4, type: "clock", category: "other" }, "native");
+  assert.equal(clkNativeLayout.labelSlot, null);
+
+  // Clock Mode 1 under label wraps cleanly up to 2 lines and ellipses longer text
+  const wrappedClockName = formatClockUnderLabel(
+    "Imperial Security Bureau Orbital Defense Network Intrusion",
+    76,
+    9.5,
+    2,
+  );
+  const wrappedLines = wrappedClockName.split("\n");
+  assert.ok(wrappedLines.length <= 2);
+  assert.ok(wrappedClockName.endsWith("…"));
+  assert.equal(formatClockUnderLabel("Short Name", 76, 9.5, 2), "Short Name");
+
+  // 2. Comprehensive World Snapshot + 80px Grid Status Card Layouts
+  const richWorld = {
+    characters: [
+      { id: "pcR", uuid: "Actor.pcR", contacts: [{ actorUuid: "Actor.nMerc", standing: 1 as const }], vicePurveyors: ["Actor.nVice"] },
+    ],
+    crews: [
+      {
+        id: "crewR",
+        uuid: "Actor.crewR",
+        name: "Starlight",
+        activeZoneUuid: "Actor.zCore",
+        zones: ["Actor.zCore", "Actor.zRim"],
+        contacts: [],
+        relations: [
+          { actorUuid: "Actor.fAlly", status: 3 },
+          { actorUuid: "Actor.fWar", status: -3 },
+        ],
+        armoryItems: [
+          { id: "arm1", name: "Heavy Blaster", type: "gear", system: { load: 2, fine: true } },
+          { id: "arm2", name: "Unselected Rifle", type: "gear", system: { load: 2 } },
+        ],
+      },
+    ],
+    factions: [
+      { id: "fAlly", uuid: "Actor.fAlly", name: "Rebel Cell" },
+      { id: "fWar", uuid: "Actor.fWar", name: "Crimson Sun" },
+    ],
+    npcs: [
+      { id: "nTut1", uuid: "Actor.nTut1", name: "Master Ven", system: { isTutor: true } },
+      { id: "nTut2", uuid: "Actor.nTut2", name: "Slicer Nix", system: { isTutor: true } },
+      { id: "nSupTut", uuid: "Actor.nSupTut", name: "Cache Tutor", system: { isTutor: true } },
+      { id: "nMerc", uuid: "Actor.nMerc", name: "Jek", system: { isMerchant: true } },
+      { id: "nVice", uuid: "Actor.nVice", name: "Zora", system: { isVicePurveyor: true } },
+    ],
+    zones: [
+      {
+        id: "zCore",
+        uuid: "Actor.zCore",
+        name: "Corellia",
+        known: true,
+        npcs: [],
+        tutors: [{ actorUuid: "Actor.nTut1", unlocked: true }, { actorUuid: "Actor.nTut2", unlocked: true }],
+        merchants: [{ actorUuid: "Actor.nMerc", unlocked: true }],
+        medics: [],
+      },
+      {
+        id: "zRim",
+        uuid: "Actor.zRim",
+        name: "Ryloth",
+        known: true,
+        npcs: [{ actorUuid: "Actor.nSupTut", role: "Agent" }],
+        tutors: [],
+        merchants: [],
+        medics: [],
+      },
+    ],
+    supplyClocks: [
+      {
+        id: "sClkR",
+        uuid: "Actor.sClkR",
+        name: "Stash",
+        supplyNpcs: ["Actor.nSupTut"], // bound to zRim -> filtered out while activeZone is zCore
+        gearItems: [{ id: "sg1", name: "Thermal Charge", type: "gear", system: { load: 1 } }],
+      },
+    ],
+  };
+
+  const pcRichSnap = buildCharacterCardSnapshot(
+    {
+      id: "pcR",
+      uuid: "Actor.pcR",
+      name: "Korr",
+      img: "worlds/custom/korr.webp",
+      flags: { disjunctus: { selectedTutorUuid: "Actor.nTut1" } },
+      items: [
+        { id: "sk1", name: "Piloting Skill", type: "skill", system: {} }, // must be excluded from carriedItems
+        { id: "g0", name: "Comlink", type: "gear", system: { load: 0, carried: false } }, // load 0 always included
+        { id: "g1", name: "Medpac", type: "gear", system: { load: 1, carried: true } },
+        { id: "gUnused", name: "Spare Rope", type: "gear", system: { load: 1, carried: false } },
+      ],
+      system: {
+        crewUuid: "Actor.crewR",
+        forceSensitive: true,
+        stress: { value: 3, max: 6 },
+        tempted: false,
+        edge: { value: 0 },
+        trauma: { conditions: ["Cold"], max: 4 },
+        harm: { entries: [{ level: 2, label: "Broken Ribs", toughedOut: false }] },
+        load: {
+          selected: "discreet",
+          discreetMax: 4,
+          conspicuousMax: 6,
+          carriedArmoryIds: ["arm1"],
+          carriedSupplyKeys: [makeSupplyCarryKey("Actor.sClkR", "sg1")],
+        },
+        clocks: ["Actor.sClkR"],
+        downtime: { actionsTaken: 1, extraCoinActions: 2, spendCoin: true },
+        levelUp: { xp: 8 },
+      },
+    },
+    richWorld,
+    null,
+  );
+
+  // Carried items exclude skill items, include load 0 + carried personal + carried armory + carried supply
+  assert.deepEqual(
+    pcRichSnap.carriedItems.map((i) => i.name),
+    ["Heavy Blaster", "Comlink", "Medpac", "Thermal Charge"],
+  );
+  assert.equal(pcRichSnap.carriedLoad, 4);
+  assert.equal(pcRichSnap.selectedTutorUuid, "Actor.nTut1");
+  assert.equal(pcRichSnap.selectedTutorName, "Master Ven");
+  // Supply Tutor bound to zRim is excluded while crew's active zone is zCore
+  assert.deepEqual(
+    pcRichSnap.availableTutors.map((t) => t.uuid),
+    ["Actor.nTut1", "Actor.nTut2"],
+  );
+  assert.equal(
+    getNextCycledTutorUuid("Actor.nTut1", pcRichSnap.availableTutors),
+    "Actor.nTut2",
+  );
+  assert.equal(
+    getNextCycledTutorUuid("Actor.nTut2", pcRichSnap.availableTutors),
+    "",
+  );
+  assert.equal(getActorSelectedTutorUuid({ flags: { disjunctus: { selectedTutorUuid: "Actor.nTut2" } } }), "Actor.nTut2");
+
+  const assertBoxesInside = (
+    boxes: ReadonlyArray<{ readonly x: number; readonly y: number; readonly width: number; readonly height: number }>,
+    maxW: number,
+    maxH: number,
+    label: string,
+  ) => {
+    for (const b of boxes) {
+      assert.ok(b.x >= 0, `${label}: x (${b.x}) >= 0`);
+      assert.ok(b.y >= 0, `${label}: y (${b.y}) >= 0`);
+      assert.ok(b.x + b.width <= maxW + 0.01, `${label}: x+w (${b.x + b.width}) <= ${maxW}`);
+      assert.ok(b.y + b.height <= maxH + 0.01, `${label}: y+h (${b.y + b.height}) <= ${maxH}`);
+    }
+  };
+
+  // PC Compact 6×1 at 80px grid (480×80): Edge omitted when 0, Tempted rect reserved even when inactive
+  const compactLayout = computeCharacterCompactLayout(480, 80, pcRichSnap);
+  assert.equal(compactLayout.edgeText, null);
+  assert.equal(compactLayout.temptedPill?.active, false);
+  assert.ok((compactLayout.temptedPill?.rect.width ?? 0) > 30);
+  assertBoxesInside(compactLayout.stressRow.boxes, 480, 80, "compact stress");
+  assertBoxesInside(compactLayout.traumaRow.boxes, 480, 80, "compact trauma");
+
+  // PC Full 6×2 at 80px grid (480×160): Edge shown even when 0, Load sits next to Items header, Harm/Trauma invoke rects created
+  const fullLayout = computeCharacterFullLayout(480, 160, pcRichSnap);
+  assert.equal(fullLayout.edgeText.text, "EDGE 0");
+  assert.equal(fullLayout.loadText?.text, "DISC 4/4");
+  assert.equal(fullLayout.loadText?.y, fullLayout.itemsHeader.y);
+  assert.ok((fullLayout.loadText?.x ?? 0) > fullLayout.itemsHeader.x);
+  assert.equal(fullLayout.harmEntries.length, 1);
+  assert.equal(fullLayout.harmEntries[0]?.harmIndex, 0);
+  assert.equal(fullLayout.traumaEntries.length, 1);
+  assert.equal(fullLayout.traumaEntries[0]?.condition, "Cold");
+  assert.equal(fullLayout.itemLines.length, 4);
+  assertBoxesInside(fullLayout.stressRow.boxes, 480, 160, "full stress");
+  assertBoxesInside(fullLayout.harmEntries.map((h) => h.rect), 480, 160, "full harms");
+  assertBoxesInside(fullLayout.traumaEntries.map((t) => t.rect), 480, 160, "full traumas");
+
+  // Crowded Full PC (6 Harms + 5 Traumas) scales chips into compact grid without overlap or overflow
+  const crowdedFull = computeCharacterFullLayout(480, 160, {
+    ...pcRichSnap,
+    harmEntries: Array.from({ length: 6 }, (_, idx) => ({
+      index: idx,
+      level: ((idx % 3) + 1) as 1 | 2 | 3,
+      label: `Injury ${idx + 1}`,
+      toughedOut: false,
+    })),
+    traumaConditions: ["Cold", "Haunted", "Obsessed", "Paranoid", "Ruthless"],
+  });
+  assert.equal(crowdedFull.harmEntries.length, 6);
+  assert.equal(crowdedFull.traumaEntries.length, 5);
+  assertBoxesInside(crowdedFull.harmEntries.map((h) => h.rect), 480, 160, "crowded harms");
+  assertBoxesInside(crowdedFull.traumaEntries.map((t) => t.rect), 480, 160, "crowded traumas");
+  for (const hChip of crowdedFull.harmEntries) {
+    assert.ok(hChip.rect.height <= 12, "Harm invoke chip height stays compact");
+    assert.ok(hChip.rect.y + hChip.rect.height < crowdedFull.traumaHeader.y, "Harm chips never cross into Trauma header");
+  }
+  for (const tChip of crowdedFull.traumaEntries) {
+    assert.ok(tChip.rect.height <= 12, "Trauma invoke chip height stays compact");
+  }
+
+  // PC Downtime 5×2 at 80px grid (400×160): Tutor is inline with Actions pips; Harm moves to bottom row
+  const dtLayout = computeCharacterDowntimeLayout(400, 160, pcRichSnap);
+  assert.equal(dtLayout.actionPips.length, 4);
+  assert.equal(dtLayout.actionPips[0]?.kind, "free");
+  assert.equal(dtLayout.actionPips[0]?.filled, true);
+  assert.equal(dtLayout.actionPips[1]?.kind, "free");
+  assert.equal(dtLayout.actionPips[1]?.filled, false);
+  assert.equal(dtLayout.actionPips[2]?.kind, "coin");
+  assert.equal(dtLayout.actionPips[2]?.filled, false);
+  assert.equal(dtLayout.tutorRow?.valueText.text, "Master Ven");
+  assert.equal(dtLayout.tutorRow?.label.y, dtLayout.actionsLabel.y);
+  assert.ok(dtLayout.harmRow.labelY > dtLayout.actionsLabel.y, "Harm renders cleanly below Actions & Tutor row");
+  assertBoxesInside(dtLayout.stressRow.boxes, 400, 160, "downtime stress");
+  assertBoxesInside(dtLayout.actionPips, 400, 160, "downtime action pips");
+  // When no tutors are available in the zone, tutorRow is omitted completely
+  const noTutorDt = computeCharacterDowntimeLayout(400, 160, { ...pcRichSnap, availableTutors: [], selectedTutorUuid: "", selectedTutorName: "" });
+  assert.equal(noTutorDt.tutorRow, null);
+
+  // Actualized PCs omit Tempted button across all PC card modes
+  const actualizedSnap = { ...pcRichSnap, actualized: true, tempted: false };
+  assert.equal(computeCharacterCompactLayout(480, 80, actualizedSnap).temptedPill, null);
+  assert.equal(computeCharacterFullLayout(480, 160, actualizedSnap).temptedPill, null);
+  assert.equal(computeCharacterDowntimeLayout(400, 160, actualizedSnap).temptedPill, null);
+
+  // NPC active/inactive Merchant/Tutor/Vice Purveyor flags at 400×80 (5×1)
+  const npcMercSnap = buildNpcStatusCardSnapshot(
+    { id: "nMerc", uuid: "Actor.nMerc", name: "Jek", system: { isMerchant: true, isTutor: true } },
+    richWorld,
+  );
+  const npcMercLayout = computeNpcStatusCardLayout(400, 80, npcMercSnap);
+  assert.equal(npcMercLayout.serviceIcons.length, 2);
+  assert.equal(npcMercLayout.serviceIcons[0]?.kind, "merchant");
+  assert.equal(npcMercLayout.serviceIcons[0]?.active, true);
+  assert.equal(npcMercLayout.serviceIcons[1]?.kind, "tutor");
+  assert.equal(npcMercLayout.serviceIcons[1]?.active, false);
+
+  const npcViceSnap = buildNpcStatusCardSnapshot(
+    { id: "nVice", uuid: "Actor.nVice", name: "Zora", system: { isVicePurveyor: true } },
+    richWorld,
+  );
+  assert.equal(npcViceSnap.vicePurveyorActive, true);
+
+  // Crew 4×1 card at 320×80: Roman Tier, Infamy pips, Active Zone
+  assert.equal(toRomanNumeral(3), "III");
+  const crewSnap = buildCrewStatusCardSnapshot(
+    {
+      name: "Starlight",
+      system: { tier: 2, infamyModifier: 1, coin: 3, activeZoneUuid: "Actor.zCore", zones: ["Actor.zCore", "Actor.zRim"], levelUp: { level: 3 } },
+    },
+    richWorld,
+  );
+  assert.equal(crewSnap.infamy, 3); // 2 known zones + 1 modifier
+  assert.equal(crewSnap.activeZoneName, "Corellia");
+  const crewLayout = computeCrewStatusCardLayout(320, 80, crewSnap);
+  assert.equal(crewLayout.tierText.text, "TIER II");
+  assert.equal(crewLayout.infamyRow.boxes.filter((b) => b.filled).length, 3);
+  assert.equal(crewLayout.activeZoneText?.text, "Corellia");
+
+  // Faction Ally flag (+3), At War sabers (-3), and Subfaction indent
+  const allyFacSnap = buildFactionStatusCardSnapshot(
+    { id: "fAlly", uuid: "Actor.fAlly", name: "Rebel Cell", system: { tier: 3, parentUuid: "Actor.fParent" } },
+    richWorld,
+  );
+  const warFacSnap = buildFactionStatusCardSnapshot(
+    { id: "fWar", uuid: "Actor.fWar", name: "Crimson Sun", system: { tier: 5 } },
+    richWorld,
+  );
+  const allyDefault = computeFactionStatusCardLayout(320, 80, allyFacSnap, "default");
+  const allySub = computeFactionStatusCardLayout(320, 80, allyFacSnap, "subfaction");
+  const warLayout = computeFactionStatusCardLayout(320, 80, warFacSnap, "default");
+  assert.equal(allyDefault.statusIcon?.kind, "allyFlag");
+  assert.equal(warLayout.statusIcon?.kind, "atWar");
+  assert.equal(allySub.isSubfaction, true);
+  assert.ok(allySub.treeConnector !== null);
+  assert.ok(allySub.nameX > allyDefault.nameX);
+  assert.ok(allySub.nameFontSize < allyDefault.nameFontSize);
+
+  // Zone Current Zone pill & Known pill
+  const zCoreSnap = buildZoneStatusCardSnapshot(
+    { id: "zCore", uuid: "Actor.zCore", name: "Corellia", system: { heat: 3, known: false, rep: 2 } },
+    null,
+    richWorld,
+  );
+  assert.equal(zCoreSnap.isCurrentZone, true);
+  const zCoreLayout = computeZoneStatusCardLayout(400, 80, zCoreSnap);
+  assert.equal(zCoreLayout.currentZonePill.active, true);
+  assert.equal(zCoreLayout.knownPill.active, false);
+  assertBoxesInside(zCoreLayout.heatRow.boxes, 400, 80, "zone heat");
+  assertBoxesInside(zCoreLayout.repRow.boxes, 400, 80, "zone rep");
+  assertBoxesInside(crewLayout.infamyRow.boxes, 320, 80, "crew infamy");
+
+  // 3. Downtime extraCoinActions increments when spending Coin and resets on Reset
+  const coinPcUpdates: Array<Record<string, unknown>> = [];
+  const coinPc = {
+    id: "pcCoin",
+    uuid: "Actor.pcCoin",
+    name: "Korr",
+    type: "character",
+    system: {
+      stress: { value: 2, max: 6 },
+      tempted: false,
+      coin: 3,
+      stash: 0,
+      downtime: { actionsTaken: 2, extraCoinActions: 0, spendCoin: true },
+    },
+    async update(patch: Record<string, unknown>) {
+      coinPcUpdates.push(patch);
+      if ("system.coin" in patch) coinPc.system.coin = Number(patch["system.coin"]);
+      if ("system.stress.value" in patch) coinPc.system.stress.value = Number(patch["system.stress.value"]);
+      if ("system.downtime.actionsTaken" in patch) coinPc.system.downtime.actionsTaken = Number(patch["system.downtime.actionsTaken"]);
+      if ("system.downtime.extraCoinActions" in patch) coinPc.system.downtime.extraCoinActions = Number(patch["system.downtime.extraCoinActions"]);
+      if ("system.downtime.spendCoin" in patch) coinPc.system.downtime.spendCoin = Boolean(patch["system.downtime.spendCoin"]);
+      return coinPc;
+    },
+  };
+  await consumeDowntimeAction(coinPc as unknown as never);
+  assert.equal(coinPc.system.coin, 2);
+  assert.equal(coinPc.system.downtime.extraCoinActions, 1);
+
+  await handleIndulgeVice(coinPc as unknown as never);
+  assert.equal(coinPc.system.coin, 0);
+  assert.equal(coinPc.system.downtime.extraCoinActions, 2);
+
+  await handleResetDowntime(coinPc as unknown as never);
+  assert.equal(coinPc.system.downtime.actionsTaken, 0);
+  assert.equal(coinPc.system.downtime.extraCoinActions, 0);
+  assert.equal(coinPc.system.downtime.spendCoin, false);
 });

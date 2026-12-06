@@ -1,16 +1,22 @@
 import { SYSTEM_ID } from "../data/constants.js";
 import { shouldEnforceActorLink } from "../logic/actor-links.js";
 import {
-  STATUS_CARD_HEIGHT,
-  STATUS_CARD_WIDTH,
   TOKEN_DISPLAY_NAME_ALWAYS,
   TOKEN_DISPLAY_NAME_NONE,
   TOKEN_DISPLAY_NAME_OWNER_HOVER,
   TOKEN_DISPOSITION_FRIENDLY,
   computeActorTokenDisposition,
   computeClockTokenDimensions,
+  getDefaultCardMode,
+  getNextClockDisplayMode,
+  getNextTokenCardMode,
+  getStatusCardDimensions,
+  getTokenCardMode,
+  getTokenClockDisplayMode,
   isTokenStatusCard,
   supportsStatusCard,
+  type ClockDisplayMode,
+  type TokenCardMode,
   type TokenDisposition,
   type TokenDispositionActorSnapshot,
   type TokenDispositionWorldSnapshot,
@@ -88,15 +94,17 @@ export interface DesiredTokenMetadata {
 
 /**
  * Compute desired prototype/canvas token fields for `actor` (`actorLink`, synced `name` on linked
- * tokens, Clock size & permanent nameplate display, and relation/category-derived `disposition`).
+ * tokens, Clock size & mode-dependent nameplate display, and relation/category-derived `disposition`).
  *
  * @param actor - Target Actor document.
  * @param world - Optional prebuilt `TokenDispositionWorldSnapshot`.
+ * @param tokenDoc - Optional placed TokenDocument to inspect `clockDisplayMode`.
  * @returns Canonical token metadata patch object.
  */
 export function getDesiredTokenPatchForActor(
   actor: Actor,
   world?: TokenDispositionWorldSnapshot,
+  tokenDoc?: { readonly flags?: Record<string, unknown> } | null,
 ): DesiredTokenMetadata {
   const effectiveWorld = world ?? buildWorldDispositionSnapshot();
   const disposition = computeActorTokenDisposition(toDispositionSnapshot(actor), effectiveWorld);
@@ -105,10 +113,11 @@ export function getDesiredTokenPatchForActor(
   if (actor.type === "clock") {
     const sys = getClockSystem(actor);
     const { width, height } = computeClockTokenDimensions(sys.type, sys.count);
+    const clockMode = tokenDoc ? getTokenClockDisplayMode(tokenDoc) : "under";
     return {
       ...(trimmedName ? { name: trimmedName } : {}),
       actorLink: true,
-      displayName: TOKEN_DISPLAY_NAME_ALWAYS,
+      displayName: clockMode === "native" ? TOKEN_DISPLAY_NAME_ALWAYS : TOKEN_DISPLAY_NAME_NONE,
       width,
       height,
       disposition,
@@ -176,10 +185,11 @@ export async function syncActorTokenMetadata(
 ): Promise<number> {
   if (!isActiveGm()) return 0;
 
-  const desired = getDesiredTokenPatchForActor(actor, world);
+  const effectiveWorld = world ?? buildWorldDispositionSnapshot();
+  const protoDesired = getDesiredTokenPatchForActor(actor, effectiveWorld, actor.prototypeToken);
   let updatedCount = 0;
 
-  const protoDiff = buildDiffUpdate(actor.prototypeToken ?? {}, desired, "prototypeToken.", true);
+  const protoDiff = buildDiffUpdate(actor.prototypeToken ?? {}, protoDesired, "prototypeToken.", true);
   if (Object.keys(protoDiff).length > 0) {
     await actor.update(protoDiff);
     updatedCount += 1;
@@ -188,8 +198,9 @@ export async function syncActorTokenMetadata(
   for (const scene of game.scenes?.contents ?? []) {
     for (const token of scene.tokens.contents) {
       if (token.actorId !== actor.id) continue;
-      const shouldSyncName = token.actorLink === true || desired.actorLink === true;
-      const tokenDiff = buildDiffUpdate(token, desired, "", shouldSyncName);
+      const tokenDesired = getDesiredTokenPatchForActor(actor, effectiveWorld, token);
+      const shouldSyncName = token.actorLink === true || tokenDesired.actorLink === true;
+      const tokenDiff = buildDiffUpdate(token, tokenDesired, "", shouldSyncName);
       if (Object.keys(tokenDiff).length > 0) {
         await token.update(tokenDiff);
         updatedCount += 1;
@@ -202,7 +213,7 @@ export async function syncActorTokenMetadata(
 
 /**
  * Active-GM synchronization across every world Actor's prototype token and all placed
- * scene tokens (Clock size/nameplate/disposition + PC/NPC/Faction dispositions).
+ * scene tokens (Clock size/nameplate/disposition + Actor dispositions).
  *
  * @returns Total number of `Actor` and `TokenDocument` updates applied.
  */
@@ -218,28 +229,88 @@ export async function syncAllActorTokens(): Promise<number> {
 }
 
 /**
- * Toggle Tabletop Status Card mode on a single `TokenDocument`.
+ * Cycle the Tabletop display mode for a single placed `TokenDocument`:
+ * - `character`: `full (6×2) → compact (4×1) → downtime (4×2) → normal (1×1) → full`
+ * - `faction` (with `parentUuid`): `default (4×1) → subfaction (4×1) → normal (1×1) → default`
+ * - `npc` / `zone` (`5×1`), `crew` / root `faction` (`4×1`): `default → normal → default`
+ * - `clock`: `under → overlay → native → under`
  *
- * Turning ON sets `flags.disjunctus.statusCard = true`, resizes the token to `6×1`,
- * hides Foundry's external nameplate (`displayName = 0`), enforces `actorLink: true`,
- * and preserves/applies relation-based disposition. Turning OFF restores a standard
- * `1×1` token with `OWNER_HOVER` (`20`) nameplate.
+ * @param tokenDoc - Placed scene `TokenDocument`.
+ * @returns Resulting mode descriptor, or `null` if the Actor type does not support mode cycling.
+ */
+export async function cycleTokenDisplayMode(
+  tokenDoc: TokenDocument,
+): Promise<{ readonly kind: "card"; readonly mode: TokenCardMode } | { readonly kind: "clock"; readonly mode: ClockDisplayMode } | null> {
+  const tokenActor =
+    tokenDoc.actor ?? (tokenDoc.actorId ? game.actors.get(tokenDoc.actorId) : undefined);
+  if (!tokenActor) return null;
+
+  if (tokenActor.type === "clock") {
+    const current = getTokenClockDisplayMode(tokenDoc);
+    const next = getNextClockDisplayMode(current);
+    await tokenDoc.update({
+      [`flags.${SYSTEM_ID}.clockDisplayMode`]: next,
+      displayName: next === "native" ? TOKEN_DISPLAY_NAME_ALWAYS : TOKEN_DISPLAY_NAME_NONE,
+    });
+    return { kind: "clock", mode: next };
+  }
+
+  if (!supportsStatusCard(tokenActor.type)) return null;
+
+  const hasParent =
+    tokenActor.type === "faction" && getFactionSystem(tokenActor).parentUuid.trim().length > 0;
+  const current = getTokenCardMode(tokenDoc, tokenActor.type, hasParent);
+  const next = getNextTokenCardMode(tokenActor.type, current, hasParent);
+  const dims = getStatusCardDimensions(tokenActor.type, next);
+
+  if (next === "normal") {
+    await tokenDoc.update({
+      [`flags.${SYSTEM_ID}.cardMode`]: "normal",
+      [`flags.${SYSTEM_ID}.statusCard`]: false,
+      width: 1,
+      height: 1,
+      displayName: TOKEN_DISPLAY_NAME_OWNER_HOVER,
+    });
+  } else {
+    const desiredDisposition = getDesiredTokenPatchForActor(tokenActor).disposition;
+    await tokenDoc.update({
+      [`flags.${SYSTEM_ID}.cardMode`]: next,
+      [`flags.${SYSTEM_ID}.statusCard`]: true,
+      width: dims.width,
+      height: dims.height,
+      displayName: TOKEN_DISPLAY_NAME_NONE,
+      actorLink: true,
+      disposition: desiredDisposition,
+    });
+  }
+
+  return { kind: "card", mode: next };
+}
+
+/**
+ * Toggle Tabletop Status Card mode on a single `TokenDocument` between its default card
+ * mode (`full` for `character`, `default` for others) and standard `1×1` (`"normal"`).
  *
  * @param tokenDoc - Placed scene `TokenDocument` linked to a status-card Actor.
  * @returns New `statusCard` boolean state.
  */
 export async function toggleTokenStatusCard(tokenDoc: TokenDocument): Promise<boolean> {
   const nextEnabled = !isTokenStatusCard(tokenDoc);
+  const tokenActor =
+    tokenDoc.actor ?? (tokenDoc.actorId ? game.actors.get(tokenDoc.actorId) : undefined);
+
   if (nextEnabled) {
-    const tokenActor =
-      tokenDoc.actor ?? (tokenDoc.actorId ? game.actors.get(tokenDoc.actorId) : undefined);
+    const actorType = tokenActor?.type ?? "character";
+    const defaultMode = getDefaultCardMode(actorType);
+    const dims = getStatusCardDimensions(actorType, defaultMode);
     const desiredDisposition = tokenActor
       ? getDesiredTokenPatchForActor(tokenActor).disposition
       : TOKEN_DISPOSITION_FRIENDLY;
     await tokenDoc.update({
       [`flags.${SYSTEM_ID}.statusCard`]: true,
-      width: STATUS_CARD_WIDTH,
-      height: STATUS_CARD_HEIGHT,
+      [`flags.${SYSTEM_ID}.cardMode`]: defaultMode,
+      width: dims.width,
+      height: dims.height,
       displayName: TOKEN_DISPLAY_NAME_NONE,
       actorLink: true,
       disposition: desiredDisposition,
@@ -247,6 +318,7 @@ export async function toggleTokenStatusCard(tokenDoc: TokenDocument): Promise<bo
   } else {
     await tokenDoc.update({
       [`flags.${SYSTEM_ID}.statusCard`]: false,
+      [`flags.${SYSTEM_ID}.cardMode`]: "normal",
       width: 1,
       height: 1,
       displayName: TOKEN_DISPLAY_NAME_OWNER_HOVER,
@@ -256,8 +328,8 @@ export async function toggleTokenStatusCard(tokenDoc: TokenDocument): Promise<bo
 }
 
 /**
- * Toggle Tabletop Status Card mode across every currently selected Character, NPC, Faction,
- * or Zone token on the active Foundry canvas (exposed via `game.disjunctus.toggleStatusCardTokens()`).
+ * Toggle Tabletop Status Card mode across every currently selected supported Actor token
+ * on the active Foundry canvas (exposed via `game.disjunctus.toggleStatusCardTokens()`).
  *
  * @returns Number of status-card-compatible tokens toggled.
  */
@@ -274,7 +346,7 @@ export async function toggleStatusCardTokens(): Promise<number> {
   }
 
   if (toggled === 0) {
-    ui.notifications.warn("Select one or more Character, NPC, Faction, or Zone tokens first.");
+    ui.notifications.warn("Select one or more Character, NPC, Crew, Faction, or Zone tokens first.");
   }
   return toggled;
 }

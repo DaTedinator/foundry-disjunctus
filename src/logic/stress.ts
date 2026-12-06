@@ -69,7 +69,7 @@ export type DarkSideSeverity =
   | { readonly kind: "none"; readonly stressCost: 0; readonly enterTemptation: false }
   | { readonly kind: "minor"; readonly stressCost: 1; readonly enterTemptation: false }
   | { readonly kind: "major"; readonly stressCost: 2; readonly enterTemptation: false }
-  | { readonly kind: "severe"; readonly stressCost: 1; readonly enterTemptation: true };
+  | { readonly kind: "severe"; readonly stressCost: 0; readonly enterTemptation: true };
 
 /**
  * Evaluate the 5 Dark Side Act questions to determine transgression severity.
@@ -77,14 +77,14 @@ export type DarkSideSeverity =
  * - 0–2 yeses: no transgression
  * - 3 yeses: Minor Transgression (+1 Stress)
  * - 4 yeses: Major Transgression (+2 Stress)
- * - 5 yeses: Severe Transgression (immediately enter Temptation, Stress set to 1)
+ * - 5 yeses: Severe Transgression (immediately enter Temptation without changing Stress)
  *
  * @param yesCount - Number of "yes" answers (`0..5`).
  * @returns Transgression severity and mechanical consequence.
  */
 export function evaluateDarkSideAct(yesCount: number): DarkSideSeverity {
   if (yesCount >= 5) {
-    return { kind: "severe", stressCost: 1, enterTemptation: true };
+    return { kind: "severe", stressCost: 0, enterTemptation: true };
   }
   if (yesCount === 4) {
     return { kind: "major", stressCost: 2, enterTemptation: false };

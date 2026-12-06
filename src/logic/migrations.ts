@@ -1,7 +1,9 @@
+import { parseGeneratedNpcDescription } from "./npc-generator/traits.js";
+
 /**
  * Latest automatic world data migration schema version.
  */
-export const CURRENT_MIGRATION_VERSION = 1;
+export const CURRENT_MIGRATION_VERSION = 2;
 
 /**
  * Minimal snapshot of a world `gear` item template eligible for Crew Armory seeding.
@@ -129,4 +131,88 @@ export function planUniversalGearMigration(
     characterRemovals,
     hasChanges: crewAdditions.length > 0 || characterRemovals.length > 0,
   };
+}
+
+/**
+ * Minimal snapshot of an existing `npc` Actor for v2 description-to-traits migration planning.
+ */
+export interface NpcDescriptionMigrationSnapshot {
+  readonly id: string;
+  readonly name: string;
+  readonly species: string;
+  readonly gender: string;
+  readonly homeworld: string;
+  readonly height: string;
+  readonly skinLabel: string;
+  readonly skinColor: string;
+  readonly featureLabel: string;
+  readonly featureDesc: string;
+  readonly eyeColor: string;
+  readonly firstLook: string;
+  readonly demeanor: string;
+  readonly description: string;
+}
+
+/**
+ * Planned `Actor.update(...)` payload for migrating a single NPC's HTML description.
+ */
+export interface NpcDescriptionMigrationUpdate {
+  readonly npcId: string;
+  readonly npcName: string;
+  readonly patch: Record<string, unknown>;
+}
+
+/**
+ * Plan idempotent v2 migration moving generated HTML summary paragraphs from `npc.system.description`
+ * into structured trait fields (`gender`, `homeworld`, `height`, `skinLabel`, `skinColor`,
+ * `featureLabel`, `featureDesc`, `eyeColor`, `firstLook`, `demeanor`), never overwriting
+ * non-empty fields and preserving any custom or unparseable description text.
+ *
+ * @param npcs - Existing world `npc` Actor snapshots.
+ * @returns List of `NpcDescriptionMigrationUpdate` patches to apply.
+ */
+export function planNpcDescriptionMigration(
+  npcs: readonly NpcDescriptionMigrationSnapshot[],
+): NpcDescriptionMigrationUpdate[] {
+  const updates: NpcDescriptionMigrationUpdate[] = [];
+
+  for (const npc of npcs) {
+    if (!npc.description.trim()) continue;
+    const parsed = parseGeneratedNpcDescription(npc.description);
+    if (!parsed.didMigrate) continue;
+
+    const patch: Record<string, unknown> = {};
+    const fieldPairs: ReadonlyArray<
+      readonly [keyof NpcDescriptionMigrationSnapshot, keyof typeof parsed.extracted]
+    > = [
+      ["species", "species"],
+      ["gender", "gender"],
+      ["homeworld", "homeworld"],
+      ["height", "height"],
+      ["skinLabel", "skinLabel"],
+      ["skinColor", "skinColor"],
+      ["featureLabel", "featureLabel"],
+      ["featureDesc", "featureDesc"],
+      ["eyeColor", "eyeColor"],
+      ["firstLook", "firstLook"],
+      ["demeanor", "demeanor"],
+    ];
+
+    for (const [npcKey, extKey] of fieldPairs) {
+      const incomingVal = parsed.extracted[extKey];
+      const existingVal = npc[npcKey];
+      if (typeof incomingVal === "string" && incomingVal.trim() && !existingVal.trim()) {
+        patch[`system.${npcKey}`] = incomingVal;
+      }
+    }
+    patch["system.description"] = parsed.remainingHtml;
+
+    updates.push({
+      npcId: npc.id,
+      npcName: npc.name,
+      patch,
+    });
+  }
+
+  return updates;
 }

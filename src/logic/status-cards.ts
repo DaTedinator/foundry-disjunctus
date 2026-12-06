@@ -1,186 +1,52 @@
 import {
-  FACTION_CATEGORY_LABELS,
-  SYSTEM_ID,
+  CREW_MAX_INFAMY,
   ZONE_MAX_HEAT,
   ZONE_MAX_REP,
   matchesActorRef,
-  normalizeFactionCategory,
   type Standing,
 } from "../data/constants.js";
-import { DEFAULT_FONT_SELECTION, buildFontStack } from "./fonts.js";
-import { isDefaultDocumentImage } from "./text.js";
+import { computeCrewInfamy } from "./relations.js";
+import { type FactionCardMode, toRomanNumeral } from "./status-card-modes.js";
+import {
+  STATUS_CARD_THEME,
+  buildPipRowLayout,
+  computeCardFrame,
+  joinNonEmpty,
+  resolveCategoryLabel,
+  resolveStatusCardPortraitSrc,
+  type StatusCardIconBadge,
+  type StatusCardPillBadge,
+  type StatusCardPipRowLayout,
+  type StatusCardPortraitRect,
+  type StatusCardTextSlot,
+  type StatusCardWorldSnapshot,
+} from "./status-card-primitives.js";
+import { isSupplyNpcUsableInActiveZone } from "./supply.js";
 
-const DISPLAY_NAME_NONE = 0;
-
-/**
- * Default grid size (`6×1`) when a token is in Tabletop Status Card mode.
- */
-export const STATUS_CARD_WIDTH = 6 as const;
-export const STATUS_CARD_HEIGHT = 1 as const;
-
-/**
- * Actor types that render a `6:1` Tabletop Status Card display by default.
- */
-export const STATUS_CARD_ACTOR_TYPES = ["character", "npc", "faction", "zone"] as const;
-export type StatusCardActorType = (typeof STATUS_CARD_ACTOR_TYPES)[number];
-
-/**
- * Default display font family stack matching `--dj-font-display` in `src/styles/tokens.css`.
- */
-export const STATUS_CARD_DISPLAY_FONT = buildFontStack(DEFAULT_FONT_SELECTION.title, "title");
-
-/**
- * Holo-blue-on-dark palette tailored for the transparent holo-glass tabletop
- * (`#def4f8` / `#a8d8e6` cyan-blue text matching the tabletop Characters display, paired
- * with `.theme-dark` sheet pip & semantic accents from `src/styles/tokens.css`).
- */
-export const STATUS_CARD_THEME = {
-  bg: 0x1d222a,
-  surface: 0x252b35,
-  surfaceAlt: 0x2e3644,
-  barBg: 0x151920,
-  barText: 0xdef4f8,
-  text: 0xdef4f8,
-  textMuted: 0xa8d8e6,
-  border: 0x5c6b80,
-  accent: 0xe09f3e,
-  stress: 0xe04f54,
-  harmL3: 0xff7c80,
-  force: 0xa56ef0,
-  good: 0x2ec497,
-} as const;
-
-export interface StatusCardHarmCounts {
-  readonly l1: number;
-  readonly l2: number;
-  readonly l3: number;
-  readonly l4: number;
-}
-
-export interface StatusCardData {
-  readonly name: string;
-  readonly portraitSrc: string | null;
-  readonly stressValue: number;
-  readonly stressMax: number;
-  readonly tempted: boolean;
-  readonly actualized: boolean;
-  readonly traumaCount: number;
-  readonly traumaMax: number;
-  readonly harmCounts: StatusCardHarmCounts;
-}
-
-export interface StatusCardRect {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-}
-
-export interface StatusCardBoxRect extends StatusCardRect {
-  readonly filled: boolean;
-}
-
-export interface StatusCardTallyStroke {
-  readonly x1: number;
-  readonly y1: number;
-  readonly x2: number;
-  readonly y2: number;
-}
-
-export interface StatusCardHarmGroupLayout {
-  readonly level: 1 | 2 | 3 | 4;
-  readonly label: string;
-  readonly labelColor: number;
-  readonly tallyColor: number;
-  readonly labelX: number;
-  readonly labelY: number;
-  readonly tallies: readonly StatusCardTallyStroke[];
-}
-
-export interface StatusCardPipRowLayout {
-  readonly labelX: number;
-  readonly labelY: number;
-  readonly labelFontSize: number;
-  readonly filledColor: number;
-  readonly filledBorderColor: number;
-  readonly unfilledFillColor: number;
-  readonly unfilledBorderColor: number;
-  readonly unfilledGlow: boolean;
-  readonly pipRadius: number;
-  readonly pipBorderWidth: number;
-  readonly boxes: readonly StatusCardBoxRect[];
-}
-
-export interface StatusCardPortraitRect {
-  readonly x: number;
-  readonly y: number;
-  readonly size: number;
-  readonly radius: number;
-}
-
-export interface StatusCardLayout {
-  readonly nameX: number;
-  readonly nameY: number;
-  readonly nameFontSize: number;
-  readonly nameMaxWidth: number;
-  readonly portraitRect: StatusCardPortraitRect | null;
-  readonly stressRow: StatusCardPipRowLayout;
-  readonly traumaRow: StatusCardPipRowLayout;
-  readonly harmRow: {
-    readonly labelX: number;
-    readonly labelY: number;
-    readonly labelFontSize: number;
-    readonly isEmpty: boolean;
-    readonly emptyX: number;
-    readonly emptyY: number;
-    readonly groups: readonly StatusCardHarmGroupLayout[];
-  };
-}
+export * from "./status-card-modes.js";
+export * from "./status-card-primitives.js";
+export * from "./status-cards-character.js";
 
 export interface StatusCardTriangleIndicator {
   readonly points: readonly number[];
   readonly color: number;
 }
 
-export interface StatusCardTextSlot {
-  readonly text: string;
-  readonly x: number;
-  readonly y: number;
-  readonly fontSize: number;
-  readonly maxWidth: number;
-  readonly color: number;
-  readonly align: "left" | "right";
-  readonly bold?: boolean;
-  readonly role?: "label" | "body";
-}
-
-export interface StatusCardWorldSnapshot {
-  readonly characters: ReadonlyArray<{
-    readonly id: string;
-    readonly uuid: string;
-    readonly contacts?: ReadonlyArray<{ readonly actorUuid: string; readonly standing: Standing }>;
-  }>;
-  readonly crews: ReadonlyArray<{
-    readonly id: string;
-    readonly uuid: string;
-    readonly contacts?: ReadonlyArray<{ readonly actorUuid: string; readonly standing: Standing }>;
-    readonly relations?: ReadonlyArray<{ readonly actorUuid: string; readonly status: number }>;
-  }>;
-  readonly factions: ReadonlyArray<{
-    readonly id: string;
-    readonly uuid: string;
-    readonly name?: string;
-  }>;
-}
-
 export interface NpcStatusCardData {
   readonly name: string;
   readonly portraitSrc: string | null;
+  readonly isContact: boolean;
   readonly standing: Standing;
   readonly factionName: string;
   readonly factionRole: string;
   readonly species: string;
   readonly slug: string;
+  readonly isMerchant: boolean;
+  readonly merchantActive: boolean;
+  readonly isTutor: boolean;
+  readonly tutorActive: boolean;
+  readonly isVicePurveyor: boolean;
+  readonly vicePurveyorActive: boolean;
   readonly isCohort: boolean;
   readonly cohortHarm: number;
   readonly cohortArmor: boolean;
@@ -193,10 +59,35 @@ export interface NpcStatusCardLayout {
   readonly nameY: number;
   readonly nameFontSize: number;
   readonly nameMaxWidth: number;
+  readonly serviceIcons: readonly StatusCardIconBadge[];
   readonly topRightText: StatusCardTextSlot | null;
   readonly subtitleText: StatusCardTextSlot | null;
   readonly cohortHarmRow: StatusCardPipRowLayout | null;
   readonly cohortArmorRow: StatusCardPipRowLayout | null;
+}
+
+export interface CrewStatusCardData {
+  readonly name: string;
+  readonly portraitSrc: string | null;
+  readonly tier: number;
+  readonly infamy: number;
+  readonly infamyMax: number;
+  readonly coin: number;
+  readonly level: number;
+  readonly reputation: string;
+  readonly activeZoneName: string;
+}
+
+export interface CrewStatusCardLayout {
+  readonly portraitRect: StatusCardPortraitRect | null;
+  readonly nameX: number;
+  readonly nameY: number;
+  readonly nameFontSize: number;
+  readonly nameMaxWidth: number;
+  readonly tierText: StatusCardTextSlot;
+  readonly activeZoneText: StatusCardTextSlot | null;
+  readonly infamyRow: StatusCardPipRowLayout;
+  readonly metaText: StatusCardTextSlot | null;
 }
 
 export interface FactionStatusCardData {
@@ -204,6 +95,7 @@ export interface FactionStatusCardData {
   readonly portraitSrc: string | null;
   readonly tier: number;
   readonly categoryLabel: string;
+  readonly parentUuid: string;
   readonly parentName: string;
   readonly slug: string;
   readonly crewStatus: number | null;
@@ -211,10 +103,19 @@ export interface FactionStatusCardData {
 
 export interface FactionStatusCardLayout {
   readonly portraitRect: StatusCardPortraitRect | null;
+  readonly isSubfaction: boolean;
+  readonly treeConnector: {
+    readonly x1: number;
+    readonly y1: number;
+    readonly cornerX: number;
+    readonly cornerY: number;
+    readonly x2: number;
+  } | null;
   readonly nameX: number;
   readonly nameY: number;
   readonly nameFontSize: number;
   readonly nameMaxWidth: number;
+  readonly statusIcon: StatusCardIconBadge | null;
   readonly tierText: StatusCardTextSlot;
   readonly statusText: StatusCardTextSlot | null;
   readonly subtitleText: StatusCardTextSlot | null;
@@ -230,6 +131,7 @@ export interface ZoneStatusCardData {
   readonly known: boolean;
   readonly rep: number;
   readonly repMax: number;
+  readonly isCurrentZone: boolean;
 }
 
 export interface ZoneStatusCardLayout {
@@ -238,450 +140,12 @@ export interface ZoneStatusCardLayout {
   readonly nameY: number;
   readonly nameFontSize: number;
   readonly nameMaxWidth: number;
+  readonly currentZonePill: StatusCardPillBadge;
+  readonly knownPill: StatusCardPillBadge;
   readonly knownText: StatusCardTextSlot | null;
   readonly metaText: StatusCardTextSlot | null;
   readonly heatRow: StatusCardPipRowLayout;
   readonly repRow: StatusCardPipRowLayout;
-}
-
-function isUsablePortraitImage(src: string | null | undefined): src is string {
-  if (typeof src !== "string") return false;
-  const trimmed = src.trim();
-  if (!trimmed || isDefaultDocumentImage(trimmed)) return false;
-  return !/\.svg(\?.*)?$/i.test(trimmed);
-}
-
-/**
- * Determine whether `actorType` uses a `6:1` Tabletop Status Card by default.
- *
- * @param actorType - Foundry Actor `type`.
- * @returns `true` for `character`, `npc`, `faction`, and `zone`.
- */
-export function supportsStatusCard(actorType: string): actorType is StatusCardActorType {
-  return (STATUS_CARD_ACTOR_TYPES as readonly string[]).includes(actorType);
-}
-
-/**
- * Resolve a custom raster portrait path for a Tabletop Status Card token, returning `null`
- * whenever both `tokenSrc` and `actorImg` are empty, default `icons/svg/*`, or `.svg` icons.
- *
- * @param tokenSrc - Canvas token texture source path.
- * @param actorImg - Base Actor portrait path.
- * @returns Usable non-SVG image path, or `null` to omit portrait display.
- */
-export function resolveStatusCardPortraitSrc(
-  tokenSrc: string | null | undefined,
-  actorImg: string | null | undefined,
-): string | null {
-  if (isUsablePortraitImage(tokenSrc)) return tokenSrc.trim();
-  if (isUsablePortraitImage(actorImg)) return actorImg.trim();
-  return null;
-}
-
-/**
- * Determine whether a `TokenDocument` has Tabletop Status Card mode enabled.
- *
- * @param tokenDoc - Foundry TokenDocument (or flag-bearing mock).
- * @returns `true` if `flags.disjunctus.statusCard === true`.
- */
-export function isTokenStatusCard(
-  tokenDoc: { readonly flags?: Record<string, unknown> } | null | undefined,
-): boolean {
-  const sysFlags = tokenDoc?.flags?.[SYSTEM_ID];
-  if (typeof sysFlags !== "object" || sysFlags === null) return false;
-  return (sysFlags as { statusCard?: unknown }).statusCard === true;
-}
-
-/**
- * Compute initial Status Card fields for newly created Actors (`prototypeToken.*`) or
- * newly dropped canvas Tokens when `flags.disjunctus.statusCard` has not yet been set.
- *
- * Respects existing explicit `statusCard: true` (preserving custom dimensions) and
- * `statusCard: false` (preserving standard `1×1` mode).
- *
- * @param actorType - Actor `type`.
- * @param existingFlags - Existing `prototypeToken.flags` or `token.flags` object.
- * @param isPrototype - `true` to prefix keys with `prototypeToken.`.
- * @returns Patch record to merge on creation, or `null` when no default override applies.
- */
-export function getDefaultStatusCardCreatePatch(
-  actorType: string,
-  existingFlags?: Record<string, unknown>,
-  isPrototype = false,
-): Record<string, unknown> | null {
-  if (!supportsStatusCard(actorType)) return null;
-  const sysFlags = existingFlags?.[SYSTEM_ID];
-  if (typeof sysFlags === "object" && sysFlags !== null && "statusCard" in sysFlags) {
-    const existing = (sysFlags as { statusCard?: unknown }).statusCard;
-    if (typeof existing === "boolean") return null;
-  }
-
-  const prefix = isPrototype ? "prototypeToken." : "";
-  return {
-    [`${prefix}flags.${SYSTEM_ID}.statusCard`]: true,
-    [`${prefix}width`]: STATUS_CARD_WIDTH,
-    [`${prefix}height`]: STATUS_CARD_HEIGHT,
-    [`${prefix}displayName`]: DISPLAY_NAME_NONE,
-  };
-}
-
-interface CardFrame {
-  readonly w: number;
-  readonly h: number;
-  readonly pad: number;
-  readonly innerH: number;
-  readonly portraitRect: StatusCardPortraitRect | null;
-  readonly rightX: number;
-  readonly rightW: number;
-  readonly topH: number;
-  readonly bottomY: number;
-  readonly bottomH: number;
-  readonly topCenterY: number;
-  readonly bottomCenterY: number;
-  readonly nameFontSize: number;
-  readonly labelFontSize: number;
-}
-
-function computeCardFrame(widthPx: number, heightPx: number, portraitSrc: string | null): CardFrame {
-  const w = Math.max(60, widthPx);
-  const h = Math.max(24, heightPx);
-  const pad = Math.max(2, h * 0.04);
-  const innerH = Math.max(18, h - pad * 2);
-
-  let portraitRect: StatusCardPortraitRect | null = null;
-  let rightX = pad;
-  if (portraitSrc !== null) {
-    const portraitSize = Math.max(16, Math.min(innerH, w * 0.22));
-    portraitRect = {
-      x: pad,
-      y: (h - portraitSize) / 2,
-      size: portraitSize,
-      radius: Math.max(2, Math.round(portraitSize * 0.06)),
-    };
-    rightX = portraitRect.x + portraitSize + Math.max(6, h * 0.14);
-  }
-  const rightW = Math.max(40, w - pad - rightX);
-
-  const topH = innerH * 0.46;
-  const rowGap = Math.max(2, innerH * 0.06);
-  const bottomY = pad + topH + rowGap;
-  const bottomH = Math.max(12, h - pad - bottomY);
-  const topCenterY = pad + topH / 2;
-  const bottomCenterY = bottomY + bottomH / 2;
-
-  return {
-    w,
-    h,
-    pad,
-    innerH,
-    portraitRect,
-    rightX,
-    rightW,
-    topH,
-    bottomY,
-    bottomH,
-    topCenterY,
-    bottomCenterY,
-    nameFontSize: Math.max(11, Math.round(topH * 0.82)),
-    labelFontSize: Math.max(8, Math.round(bottomH * 0.5)),
-  };
-}
-
-interface PipRowColors {
-  readonly filledColor: number;
-  readonly filledBorderColor: number;
-  readonly unfilledFillColor: number;
-  readonly unfilledBorderColor: number;
-  readonly unfilledGlow: boolean;
-}
-
-function buildPipRowLayout(
-  filledCount: number,
-  totalCount: number,
-  zoneX: number,
-  zoneW: number,
-  labelW: number,
-  rowCenterY: number,
-  rowH: number,
-  labelFontSize: number,
-  colors: PipRowColors,
-): StatusCardPipRowLayout {
-  const boxesStartX = zoneX + labelW;
-  const boxesAvailW = Math.max(10, zoneW - labelW);
-  const boxCount = Math.max(1, totalCount);
-  const pipH = Math.max(8, rowH * 0.84);
-  // Match the 22×38 tall vertical pip proportions from `src/styles/character.css`
-  const idealPipW = pipH * (22 / 38);
-  const gap = Math.max(2, Math.min(4.5, pipH * 0.14));
-  const pipW = Math.max(3.5, Math.min(idealPipW, (boxesAvailW - gap * (boxCount - 1)) / boxCount));
-  const pipRadius = Math.max(1.5, Math.min(3.5, pipW * 0.25));
-  const pipBorderWidth = Math.max(1.25, Math.min(2.25, pipH * 0.08));
-  const pipY = rowCenterY - pipH / 2;
-  const boxes: StatusCardBoxRect[] = Array.from({ length: boxCount }, (_, i) => ({
-    x: boxesStartX + i * (pipW + gap),
-    y: pipY,
-    width: pipW,
-    height: pipH,
-    filled: i < filledCount,
-  }));
-  return {
-    labelX: zoneX,
-    labelY: rowCenterY,
-    labelFontSize,
-    filledColor: colors.filledColor,
-    filledBorderColor: colors.filledBorderColor,
-    unfilledFillColor: colors.unfilledFillColor,
-    unfilledBorderColor: colors.unfilledBorderColor,
-    unfilledGlow: colors.unfilledGlow,
-    pipRadius,
-    pipBorderWidth,
-    boxes,
-  };
-}
-
-function joinNonEmpty(parts: ReadonlyArray<string>, sep = "  •  "): string {
-  return parts
-    .map((p) => p.trim())
-    .filter((p) => p.length > 0)
-    .join(sep);
-}
-
-/**
- * Extract pure `StatusCardData` from a `character` Actor snapshot and optional token texture path.
- * Counts only non-toughed-out active Harm entries by level (`1..4`).
- *
- * @param actor - Character actor name/image/system snapshot.
- * @param tokenTextureSrc - Token's `texture.src` path (checked before falling back to `actor.img`).
- * @returns Normalized `StatusCardData` ready for `computeStatusCardLayout`.
- */
-export function buildStatusCardSnapshot(
-  actor: {
-    readonly name?: string;
-    readonly img?: string;
-    readonly system?: {
-      readonly stress?: { readonly value?: number; readonly max?: number };
-      readonly tempted?: boolean;
-      readonly actualized?: boolean;
-      readonly trauma?: { readonly conditions?: readonly string[]; readonly max?: number };
-      readonly harm?: {
-        readonly entries?: ReadonlyArray<{ readonly level?: number; readonly toughedOut?: boolean }>;
-      };
-    };
-  },
-  tokenTextureSrc?: string | null,
-): StatusCardData {
-  const sys = actor.system ?? {};
-  const stressMax = Math.max(1, Math.trunc(Number(sys.stress?.max ?? 6) || 6));
-  const stressValue = Math.max(0, Math.min(stressMax, Math.trunc(Number(sys.stress?.value ?? 0) || 0)));
-  const traumaMax = Math.max(1, Math.trunc(Number(sys.trauma?.max ?? 4) || 4));
-  const traumaCount = Array.isArray(sys.trauma?.conditions) ? sys.trauma.conditions.length : 0;
-
-  let l1 = 0;
-  let l2 = 0;
-  let l3 = 0;
-  let l4 = 0;
-  for (const entry of sys.harm?.entries ?? []) {
-    if (entry.toughedOut === true) continue;
-    const lvl = Math.trunc(Number(entry.level ?? 0));
-    if (lvl === 1) l1 += 1;
-    else if (lvl === 2) l2 += 1;
-    else if (lvl === 3) l3 += 1;
-    else if (lvl >= 4) l4 += 1;
-  }
-
-  return {
-    name: (actor.name ?? "Character").trim() || "Character",
-    portraitSrc: resolveStatusCardPortraitSrc(tokenTextureSrc, actor.img),
-    stressValue,
-    stressMax,
-    tempted: sys.tempted === true,
-    actualized: sys.actualized === true,
-    traumaCount,
-    traumaMax,
-    harmCounts: { l1, l2, l3, l4 },
-  };
-}
-
-function buildTallyStrokes(
-  count: number,
-  startX: number,
-  topY: number,
-  strokeH: number,
-  stepX: number,
-): { readonly strokes: StatusCardTallyStroke[]; readonly nextX: number } {
-  const strokes: StatusCardTallyStroke[] = [];
-  let cursorX = startX;
-  const clamped = Math.max(0, Math.min(10, Math.trunc(count)));
-  for (let i = 0; i < clamped; i += 1) {
-    if ((i + 1) % 5 === 0 && i >= 4) {
-      // Diagonal tally strike across the preceding 4 vertical marks
-      const groupStartX = cursorX - stepX * 4;
-      strokes.push({
-        x1: groupStartX - stepX * 0.25,
-        y1: topY + strokeH * 0.88,
-        x2: cursorX - stepX * 0.65,
-        y2: topY + strokeH * 0.12,
-      });
-      cursorX += stepX * 0.6;
-    } else {
-      strokes.push({
-        x1: cursorX,
-        y1: topY + strokeH * 0.08,
-        x2: cursorX,
-        y2: topY + strokeH * 0.92,
-      });
-      cursorX += stepX;
-    }
-  }
-  return { strokes, nextX: cursorX };
-}
-
-/**
- * Compute proportional transparent-background vector geometry for rendering a compact `6:1`
- * PC Status Card inside `[0..widthPx] × [0..heightPx]`.
- *
- * @param widthPx - Token width in canvas pixels.
- * @param heightPx - Token height in canvas pixels.
- * @param data - Pure PC status snapshot.
- * @returns Precomputed layout geometry and styling coordinates.
- */
-export function computeStatusCardLayout(
-  widthPx: number,
-  heightPx: number,
-  data: StatusCardData,
-): StatusCardLayout {
-  const frame = computeCardFrame(widthPx, heightPx, data.portraitSrc);
-
-  // Top band: Name (left) + Harm (right)
-  const harmZoneX = frame.rightX + frame.rightW * 0.52;
-  const harmZoneW = Math.max(24, frame.rightX + frame.rightW - harmZoneX);
-  const nameX = frame.rightX;
-  const nameY = frame.topCenterY;
-  const nameMaxWidth = Math.max(30, harmZoneX - frame.rightX - Math.max(6, frame.h * 0.14));
-
-  const harmLabelW = frame.labelFontSize * 3.2;
-  const harmStartX = harmZoneX + harmLabelW;
-  const harmAvailW = Math.max(12, harmZoneW - harmLabelW);
-  const tallyH = Math.max(7, frame.topH * 0.62);
-  const tallyTopY = frame.topCenterY - tallyH / 2;
-  const baseStepX = Math.max(3, tallyH * 0.34);
-  const lvlLabelW = frame.labelFontSize * 1.65;
-  const baseGroupGap = Math.max(4, frame.labelFontSize * 0.55);
-
-  const harmLevels: ReadonlyArray<{
-    readonly level: 1 | 2 | 3 | 4;
-    readonly count: number;
-    readonly tallyColor: number;
-  }> = [
-    { level: 4, count: data.harmCounts.l4, tallyColor: STATUS_CARD_THEME.harmL3 },
-    { level: 3, count: data.harmCounts.l3, tallyColor: STATUS_CARD_THEME.harmL3 },
-    { level: 2, count: data.harmCounts.l2, tallyColor: STATUS_CARD_THEME.accent },
-    { level: 1, count: data.harmCounts.l1, tallyColor: STATUS_CARD_THEME.textMuted },
-  ];
-
-  const activeHarmLevels = harmLevels.filter((item) => item.count > 0);
-  let totalBaseTallyAndGapW = 0;
-  for (let idx = 0; idx < activeHarmLevels.length; idx += 1) {
-    const item = activeHarmLevels[idx]!;
-    const { nextX } = buildTallyStrokes(item.count, 0, tallyTopY, tallyH, baseStepX);
-    totalBaseTallyAndGapW += nextX + (idx < activeHarmLevels.length - 1 ? baseGroupGap : 0);
-  }
-  const labelOnlyW = activeHarmLevels.length * lvlLabelW;
-  const harmCompression =
-    labelOnlyW + totalBaseTallyAndGapW > harmAvailW && totalBaseTallyAndGapW > 0
-      ? Math.max(0.45, (harmAvailW - labelOnlyW) / totalBaseTallyAndGapW)
-      : 1;
-  const stepX = Math.max(1.8, baseStepX * harmCompression);
-  const groupGap = Math.max(2.5, baseGroupGap * harmCompression);
-
-  const groups: StatusCardHarmGroupLayout[] = [];
-  let cursorX = harmStartX;
-  for (const item of activeHarmLevels) {
-    const label = `L${item.level}`;
-    const labelX = cursorX;
-    cursorX += lvlLabelW;
-    const { strokes, nextX } = buildTallyStrokes(item.count, cursorX, tallyTopY, tallyH, stepX);
-    groups.push({
-      level: item.level,
-      label,
-      labelColor: STATUS_CARD_THEME.stress,
-      tallyColor: item.tallyColor,
-      labelX,
-      labelY: frame.topCenterY,
-      tallies: strokes,
-    });
-    cursorX = nextX + groupGap;
-  }
-
-  // Bottom band: Stress (left) + Trauma (right)
-  const sectionGap = Math.max(6, frame.rightW * 0.02);
-  const traumaX = frame.rightX + frame.rightW * 0.6;
-  const stressZoneW = Math.max(30, traumaX - frame.rightX - sectionGap);
-  const traumaZoneW = Math.max(24, frame.rightX + frame.rightW - traumaX);
-
-  const stressRow = buildPipRowLayout(
-    data.stressValue,
-    data.stressMax,
-    frame.rightX,
-    stressZoneW,
-    frame.labelFontSize * 3.8,
-    frame.bottomCenterY,
-    frame.bottomH,
-    frame.labelFontSize,
-    data.tempted
-      ? {
-          filledColor: STATUS_CARD_THEME.force,
-          filledBorderColor: STATUS_CARD_THEME.force,
-          unfilledFillColor: STATUS_CARD_THEME.bg,
-          unfilledBorderColor: STATUS_CARD_THEME.stress,
-          unfilledGlow: true,
-        }
-      : {
-          filledColor: STATUS_CARD_THEME.stress,
-          filledBorderColor: STATUS_CARD_THEME.stress,
-          unfilledFillColor: STATUS_CARD_THEME.bg,
-          unfilledBorderColor: STATUS_CARD_THEME.stress,
-          unfilledGlow: false,
-        },
-  );
-
-  const traumaTotal = Math.max(data.traumaMax, data.traumaCount);
-  const traumaRow = buildPipRowLayout(
-    data.traumaCount,
-    traumaTotal,
-    traumaX,
-    traumaZoneW,
-    frame.labelFontSize * 4.1,
-    frame.bottomCenterY,
-    frame.bottomH,
-    frame.labelFontSize,
-    {
-      filledColor: STATUS_CARD_THEME.stress,
-      filledBorderColor: STATUS_CARD_THEME.stress,
-      unfilledFillColor: STATUS_CARD_THEME.bg,
-      unfilledBorderColor: STATUS_CARD_THEME.stress,
-      unfilledGlow: false,
-    },
-  );
-
-  return {
-    nameX,
-    nameY,
-    nameFontSize: frame.nameFontSize,
-    nameMaxWidth,
-    portraitRect: frame.portraitRect,
-    stressRow,
-    traumaRow,
-    harmRow: {
-      labelX: harmZoneX,
-      labelY: frame.topCenterY,
-      labelFontSize: frame.labelFontSize,
-      isEmpty: groups.length === 0,
-      emptyX: harmStartX,
-      emptyY: frame.topCenterY,
-      groups,
-    },
-  };
 }
 
 /**
@@ -708,9 +172,6 @@ export function resolveNpcBestStanding(
   return best ?? 0;
 }
 
-/**
- * Format an NPC's faction name and optional role into a compact label, omitting empty parts.
- */
 function formatFactionDisplay(factionName: string, factionRole: string): string {
   const f = factionName.trim();
   const r = factionRole.trim();
@@ -718,12 +179,70 @@ function formatFactionDisplay(factionName: string, factionRole: string): string 
   return f || r;
 }
 
+function resolveNpcServiceStates(
+  npcRef: { readonly id: string; readonly uuid: string },
+  world: StatusCardWorldSnapshot,
+): { readonly merchantActive: boolean; readonly tutorActive: boolean; readonly vicePurveyorActive: boolean } {
+  const worldZones = world.zones ?? [];
+  const activeZonesForCrews = world.crews.map((c) => ({
+    activeZoneUuid: (c.activeZoneUuid ?? "").trim(),
+    zones: (c.zones ?? [])
+      .map((zUuid) => worldZones.find((z) => matchesActorRef(zUuid, z)))
+      .filter((z): z is NonNullable<typeof z> => z !== undefined),
+  }));
+
+  const isUnlockedInZoneRole = (role: "merchants" | "tutors"): boolean => {
+    for (const entry of activeZonesForCrews) {
+      const targetZones = entry.activeZoneUuid
+        ? entry.zones.filter((z) => matchesActorRef(entry.activeZoneUuid, z))
+        : entry.zones;
+      for (const zone of targetZones) {
+        if ((zone[role] ?? []).some((u) => u.unlocked && matchesActorRef(u.actorUuid, npcRef))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const supplyZoneSnapshots = worldZones.map((z) => ({
+    uuid: z.uuid,
+    id: z.id,
+    name: z.name,
+    pointOfContactUuid: z.pointOfContactUuid ?? "",
+    npcs: z.npcs ?? [],
+    tutors: z.tutors ?? [],
+    merchants: z.merchants ?? [],
+    medics: z.medics ?? [],
+  }));
+  const primaryActiveZoneUuid = (world.crews[0]?.activeZoneUuid ?? "").trim();
+  const inUsableSupplyClock = (world.supplyClocks ?? []).some((clk) => {
+    const attached = (clk.supplyNpcs ?? []).some((u) => matchesActorRef(u, npcRef));
+    if (!attached) return false;
+    return isSupplyNpcUsableInActiveZone(
+      { id: npcRef.id, uuid: npcRef.uuid },
+      primaryActiveZoneUuid,
+      supplyZoneSnapshots,
+    ).usable;
+  });
+
+  const vicePurveyorActive = world.characters.some((pc) =>
+    (pc.vicePurveyors ?? []).some((vpUuid) => matchesActorRef(vpUuid, npcRef)),
+  );
+
+  return {
+    merchantActive: isUnlockedInZoneRole("merchants") || inUsableSupplyClock,
+    tutorActive: isUnlockedInZoneRole("tutors") || inUsableSupplyClock,
+    vicePurveyorActive,
+  };
+}
+
 /**
  * Extract pure `NpcStatusCardData` from an `npc` Actor snapshot, world context, and token texture.
  *
  * @param actor - NPC actor name/image/system snapshot.
- * @param world - Snapshot of world Characters, Crews, and Factions.
- * @param tokenTextureSrc - Token's `texture.src` path (checked before `actor.img`).
+ * @param world - Snapshot of world Characters, Crews, Factions, Zones, and Supply Clocks.
+ * @param tokenTextureSrc - Token's `texture.src` path.
  * @returns Normalized `NpcStatusCardData`.
  */
 export function buildNpcStatusCardSnapshot(
@@ -738,6 +257,10 @@ export function buildNpcStatusCardSnapshot(
       readonly factionName?: string;
       readonly factionUuid?: string;
       readonly factionRole?: string;
+      readonly isContact?: boolean;
+      readonly isMerchant?: boolean;
+      readonly isTutor?: boolean;
+      readonly isVicePurveyor?: boolean;
       readonly isCohort?: boolean;
       readonly cohortHarm?: number;
       readonly cohortArmor?: boolean;
@@ -756,21 +279,31 @@ export function buildNpcStatusCardSnapshot(
     ...world.characters.map((c) => c.contacts ?? []),
     ...world.crews.map((c) => c.contacts ?? []),
   ];
-  const standing =
-    actor.id || actor.uuid
-      ? resolveNpcBestStanding({ id: actor.id ?? "", uuid: actor.uuid ?? "" }, contactLists)
-      : 0;
+  const npcRef = { id: actor.id ?? "", uuid: actor.uuid ?? "" };
+  const isContact = sys.isContact !== false;
+  const standing = isContact && (actor.id || actor.uuid) ? resolveNpcBestStanding(npcRef, contactLists) : 0;
   const harmRaw = Number(sys.cohortHarm ?? 0);
   const cohortHarm = Number.isFinite(harmRaw) ? Math.max(0, Math.min(2, Math.trunc(harmRaw))) : 0;
+  const serviceStates =
+    actor.id || actor.uuid
+      ? resolveNpcServiceStates(npcRef, world)
+      : { merchantActive: false, tutorActive: false, vicePurveyorActive: false };
 
   return {
     name: (actor.name ?? "NPC").trim() || "NPC",
     portraitSrc: resolveStatusCardPortraitSrc(tokenTextureSrc, actor.img),
+    isContact,
     standing,
     factionName,
     factionRole: (sys.factionRole ?? "").trim(),
     species: (sys.species ?? "").trim(),
     slug: (sys.slug ?? "").trim(),
+    isMerchant: sys.isMerchant === true,
+    merchantActive: serviceStates.merchantActive,
+    isTutor: sys.isTutor === true,
+    tutorActive: serviceStates.tutorActive,
+    isVicePurveyor: sys.isVicePurveyor === true,
+    vicePurveyorActive: serviceStates.vicePurveyorActive,
     isCohort: sys.isCohort === true,
     cohortHarm,
     cohortArmor: sys.cohortArmor === true,
@@ -778,14 +311,14 @@ export function buildNpcStatusCardSnapshot(
 }
 
 /**
- * Compute transparent `6:1` layout geometry for an NPC Status Card.
- * Seamlessly omits missing faction, role, species, slug, neutral standing indicators,
- * SVG portraits, and non-cohort Harm/Armor tracks.
+ * Compute proportional `5:1` layout geometry for an NPC Status Card.
+ * Includes optional standing triangle, Merchant/Tutor/Vice Purveyor service badges
+ * (active color when unlocked/usable), Faction (Role), Species/Slug, and Cohort 2-box Harm + Armor.
  *
  * @param widthPx - Token width in canvas pixels.
  * @param heightPx - Token height in canvas pixels.
  * @param data - Pure NPC status snapshot.
- * @returns Precomputed NPC card layout.
+ * @returns Precomputed `NpcStatusCardLayout`.
  */
 export function computeNpcStatusCardLayout(
   widthPx: number,
@@ -801,11 +334,11 @@ export function computeNpcStatusCardLayout(
   const hasSubtitle = subtitle.length > 0;
   const topCenterY = hasSubtitle ? frame.topCenterY : frame.h / 2;
   const rightEdge = frame.rightX + frame.rightW;
-  const gap = Math.max(6, frame.h * 0.14);
+  const gap = Math.max(5, frame.h * 0.1);
 
   let standingTriangle: StatusCardTriangleIndicator | null = null;
   let nameX = frame.rightX;
-  if (data.standing !== 0) {
+  if (data.isContact && data.standing !== 0) {
     const triSize = Math.max(7, Math.round(frame.nameFontSize * 0.54));
     const halfW = triSize * 0.56;
     const halfH = triSize * 0.48;
@@ -821,7 +354,7 @@ export function computeNpcStatusCardLayout(
             color: STATUS_CARD_THEME.stress,
             points: [cx - halfW, cy - halfH, cx + halfW, cy - halfH, cx, cy + halfH],
           };
-    nameX = frame.rightX + halfW * 2 + Math.max(5, frame.h * 0.09);
+    nameX = frame.rightX + halfW * 2 + Math.max(4, frame.h * 0.08);
   }
 
   let cohortHarmRow: StatusCardPipRowLayout | null = null;
@@ -833,7 +366,7 @@ export function computeNpcStatusCardLayout(
     const pipH = Math.max(8, frame.topH * 0.8);
     const cohortZoneX = frame.rightX + frame.rightW * 0.54;
     const harmZoneW = frame.rightW * 0.25;
-    const armorX = cohortZoneX + harmZoneW + Math.max(6, frame.rightW * 0.02);
+    const armorX = cohortZoneX + harmZoneW + Math.max(5, frame.rightW * 0.02);
     const armorZoneW = Math.max(24, rightEdge - armorX);
 
     cohortHarmRow = buildPipRowLayout(
@@ -841,7 +374,7 @@ export function computeNpcStatusCardLayout(
       2,
       cohortZoneX,
       harmZoneW,
-      frame.labelFontSize * 3.1,
+      frame.labelFontSize * 3.7,
       topCenterY,
       pipH,
       frame.labelFontSize,
@@ -858,7 +391,7 @@ export function computeNpcStatusCardLayout(
       1,
       armorX,
       armorZoneW,
-      frame.labelFontSize * 3.6,
+      frame.labelFontSize * 4.3,
       topCenterY,
       pipH,
       frame.labelFontSize,
@@ -872,7 +405,7 @@ export function computeNpcStatusCardLayout(
     );
     rightReservedX = cohortZoneX - gap;
   } else if (factionDisplay.length > 0) {
-    const maxW = frame.rightW * 0.46;
+    const maxW = frame.rightW * 0.42;
     topRightText = {
       text: factionDisplay,
       x: rightEdge,
@@ -885,6 +418,55 @@ export function computeNpcStatusCardLayout(
       role: "label",
     };
     rightReservedX = rightEdge - maxW - gap;
+  }
+
+  // Place NPC service badges just left of rightReservedX
+  const iconSpecs: Array<{
+    readonly kind: StatusCardIconBadge["kind"];
+    readonly color: number;
+    readonly active: boolean;
+  }> = [];
+  if (data.isMerchant) {
+    iconSpecs.push({
+      kind: "merchant",
+      color: data.merchantActive ? STATUS_CARD_THEME.accent : STATUS_CARD_THEME.inactiveIcon,
+      active: data.merchantActive,
+    });
+  }
+  if (data.isTutor) {
+    iconSpecs.push({
+      kind: "tutor",
+      color: data.tutorActive ? STATUS_CARD_THEME.downtimeBlue : STATUS_CARD_THEME.inactiveIcon,
+      active: data.tutorActive,
+    });
+  }
+  if (data.isVicePurveyor) {
+    iconSpecs.push({
+      kind: "vicePurveyor",
+      color: data.vicePurveyorActive ? STATUS_CARD_THEME.force : STATUS_CARD_THEME.inactiveIcon,
+      active: data.vicePurveyorActive,
+    });
+  }
+
+  const serviceIcons: StatusCardIconBadge[] = [];
+  if (iconSpecs.length > 0) {
+    const iconSize = Math.max(11, Math.round(frame.topH * 0.56));
+    const iconGap = Math.max(4, Math.round(iconSize * 0.32));
+    let cursorX = rightReservedX;
+    for (let i = iconSpecs.length - 1; i >= 0; i -= 1) {
+      const spec = iconSpecs[i]!;
+      cursorX -= iconSize;
+      serviceIcons.unshift({
+        kind: spec.kind,
+        x: cursorX + iconSize / 2,
+        y: topCenterY,
+        size: iconSize,
+        color: spec.color,
+        active: spec.active,
+      });
+      cursorX -= iconGap;
+    }
+    rightReservedX = cursorX;
   }
 
   const nameMaxWidth = Math.max(30, rightReservedX - nameX);
@@ -909,10 +491,166 @@ export function computeNpcStatusCardLayout(
     nameY: topCenterY,
     nameFontSize: frame.nameFontSize,
     nameMaxWidth,
+    serviceIcons,
     topRightText,
     subtitleText,
     cohortHarmRow,
     cohortArmorRow,
+  };
+}
+
+/**
+ * Extract pure `CrewStatusCardData` from a `crew` Actor snapshot and world Zones.
+ *
+ * @param actor - Crew Actor snapshot.
+ * @param world - Snapshot containing `zones`.
+ * @param tokenTextureSrc - Token's `texture.src` path.
+ * @returns Normalized `CrewStatusCardData`.
+ */
+export function buildCrewStatusCardSnapshot(
+  actor: {
+    readonly name?: string;
+    readonly img?: string;
+    readonly system?: {
+      readonly tier?: number;
+      readonly reputation?: string;
+      readonly infamyModifier?: number;
+      readonly coin?: number;
+      readonly activeZoneUuid?: string;
+      readonly zones?: readonly string[];
+      readonly levelUp?: { readonly level?: number };
+    };
+  },
+  world: StatusCardWorldSnapshot,
+  tokenTextureSrc?: string | null,
+): CrewStatusCardData {
+  const sys = actor.system ?? {};
+  const tierRaw = Number(sys.tier ?? 0);
+  const tier = Number.isFinite(tierRaw) ? Math.max(0, Math.min(5, Math.trunc(tierRaw))) : 0;
+  const worldZones = world.zones ?? [];
+  const linkedZoneRefs = Array.isArray(sys.zones) ? sys.zones : [];
+  let knownCount = 0;
+  for (const zUuid of linkedZoneRefs) {
+    const zDoc = worldZones.find((z) => matchesActorRef(zUuid, z));
+    if (zDoc?.known) knownCount += 1;
+  }
+  const infamyModifier = Number(sys.infamyModifier ?? 0) || 0;
+  const infamy = computeCrewInfamy(knownCount, infamyModifier);
+
+  const activeZoneUuid = (sys.activeZoneUuid ?? "").trim();
+  const activeZoneDoc = activeZoneUuid
+    ? worldZones.find((z) => matchesActorRef(activeZoneUuid, z))
+    : undefined;
+
+  return {
+    name: (actor.name ?? "Crew").trim() || "Crew",
+    portraitSrc: resolveStatusCardPortraitSrc(tokenTextureSrc, actor.img),
+    tier,
+    infamy,
+    infamyMax: CREW_MAX_INFAMY,
+    coin: Math.max(0, Math.trunc(Number(sys.coin ?? 0) || 0)),
+    level: Math.max(1, Math.trunc(Number(sys.levelUp?.level ?? 1) || 1)),
+    reputation: (sys.reputation ?? "").trim(),
+    activeZoneName: (activeZoneDoc?.name ?? "").trim(),
+  };
+}
+
+/**
+ * Compute proportional `4:1` layout geometry for a Crew Status Card (`320×80px` at 80px grid).
+ *
+ * @param widthPx - Token width in canvas pixels.
+ * @param heightPx - Token height in canvas pixels.
+ * @param data - Pure Crew status snapshot.
+ * @returns Precomputed `CrewStatusCardLayout`.
+ */
+export function computeCrewStatusCardLayout(
+  widthPx: number,
+  heightPx: number,
+  data: CrewStatusCardData,
+): CrewStatusCardLayout {
+  const frame = computeCardFrame(widthPx, heightPx, data.portraitSrc);
+  const rightEdge = frame.rightX + frame.rightW;
+  const metaFont = Math.max(8, Math.round(frame.labelFontSize * 0.98));
+  const gap = Math.max(5, frame.h * 0.09);
+
+  const tierMaxW = metaFont * 4.4;
+  const tierText: StatusCardTextSlot = {
+    text: `TIER ${toRomanNumeral(data.tier)}`,
+    x: rightEdge,
+    y: frame.topCenterY,
+    fontSize: metaFont,
+    maxWidth: tierMaxW,
+    color: STATUS_CARD_THEME.textMuted,
+    align: "right",
+    bold: true,
+    role: "label",
+  };
+  let nameRightLimit = rightEdge - tierMaxW - gap;
+
+  let activeZoneText: StatusCardTextSlot | null = null;
+  if (data.activeZoneName.length > 0) {
+    const zoneMaxW = Math.min(frame.rightW * 0.36, metaFont * 8);
+    activeZoneText = {
+      text: data.activeZoneName,
+      x: nameRightLimit,
+      y: frame.topCenterY,
+      fontSize: Math.max(8, Math.round(metaFont * 0.92)),
+      maxWidth: zoneMaxW,
+      color: STATUS_CARD_THEME.good,
+      align: "right",
+      bold: true,
+      role: "label",
+    };
+    nameRightLimit -= zoneMaxW + gap;
+  }
+
+  const nameMaxWidth = Math.max(30, nameRightLimit - frame.rightX);
+
+  const infamyZoneW = Math.round(frame.rightW * 0.56);
+  const infamyRow = buildPipRowLayout(
+    data.infamy,
+    data.infamyMax,
+    frame.rightX,
+    infamyZoneW,
+    frame.labelFontSize * 4.9,
+    frame.bottomCenterY,
+    frame.bottomH,
+    frame.labelFontSize,
+    {
+      filledColor: STATUS_CARD_THEME.stress,
+      filledBorderColor: STATUS_CARD_THEME.stress,
+      unfilledFillColor: STATUS_CARD_THEME.bg,
+      unfilledBorderColor: STATUS_CARD_THEME.accent,
+      unfilledGlow: false,
+    },
+  );
+
+  const metaParts: string[] = [`LVL ${data.level}`, `COIN ${data.coin}`];
+  const metaStr = joinNonEmpty(metaParts);
+  const metaX = frame.rightX + infamyZoneW + gap;
+  const metaMaxW = Math.max(24, rightEdge - metaX);
+  const metaText: StatusCardTextSlot = {
+    text: metaStr,
+    x: rightEdge,
+    y: frame.bottomCenterY,
+    fontSize: Math.max(8, Math.round(frame.labelFontSize * 0.92)),
+    maxWidth: metaMaxW,
+    color: STATUS_CARD_THEME.textMuted,
+    align: "right",
+    bold: true,
+    role: "label",
+  };
+
+  return {
+    portraitRect: frame.portraitRect,
+    nameX: frame.rightX,
+    nameY: frame.topCenterY,
+    nameFontSize: frame.nameFontSize,
+    nameMaxWidth,
+    tierText,
+    activeZoneText,
+    infamyRow,
+    metaText,
   };
 }
 
@@ -971,8 +709,7 @@ export function buildFactionStatusCardSnapshot(
   const sys = actor.system ?? {};
   const tierRaw = Number(sys.tier ?? 1);
   const tier = Number.isFinite(tierRaw) ? Math.max(1, Math.min(5, Math.trunc(tierRaw))) : 1;
-  const category = normalizeFactionCategory(sys.category);
-  const categoryLabel = category === "other" ? "" : FACTION_CATEGORY_LABELS[category];
+  const categoryLabel = resolveCategoryLabel(sys.category);
   const parentUuid = (sys.parentUuid ?? "").trim();
   const parentDoc = parentUuid
     ? world.factions.find((f) => matchesActorRef(parentUuid, f))
@@ -991,6 +728,7 @@ export function buildFactionStatusCardSnapshot(
     portraitSrc: resolveStatusCardPortraitSrc(tokenTextureSrc, actor.img),
     tier,
     categoryLabel,
+    parentUuid,
     parentName: (parentDoc?.name ?? "").trim(),
     slug: (sys.slug ?? "").trim(),
     crewStatus,
@@ -998,28 +736,48 @@ export function buildFactionStatusCardSnapshot(
 }
 
 /**
- * Compute transparent `6:1` layout geometry for a Faction Status Card.
+ * Compute proportional `4:1` layout geometry for a Faction Status Card (`320×80px` at 80px grid).
+ * Uses Roman numeral Tiers, Ally flag (`crewStatus >= 3`), At War crossed sabers (`crewStatus <= -3`),
+ * and an indented tree connector + smaller title when rendered in `"subfaction"` mode.
  *
  * @param widthPx - Token width in canvas pixels.
  * @param heightPx - Token height in canvas pixels.
  * @param data - Pure Faction status snapshot.
- * @returns Precomputed Faction card layout.
+ * @param mode - `"default"` or `"subfaction"`.
+ * @returns Precomputed `FactionStatusCardLayout`.
  */
 export function computeFactionStatusCardLayout(
   widthPx: number,
   heightPx: number,
   data: FactionStatusCardData,
+  mode: FactionCardMode = "default",
 ): FactionStatusCardLayout {
-  const frame = computeCardFrame(widthPx, heightPx, data.portraitSrc);
+  const isSubfaction = mode === "subfaction" && data.parentUuid.length > 0;
+  const leftIndent = isSubfaction ? Math.max(14, Math.round(widthPx * 0.08)) : 0;
+  const frame = computeCardFrame(widthPx, heightPx, data.portraitSrc, leftIndent);
   const subtitle = joinNonEmpty([data.categoryLabel, data.parentName, data.slug]);
   const hasSubtitle = subtitle.length > 0;
   const topCenterY = hasSubtitle ? frame.topCenterY : frame.h / 2;
   const rightEdge = frame.rightX + frame.rightW;
-  const metaFontSize = Math.max(9, Math.round(frame.labelFontSize * 1.1));
-  const gap = Math.max(6, frame.h * 0.14);
+  const metaFontSize = Math.max(8, Math.round(frame.labelFontSize * 1.02));
+  const gap = Math.max(5, frame.h * 0.1);
+
+  let statusIcon: StatusCardIconBadge | null = null;
+  let rightCursorX = rightEdge;
+  if (data.crewStatus !== null && (data.crewStatus >= 3 || data.crewStatus <= -3)) {
+    const iconSize = Math.max(11, Math.round(frame.topH * 0.56));
+    statusIcon = {
+      kind: data.crewStatus >= 3 ? "allyFlag" : "atWar",
+      x: rightEdge - iconSize / 2,
+      y: topCenterY,
+      size: iconSize,
+      color: data.crewStatus >= 3 ? STATUS_CARD_THEME.good : STATUS_CARD_THEME.stress,
+      active: true,
+    };
+    rightCursorX -= iconSize + gap;
+  }
 
   let statusText: StatusCardTextSlot | null = null;
-  let tierAnchorX = rightEdge;
   if (data.crewStatus !== null && data.crewStatus !== 0) {
     const formatted = data.crewStatus > 0 ? `+${data.crewStatus}` : `${data.crewStatus}`;
     const statusColor =
@@ -1031,7 +789,7 @@ export function computeFactionStatusCardLayout(
     const statusMaxW = metaFontSize * 2.4;
     statusText = {
       text: formatted,
-      x: rightEdge,
+      x: rightCursorX,
       y: topCenterY,
       fontSize: metaFontSize,
       maxWidth: statusMaxW,
@@ -1040,13 +798,13 @@ export function computeFactionStatusCardLayout(
       bold: true,
       role: "label",
     };
-    tierAnchorX = rightEdge - statusMaxW - Math.max(6, frame.rightW * 0.02);
+    rightCursorX -= statusMaxW + Math.max(5, frame.rightW * 0.02);
   }
 
-  const tierMaxW = metaFontSize * 4.2;
+  const tierMaxW = metaFontSize * 4.5;
   const tierText: StatusCardTextSlot = {
-    text: `TIER ${data.tier}`,
-    x: tierAnchorX,
+    text: `TIER ${toRomanNumeral(data.tier)}`,
+    x: rightCursorX,
     y: topCenterY,
     fontSize: metaFontSize,
     maxWidth: tierMaxW,
@@ -1056,7 +814,10 @@ export function computeFactionStatusCardLayout(
     role: "label",
   };
 
-  const nameMaxWidth = Math.max(30, tierAnchorX - tierMaxW - gap - frame.rightX);
+  const nameFontSize = isSubfaction
+    ? Math.max(10, Math.round(frame.nameFontSize * 0.84))
+    : frame.nameFontSize;
+  const nameMaxWidth = Math.max(28, rightCursorX - tierMaxW - gap - frame.rightX);
   const subtitleText: StatusCardTextSlot | null = hasSubtitle
     ? {
         text: subtitle,
@@ -1071,12 +832,25 @@ export function computeFactionStatusCardLayout(
       }
     : null;
 
+  const treeConnector = isSubfaction
+    ? {
+        x1: Math.round(leftIndent * 0.42),
+        y1: Math.round(frame.h * 0.14),
+        cornerX: Math.round(leftIndent * 0.42),
+        cornerY: Math.round(topCenterY),
+        x2: Math.round(leftIndent * 0.88),
+      }
+    : null;
+
   return {
     portraitRect: frame.portraitRect,
+    isSubfaction,
+    treeConnector,
     nameX: frame.rightX,
     nameY: topCenterY,
-    nameFontSize: frame.nameFontSize,
+    nameFontSize,
     nameMaxWidth,
+    statusIcon,
     tierText,
     statusText,
     subtitleText,
@@ -1084,14 +858,18 @@ export function computeFactionStatusCardLayout(
 }
 
 /**
- * Extract pure `ZoneStatusCardData` from a `zone` Actor snapshot and optional token texture.
+ * Extract pure `ZoneStatusCardData` from a `zone` Actor snapshot, optional token texture,
+ * and optional world snapshot (to detect whether this Zone is the linked Crew's `activeZoneUuid`).
  *
  * @param actor - Zone actor snapshot.
  * @param tokenTextureSrc - Token's `texture.src` path.
+ * @param world - Optional world snapshot containing Crews.
  * @returns Normalized `ZoneStatusCardData`.
  */
 export function buildZoneStatusCardSnapshot(
   actor: {
+    readonly id?: string;
+    readonly uuid?: string;
     readonly name?: string;
     readonly img?: string;
     readonly system?: {
@@ -1103,12 +881,21 @@ export function buildZoneStatusCardSnapshot(
     };
   },
   tokenTextureSrc?: string | null,
+  world?: StatusCardWorldSnapshot,
 ): ZoneStatusCardData {
   const sys = actor.system ?? {};
   const heatRaw = Number(sys.heat ?? 0);
   const repRaw = Number(sys.rep ?? 0);
   const heat = Number.isFinite(heatRaw) ? Math.max(0, Math.min(ZONE_MAX_HEAT, Math.trunc(heatRaw))) : 0;
   const rep = Number.isFinite(repRaw) ? Math.max(0, Math.min(ZONE_MAX_REP, Math.trunc(repRaw))) : 0;
+
+  const zoneRef = { id: actor.id ?? "", uuid: actor.uuid ?? "" };
+  const isCurrentZone =
+    Boolean(world && (zoneRef.id || zoneRef.uuid)) &&
+    (world?.crews ?? []).some((c) => {
+      const az = (c.activeZoneUuid ?? "").trim();
+      return Boolean(az && matchesActorRef(az, zoneRef));
+    });
 
   return {
     name: (actor.name ?? "Zone").trim() || "Zone",
@@ -1120,17 +907,19 @@ export function buildZoneStatusCardSnapshot(
     known: sys.known === true,
     rep,
     repMax: ZONE_MAX_REP,
+    isCurrentZone,
   };
 }
 
 /**
- * Compute transparent `6:1` layout geometry for a Zone Status Card
- * (`Name + KNOWN / Location • Slug` on top; `HEAT` + `REP` pip tracks side-by-side on bottom).
+ * Compute proportional `5:1` layout geometry for a Zone Status Card (`400×80px` at 80px grid):
+ * - Top row: Name + Location/Slug + reserved Known & Current Zone pill slots.
+ * - Bottom row: `HEAT` (`0..8`) & `REP` (`0..6`) interactive pip rows.
  *
  * @param widthPx - Token width in canvas pixels.
  * @param heightPx - Token height in canvas pixels.
  * @param data - Pure Zone status snapshot.
- * @returns Precomputed Zone card layout.
+ * @returns Precomputed `ZoneStatusCardLayout`.
  */
 export function computeZoneStatusCardLayout(
   widthPx: number,
@@ -1140,31 +929,66 @@ export function computeZoneStatusCardLayout(
   const frame = computeCardFrame(widthPx, heightPx, data.portraitSrc);
   const rightEdge = frame.rightX + frame.rightW;
   const metaFontSize = Math.max(8, frame.labelFontSize);
-  const gap = Math.max(6, frame.h * 0.14);
+  const gap = Math.max(5, frame.h * 0.09);
 
-  let knownText: StatusCardTextSlot | null = null;
-  let metaRightX = rightEdge;
-  if (data.known) {
-    const knownW = metaFontSize * 4.3;
-    knownText = {
-      text: "KNOWN",
-      x: rightEdge,
-      y: frame.topCenterY,
-      fontSize: metaFontSize,
-      maxWidth: knownW,
-      color: STATUS_CARD_THEME.accent,
-      align: "right",
-      bold: true,
-      role: "label",
-    };
-    metaRightX = rightEdge - knownW - Math.max(6, frame.rightW * 0.02);
-  }
+  // Reserve Known pill on far right, Current Zone pill immediately left of it
+  const pillH = Math.max(12, Math.round(frame.topH * 0.58));
+  const pillFont = Math.max(7, Math.round(frame.topH * 0.34));
+  const knownW = Math.max(36, Math.round(pillFont * 4.4));
+  const knownPill: StatusCardPillBadge = {
+    rect: {
+      x: rightEdge - knownW,
+      y: frame.topCenterY - pillH / 2,
+      width: knownW,
+      height: pillH,
+    },
+    text: "KNOWN",
+    fontSize: pillFont,
+    active: data.known,
+    fillColor: data.known ? STATUS_CARD_THEME.accent : STATUS_CARD_THEME.pillBg,
+    borderColor: data.known ? STATUS_CARD_THEME.accent : STATUS_CARD_THEME.border,
+    textColor: data.known ? STATUS_CARD_THEME.barBg : STATUS_CARD_THEME.textMuted,
+    glow: data.known,
+  };
 
+  const currentW = Math.max(44, Math.round(pillFont * 5.2));
+  const currentRightX = knownPill.rect.x - gap;
+  const currentZonePill: StatusCardPillBadge = {
+    rect: {
+      x: currentRightX - currentW,
+      y: frame.topCenterY - pillH / 2,
+      width: currentW,
+      height: pillH,
+    },
+    text: "CURRENT",
+    fontSize: pillFont,
+    active: data.isCurrentZone,
+    fillColor: data.isCurrentZone ? STATUS_CARD_THEME.good : STATUS_CARD_THEME.pillBg,
+    borderColor: data.isCurrentZone ? STATUS_CARD_THEME.good : STATUS_CARD_THEME.border,
+    textColor: data.isCurrentZone ? STATUS_CARD_THEME.barBg : STATUS_CARD_THEME.textMuted,
+    glow: data.isCurrentZone,
+  };
+
+  const knownText: StatusCardTextSlot | null = data.known
+    ? {
+        text: "KNOWN",
+        x: rightEdge,
+        y: frame.topCenterY,
+        fontSize: metaFontSize,
+        maxWidth: knownW,
+        color: STATUS_CARD_THEME.accent,
+        align: "right",
+        bold: true,
+        role: "label",
+      }
+    : null;
+
+  const metaRightX = currentZonePill.rect.x - gap;
   const metaStr = joinNonEmpty([data.location, data.slug]);
   let metaText: StatusCardTextSlot | null = null;
   let rightReservedX = metaRightX;
   if (metaStr.length > 0) {
-    const metaMaxW = Math.min(frame.rightW * 0.36, Math.max(24, metaRightX - frame.rightX - frame.rightW * 0.42));
+    const metaMaxW = Math.min(frame.rightW * 0.3, Math.max(20, metaRightX - frame.rightX - frame.rightW * 0.35));
     metaText = {
       text: metaStr,
       x: metaRightX,
@@ -1179,12 +1003,8 @@ export function computeZoneStatusCardLayout(
     rightReservedX = metaRightX - metaMaxW;
   }
 
-  const nameMaxWidth = Math.max(
-    30,
-    (knownText || metaText ? rightReservedX - gap : rightEdge) - frame.rightX,
-  );
+  const nameMaxWidth = Math.max(28, rightReservedX - gap - frame.rightX);
 
-  // Bottom band: HEAT (0..8) on left, REP (0..6) on right
   const sectionGap = Math.max(6, frame.rightW * 0.02);
   const repX = frame.rightX + frame.rightW * 0.56;
   const heatZoneW = Math.max(30, repX - frame.rightX - sectionGap);
@@ -1196,7 +1016,7 @@ export function computeZoneStatusCardLayout(
     data.heatMax,
     frame.rightX,
     heatZoneW,
-    frame.labelFontSize * 3.1,
+    frame.labelFontSize * 3.6,
     frame.bottomCenterY,
     frame.bottomH,
     frame.labelFontSize,
@@ -1214,7 +1034,7 @@ export function computeZoneStatusCardLayout(
     data.repMax,
     repX,
     repZoneW,
-    frame.labelFontSize * 2.6,
+    frame.labelFontSize * 2.9,
     frame.bottomCenterY,
     frame.bottomH,
     frame.labelFontSize,
@@ -1233,6 +1053,8 @@ export function computeZoneStatusCardLayout(
     nameY: frame.topCenterY,
     nameFontSize: frame.nameFontSize,
     nameMaxWidth,
+    currentZonePill,
+    knownPill,
     knownText,
     metaText,
     heatRow,

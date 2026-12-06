@@ -290,9 +290,12 @@ declare namespace foundry {
         document?: TokenDocument;
         mesh?: { renderable?: boolean; alpha?: number } | null;
         ruler?: { visible?: boolean; renderable?: boolean } | null;
+        x?: number;
+        y?: number;
         w?: number;
         h?: number;
         destroyed?: boolean;
+        toGlobal?(pt: { readonly x: number; readonly y: number }): { readonly x: number; readonly y: number };
         addChildAt?<T>(child: T, index: number): T;
         addChild?<T>(child: T): T;
         _draw?(options?: Record<string, unknown>): Promise<void>;
@@ -472,6 +475,7 @@ declare const CONFIG: {
 
 interface UserDocument {
   id: string;
+  name?: string;
   isGM: boolean;
   isActiveGM?: boolean;
   active?: boolean;
@@ -588,6 +592,7 @@ interface PixiTextInstance extends PixiDisplayObject {
   x: number;
   y: number;
   width: number;
+  height?: number;
   anchor: { set(x: number, y?: number): void };
   scale: { set(x: number, y?: number): void };
 }
@@ -612,12 +617,22 @@ declare const PreciseText:
 
 declare const canvas:
   | {
+      app?: { view?: HTMLElement | null; canvas?: HTMLElement | null };
       grid?: { size?: number };
+      hud?: {
+        token?: {
+          rendered?: boolean;
+          object?: { document?: TokenDocument; actor?: Actor | null };
+          render(force?: boolean): void;
+        };
+      };
       tokens?: {
         controlled?: Array<{ actor?: Actor | null; document?: TokenDocument }>;
         placeables?: Array<{
           actor?: Actor | null;
           document?: TokenDocument;
+          w?: number;
+          h?: number;
           refreshClockGraphic?: () => void;
           refreshStatusCardGraphic?: () => void;
           refreshVisualOverlay?: () => void;

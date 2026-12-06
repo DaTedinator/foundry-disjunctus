@@ -787,4 +787,10 @@
       }
     }
   }
+
+  .dialog-buttons .default-action-btn {
+    border-color: var(--dj-accent);
+    background: var(--dj-accent-soft);
+    font-weight: 700;
+  }
 }

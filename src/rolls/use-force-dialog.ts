@@ -1,4 +1,6 @@
 import type { DisjunctusActor } from "../documents/actor.js";
+import { sendUseForceDialogToOwner } from "../documents/gm-queries.js";
+import type { UseForceDialogConfig } from "../logic/rolls.js";
 import { getCharacterSystem } from "../types/system.js";
 import { buildActorRollStatOptions, executeAndPostPushRoll } from "./roll-dialog.js";
 
@@ -22,6 +24,7 @@ export class UseTheForceDialog extends HandlebarsApplicationMixin(ApplicationV2)
     window: { title: "Use the Force", resizable: true },
     actions: {
       switchTab: UseTheForceDialog.prototype._onSwitchTab,
+      sendToPlayer: UseTheForceDialog.prototype._onSendToPlayer,
       executePush: UseTheForceDialog.prototype._onExecutePush,
       spendEdge: UseTheForceDialog.prototype._onSpendEdge,
       cancel: UseTheForceDialog.prototype._onCancel,
@@ -34,10 +37,22 @@ export class UseTheForceDialog extends HandlebarsApplicationMixin(ApplicationV2)
     },
   };
 
-  constructor(actor: DisjunctusActor, initialTab: UseForceTab = "push") {
+  constructor(
+    actor: DisjunctusActor,
+    initialTab: UseForceTab = "push",
+    initialConfig?: Partial<UseForceDialogConfig>,
+  ) {
     super({});
     this.#actor = actor;
-    this.#activeTab = initialTab;
+    this.#activeTab = initialConfig?.tab ?? initialTab;
+    if (initialConfig) {
+      if (typeof initialConfig.selectedStat === "string" && initialConfig.selectedStat.trim()) {
+        this.#selectedStat = initialConfig.selectedStat.trim();
+      }
+      if (typeof initialConfig.extraDice === "number") {
+        this.#extraDice = initialConfig.extraDice;
+      }
+    }
   }
 
   override async _prepareContext(_options: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -54,6 +69,7 @@ export class UseTheForceDialog extends HandlebarsApplicationMixin(ApplicationV2)
     });
 
     return {
+      isGM: game.user?.isGM === true,
       isPush: this.#activeTab === "push",
       isEdge: this.#activeTab === "edge",
       attributeOptions: statOptions
@@ -81,6 +97,31 @@ export class UseTheForceDialog extends HandlebarsApplicationMixin(ApplicationV2)
 
     const extraSelect = form.querySelector<HTMLSelectElement>('select[name="extraDice"]');
     if (extraSelect) this.#extraDice = Number(extraSelect.value);
+  }
+
+  override _onRender(_context: Record<string, unknown>, _options: Record<string, unknown>): void {
+    const form = this.element.querySelector("form");
+    form?.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      if (game.user?.isGM === true) {
+        void this._onSendToPlayer();
+      } else if (this.#activeTab === "edge") {
+        void this._onSpendEdge();
+      } else {
+        void this._onExecutePush();
+      }
+    });
+  }
+
+  async _onSendToPlayer(): Promise<void> {
+    if (game.user?.isGM !== true) return;
+    this.#captureFormState();
+    const sent = await sendUseForceDialogToOwner(this.#actor, {
+      tab: this.#activeTab,
+      selectedStat: this.#selectedStat,
+      extraDice: this.#extraDice,
+    });
+    if (sent) await this.close();
   }
 
   async _onSwitchTab(_event: Event, target: HTMLElement): Promise<void> {
@@ -135,7 +176,11 @@ export class UseTheForceDialog extends HandlebarsApplicationMixin(ApplicationV2)
  *
  * @param actor - Force-Sensitive Character Actor.
  */
-export async function openUseTheForceDialog(actor: DisjunctusActor): Promise<void> {
-  const dialog = new UseTheForceDialog(actor);
+export async function openUseTheForceDialog(
+  actor: DisjunctusActor,
+  initialTab: UseForceTab = "push",
+  initialConfig?: Partial<UseForceDialogConfig>,
+): Promise<void> {
+  const dialog = new UseTheForceDialog(actor, initialTab, initialConfig);
   await dialog.render(true);
 }

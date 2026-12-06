@@ -572,6 +572,12 @@
     }
   }
 
+  .cohort-rel-row.cohort-supply {
+    background: var(--dj-supply-gear-bg);
+    box-shadow: 0 0 6px var(--dj-supply-gear-glow);
+    border-radius: 4px;
+  }
+
   .crew-level-bar {
     display: flex;
     align-items: center;

@@ -18,6 +18,7 @@ import { pushPendingEventToActor } from "../documents/events.js";
 import {
   getClientCrossActorEditState,
   requestCohortStatusUpdate,
+  requestToggleZoneMedic,
   requestToggleZoneMerchant,
   requestToggleZoneTutor,
   requestZoneStateUpdate,
@@ -70,10 +71,12 @@ import { openEventBuilderDialog } from "./event-dialogs.js";
 import { EventWindow } from "./event-window.js";
 import { MerchantShopWindow } from "./merchant-shop.js";
 import {
+  buildSupplyZoneSnapshots,
   buildUpgradeView,
   enrichRichTextField,
   improveEmbeddedUpgrade,
   resolveLinkedClocks,
+  resolveSupplyClockBundles,
   toggleEmbeddedUpgradeUnlocked,
   type LinkedClockView,
   type UpgradeView,
@@ -100,6 +103,10 @@ interface CrewZoneMerchantView extends CrewZoneTutorView {
   readonly itemCount: number;
 }
 
+interface CrewZoneMedicView extends CrewZoneTutorView {
+  readonly medicTier: number;
+}
+
 interface CrewZoneUpgradeGroupView {
   readonly key: string;
   readonly label: string;
@@ -123,6 +130,7 @@ interface CrewZoneView {
   readonly upgradeGroups: readonly CrewZoneUpgradeGroupView[];
   readonly tutors: readonly CrewZoneTutorView[];
   readonly merchants: readonly CrewZoneMerchantView[];
+  readonly medics: readonly CrewZoneMedicView[];
   readonly zoneGmOffline: boolean;
 }
 
@@ -157,6 +165,7 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       improveZoneUpgrade: CrewSheet.prototype._onImproveZoneUpgrade,
       toggleZoneTutor: CrewSheet.prototype._onToggleZoneTutor,
       toggleZoneMerchant: CrewSheet.prototype._onToggleZoneMerchant,
+      toggleZoneMedic: CrewSheet.prototype._onToggleZoneMedic,
       openMerchantShop: CrewSheet.prototype._onOpenMerchantShop,
       openZoneUpgrade: CrewSheet.prototype._onOpenZoneUpgrade,
       createLinkedClock: CrewSheet.prototype._onCreateLinkedClock,
@@ -361,6 +370,20 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
         });
       }
 
+      const medics: CrewZoneMedicView[] = [];
+      for (const medEntry of zSys.medics) {
+        const medicDoc = await fromUuid(medEntry.actorUuid);
+        if (!medicDoc || !("items" in medicDoc) || medicDoc.type !== "npc") continue;
+        const mSys = getNpcSystem(medicDoc);
+        medics.push({
+          uuid: medicDoc.uuid,
+          name: medicDoc.name,
+          slug: mSys.slug,
+          unlocked: medEntry.unlocked,
+          medicTier: mSys.medicTier,
+        });
+      }
+
       linkedZones.push({
         uuid: zoneDoc.uuid,
         name: zoneDoc.name,
@@ -384,6 +407,7 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
         upgradeGroups,
         tutors,
         merchants,
+        medics,
         zoneGmOffline: getClientCrossActorEditState(zoneDoc) === "gm-offline",
       });
     }
@@ -437,26 +461,38 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       }
     }
 
-    // Partition sys.contacts into Cohorts (isCohort === true) and Contacts (isCohort !== true).
+    // Partition sys.contacts into Cohorts (isCohort === true) and Contacts (isCohort !== true),
+    // then append usable Supply Clock Cohorts from the Crew and its member PCs.
     const cohorts: Array<Record<string, unknown>> = [];
     const contacts: Array<Record<string, unknown>> = [];
+    const cohortUuidSet = new Set<string>();
+    const makeCohortRow = (
+      npc: Actor,
+      extra: { readonly isSupplyCohort: boolean; readonly supplyClockName?: string; readonly fromPcName?: string },
+    ): Record<string, unknown> => {
+      const npcSys = getNpcSystem(npc);
+      const harm = npcSys.cohortHarm;
+      return {
+        uuid: npc.uuid,
+        name: npc.name,
+        img: npc.img,
+        hasCustomImage: !isDefaultDocumentImage(npc.img),
+        kindLabel: npcSys.cohortKind === "expert" ? "Expert" : "Gang",
+        cohortType: npcSys.cohortType,
+        harmBoxes: [1, 2].map((value) => ({ value, filled: value <= harm })),
+        cohortArmor: npcSys.cohortArmor,
+        cohortGmOffline: getClientCrossActorEditState(npc) === "gm-offline",
+        ...extra,
+      };
+    };
+
     for (const entry of sys.contacts) {
       const npc = await fromUuid(entry.actorUuid);
       if (!npc || !("items" in npc) || npc.type !== "npc") continue;
       const npcSys = getNpcSystem(npc);
       if (npcSys.isCohort) {
-        const harm = npcSys.cohortHarm;
-        cohorts.push({
-          uuid: npc.uuid,
-          name: npc.name,
-          img: npc.img,
-          hasCustomImage: !isDefaultDocumentImage(npc.img),
-          kindLabel: npcSys.cohortKind === "expert" ? "Expert" : "Gang",
-          cohortType: npcSys.cohortType,
-          harmBoxes: [1, 2].map((value) => ({ value, filled: value <= harm })),
-          cohortArmor: npcSys.cohortArmor,
-          cohortGmOffline: getClientCrossActorEditState(npc) === "gm-offline",
-        });
+        cohortUuidSet.add(npc.uuid);
+        cohorts.push(makeCohortRow(npc, { isSupplyCohort: false }));
       } else {
         const { symbol, cssClass } = getStandingDisplay(entry.standing);
         contacts.push({
@@ -470,6 +506,40 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
           standingClass: cssClass,
         });
       }
+    }
+
+    const zoneSnapshots = buildSupplyZoneSnapshots();
+    const crewSupplyBundles = await resolveSupplyClockBundles(
+      sys.clocks,
+      sys.activeZoneUuid,
+      zoneSnapshots,
+    );
+    const appendSupplyCohorts = (
+      bundles: Awaited<ReturnType<typeof resolveSupplyClockBundles>>,
+      fromPcName?: string,
+    ): void => {
+      for (const bundle of bundles) {
+        for (const npcDoc of bundle.usableNpcs) {
+          if (!getNpcSystem(npcDoc).isCohort || cohortUuidSet.has(npcDoc.uuid)) continue;
+          cohortUuidSet.add(npcDoc.uuid);
+          cohorts.push(
+            makeCohortRow(npcDoc, {
+              isSupplyCohort: true,
+              supplyClockName: bundle.clock.name,
+              ...(fromPcName ? { fromPcName } : {}),
+            }),
+          );
+        }
+      }
+    };
+    appendSupplyCohorts(crewSupplyBundles);
+    for (const pc of pcMembers) {
+      const pcBundles = await resolveSupplyClockBundles(
+        getCharacterSystem(pc).clocks,
+        sys.activeZoneUuid,
+        zoneSnapshots,
+      );
+      appendSupplyCohorts(pcBundles, pc.name);
     }
 
     // Resolve symmetric Faction relations.
@@ -905,6 +975,23 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
     const zoneDoc = await fromUuid(zoneUuid);
     if (zoneDoc && "items" in zoneDoc && zoneDoc.type === "zone") {
       await requestToggleZoneMerchant(this.actor, zoneDoc, merchantUuid);
+    }
+  }
+
+  async _onToggleZoneMedic(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    if (target.classList.contains("gm-offline")) {
+      warnGmRequired();
+      return;
+    }
+    const zoneUuid =
+      target.dataset.zoneUuid ?? target.closest<HTMLElement>("[data-zone-uuid]")?.dataset.zoneUuid;
+    const medicUuid =
+      target.dataset.medicUuid ?? target.closest<HTMLElement>("[data-medic-uuid]")?.dataset.medicUuid;
+    if (!zoneUuid || !medicUuid) return;
+    const zoneDoc = await fromUuid(zoneUuid);
+    if (zoneDoc && "items" in zoneDoc && zoneDoc.type === "zone") {
+      await requestToggleZoneMedic(this.actor, zoneDoc, medicUuid);
     }
   }
 

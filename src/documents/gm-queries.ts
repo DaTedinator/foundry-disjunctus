@@ -11,6 +11,7 @@ import {
   type CrossActorEditState,
 } from "../logic/actor-links.js";
 import {
+  toggleZoneMedicUnlocked,
   toggleZoneMerchantUnlocked,
   toggleZoneTutorUnlocked,
   upsertFactionRelation,
@@ -20,6 +21,15 @@ import {
 import { getWorldBooleanSetting } from "../logging/settings.js";
 import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
 import { normalizeEventBlueprint, type EventBlueprint } from "../logic/events.js";
+import {
+  collectActorWhisperRecipients,
+  findOwningPlayerIds,
+  normalizeRollDialogConfig,
+  normalizeUseForceDialogConfig,
+  type RollDialogConfig,
+  type UseForceDialogConfig,
+} from "../logic/rolls.js";
+import { escapeHtml } from "../logic/text.js";
 import {
   improveEmbeddedUpgrade,
   toggleEmbeddedUpgradeUnlocked,
@@ -55,12 +65,16 @@ export const TOGGLE_ZONE_UPGRADE_QUERY = `${SYSTEM_ID}.toggleZoneUpgrade` as con
 export const IMPROVE_ZONE_UPGRADE_QUERY = `${SYSTEM_ID}.improveZoneUpgrade` as const;
 export const TOGGLE_ZONE_TUTOR_QUERY = `${SYSTEM_ID}.toggleZoneTutor` as const;
 export const TOGGLE_ZONE_MERCHANT_QUERY = `${SYSTEM_ID}.toggleZoneMerchant` as const;
+export const TOGGLE_ZONE_MEDIC_QUERY = `${SYSTEM_ID}.toggleZoneMedic` as const;
 export const GENERATE_CONTACT_QUERY = `${SYSTEM_ID}.generateContact` as const;
 export const ADVANCE_CLOCK_QUERY = `${SYSTEM_ID}.advanceClock` as const;
 export const CREATE_CLOCK_QUERY = `${SYSTEM_ID}.createClock` as const;
 export const GRANT_CREW_MEMBERS_RESOURCE_QUERY = `${SYSTEM_ID}.grantCrewMembersResource` as const;
 export const UPDATE_ZONE_UPGRADE_QUERY = `${SYSTEM_ID}.updateZoneUpgrade` as const;
 export const GRANT_CREW_ABILITY_QUERY = `${SYSTEM_ID}.grantCrewAbility` as const;
+export const SEND_ROLL_DIALOG_QUERY = `${SYSTEM_ID}.sendRollDialog` as const;
+export const SEND_USE_FORCE_DIALOG_QUERY = `${SYSTEM_ID}.sendUseForceDialog` as const;
+export const RESOLVE_INVOKE_PROMPT_QUERY = `${SYSTEM_ID}.resolveInvokePrompt` as const;
 
 const OWNER_ACTOR_TYPES = ["character", "npc", "faction", "zone", "crew"] as const;
 const ZONE_TRACK_MAX: Record<"heat" | "rep", number> = {
@@ -362,24 +376,70 @@ export async function ensureNpcObserverOwnership(npc: Actor): Promise<void> {
   await npc.update({ "ownership.default": 2 });
 }
 
+type ZoneUnlockableKind = "tutor" | "merchant" | "medic";
+
+const ZONE_UNLOCKABLE_CONFIG: Record<
+  ZoneUnlockableKind,
+  {
+    readonly field: "tutors" | "merchants" | "medics";
+    readonly payloadKey: "tutorUuid" | "merchantUuid" | "medicUuid";
+    readonly queryName: string;
+    readonly label: string;
+    readonly toggleFn: (
+      entries: unknown,
+      ref: { readonly uuid: string; readonly id: string },
+    ) => {
+      readonly nextEntries: unknown;
+      readonly changed: boolean;
+      readonly unlocked: boolean;
+    };
+  }
+> = {
+  tutor: {
+    field: "tutors",
+    payloadKey: "tutorUuid",
+    queryName: TOGGLE_ZONE_TUTOR_QUERY,
+    label: "Tutor",
+    toggleFn: (entries, ref) => {
+      const res = toggleZoneTutorUnlocked(entries, ref);
+      return { nextEntries: res.tutors, changed: res.changed, unlocked: res.unlocked };
+    },
+  },
+  merchant: {
+    field: "merchants",
+    payloadKey: "merchantUuid",
+    queryName: TOGGLE_ZONE_MERCHANT_QUERY,
+    label: "Merchant",
+    toggleFn: (entries, ref) => {
+      const res = toggleZoneMerchantUnlocked(entries, ref);
+      return { nextEntries: res.merchants, changed: res.changed, unlocked: res.unlocked };
+    },
+  },
+  medic: {
+    field: "medics",
+    payloadKey: "medicUuid",
+    queryName: TOGGLE_ZONE_MEDIC_QUERY,
+    label: "Medic",
+    toggleFn: (entries, ref) => {
+      const res = toggleZoneMedicUnlocked(entries, ref);
+      return { nextEntries: res.medics, changed: res.changed, unlocked: res.unlocked };
+    },
+  },
+};
+
 async function handleToggleZoneUnlockableQuery(
-  kind: "tutor" | "merchant",
+  kind: ZoneUnlockableKind,
   payload: unknown,
   context?: { user?: UserDocument },
 ): Promise<boolean> {
   if (game.user?.isActiveGM !== true) return false;
   if (!isRecord(payload)) return false;
 
+  const cfg = ZONE_UNLOCKABLE_CONFIG[kind];
   const crewUuid = typeof payload.crewUuid === "string" ? payload.crewUuid.trim() : "";
   const zoneUuid = typeof payload.zoneUuid === "string" ? payload.zoneUuid.trim() : "";
-  const targetUuid =
-    kind === "tutor"
-      ? typeof payload.tutorUuid === "string"
-        ? payload.tutorUuid.trim()
-        : ""
-      : typeof payload.merchantUuid === "string"
-        ? payload.merchantUuid.trim()
-        : "";
+  const rawTarget = payload[cfg.payloadKey];
+  const targetUuid = typeof rawTarget === "string" ? rawTarget.trim() : "";
   if (!crewUuid || !zoneUuid || !targetUuid) return false;
 
   const [crew, zone] = await Promise.all([fromUuid(crewUuid), fromUuid(zoneUuid)]);
@@ -390,20 +450,11 @@ async function handleToggleZoneUnlockableQuery(
 
   const targetRef = { uuid: targetUuid, id: targetUuid.split(".").pop() ?? targetUuid };
   const zSys = getZoneSystem(zone);
-  let unlockedNow = false;
-  if (kind === "tutor") {
-    const res = toggleZoneTutorUnlocked(zSys.tutors, targetRef);
-    if (!res.changed) return false;
-    unlockedNow = res.unlocked;
-    await zone.update({ "system.tutors": res.tutors });
-  } else {
-    const res = toggleZoneMerchantUnlocked(zSys.merchants, targetRef);
-    if (!res.changed) return false;
-    unlockedNow = res.unlocked;
-    await zone.update({ "system.merchants": res.merchants });
-  }
+  const res = cfg.toggleFn(zSys[cfg.field], targetRef);
+  if (!res.changed) return false;
+  await zone.update({ [`system.${cfg.field}`]: res.nextEntries });
 
-  if (unlockedNow) {
+  if (res.unlocked) {
     const npcDoc = await fromUuid(targetUuid);
     if (npcDoc && "items" in npcDoc && npcDoc.type === "npc") {
       await ensureNpcObserverOwnership(npcDoc);
@@ -432,6 +483,17 @@ export async function handleToggleZoneMerchantQuery(
   context?: { user?: UserDocument },
 ): Promise<boolean> {
   return handleToggleZoneUnlockableQuery("merchant", payload, context);
+}
+
+/**
+ * GM query handler (`TOGGLE_ZONE_MEDIC_QUERY`): toggles `unlocked` on a Medic entry
+ * stored in `zone.system.medics` for a Zone linked to a caller-owned Crew.
+ */
+export async function handleToggleZoneMedicQuery(
+  payload: unknown,
+  context?: { user?: UserDocument },
+): Promise<boolean> {
+  return handleToggleZoneUnlockableQuery("medic", payload, context);
 }
 
 /**
@@ -795,6 +857,84 @@ export async function handleGenerateContactQuery(
 }
 
 /**
+ * Client query handler (`SEND_ROLL_DIALOG_QUERY`): opens a GM-sent preconfigured
+ * `DisjunctusRollDialog` on an owning player's client.
+ */
+export async function handleSendRollDialogQuery(
+  payload: unknown,
+  context?: { user?: UserDocument },
+): Promise<boolean> {
+  if (context?.user && context.user.isGM !== true) return false;
+  if (!isRecord(payload)) return false;
+  const actorUuid = typeof payload.actorUuid === "string" ? payload.actorUuid.trim() : "";
+  if (!actorUuid) return false;
+  const doc = await fromUuid(actorUuid);
+  if (!doc || !("items" in doc) || doc.type !== "character") return false;
+  const config = normalizeRollDialogConfig(payload.config);
+  const { openRollDialog } = await import("../rolls/roll-dialog.js");
+  await openRollDialog(doc as DisjunctusActor, config.tab, config.selectedStat, config);
+  return true;
+}
+
+/**
+ * Client query handler (`SEND_USE_FORCE_DIALOG_QUERY`): opens a GM-sent preconfigured
+ * `UseTheForceDialog` on an owning player's client.
+ */
+export async function handleSendUseForceDialogQuery(
+  payload: unknown,
+  context?: { user?: UserDocument },
+): Promise<boolean> {
+  if (context?.user && context.user.isGM !== true) return false;
+  if (!isRecord(payload)) return false;
+  const actorUuid = typeof payload.actorUuid === "string" ? payload.actorUuid.trim() : "";
+  if (!actorUuid) return false;
+  const doc = await fromUuid(actorUuid);
+  if (!doc || !("items" in doc) || doc.type !== "character") return false;
+  const config = normalizeUseForceDialogConfig(payload.config);
+  const { openUseTheForceDialog } = await import("../rolls/use-force-dialog.js");
+  await openUseTheForceDialog(doc as DisjunctusActor, config.tab, config);
+  return true;
+}
+
+/**
+ * GM query handler (`RESOLVE_INVOKE_PROMPT_QUERY`): marks a whispered Harm/Trauma
+ * invoke prompt `ChatMessage` as resolved so players without `MESSAGE_UPDATE`
+ * cannot double-click or re-trigger the prompt.
+ */
+export async function handleResolveInvokePromptQuery(
+  payload: unknown,
+  context?: { user?: UserDocument },
+): Promise<boolean> {
+  if (game.user?.isActiveGM !== true) return false;
+  if (!isRecord(payload)) return false;
+  const messageId = typeof payload.messageId === "string" ? payload.messageId.trim() : "";
+  const resolution = payload.resolution === "toughedOut" ? "toughedOut" : "accepted";
+  if (!messageId) return false;
+  const msg = game.messages?.get(messageId);
+  if (!msg) return false;
+  const sysFlags = (msg.flags?.[SYSTEM_ID] ?? {}) as Record<string, unknown>;
+  const invokePrompt =
+    typeof sysFlags.invokePrompt === "object" && sysFlags.invokePrompt !== null
+      ? (sysFlags.invokePrompt as Record<string, unknown>)
+      : null;
+  if (!invokePrompt) return false;
+  const actorUuid = typeof invokePrompt.actorUuid === "string" ? invokePrompt.actorUuid.trim() : "";
+  const actor = actorUuid ? await fromUuid(actorUuid) : null;
+  if (context?.user && (!actor || !("items" in actor) || !callerOwnsActor(actor, context.user))) {
+    return false;
+  }
+
+  await msg.update({
+    [`flags.${SYSTEM_ID}.invokePrompt`]: {
+      ...invokePrompt,
+      resolved: true,
+      resolution,
+    },
+  });
+  return true;
+}
+
+/**
  * Register all Disjunctus `CONFIG.queries` handlers during Foundry `init`.
  */
 export function registerGmQueries(): void {
@@ -807,6 +947,7 @@ export function registerGmQueries(): void {
   CONFIG.queries[IMPROVE_ZONE_UPGRADE_QUERY] = handleImproveZoneUpgradeQuery;
   CONFIG.queries[TOGGLE_ZONE_TUTOR_QUERY] = handleToggleZoneTutorQuery;
   CONFIG.queries[TOGGLE_ZONE_MERCHANT_QUERY] = handleToggleZoneMerchantQuery;
+  CONFIG.queries[TOGGLE_ZONE_MEDIC_QUERY] = handleToggleZoneMedicQuery;
   CONFIG.queries[ADVANCE_CLOCK_QUERY] = handleAdvanceClockQuery;
   CONFIG.queries[CREATE_CLOCK_QUERY] = handleCreateClockQuery;
   CONFIG.queries[GRANT_CREW_MEMBERS_RESOURCE_QUERY] = handleGrantCrewMembersResourceQuery;
@@ -816,6 +957,9 @@ export function registerGmQueries(): void {
   CONFIG.queries[DISPATCH_CLOCK_EVENT_QUERY] = handleDispatchClockEventQuery;
   CONFIG.queries[DELETE_TRIGGERING_CLOCK_QUERY] = handleDeleteTriggeringClockQuery;
   CONFIG.queries[GENERATE_CONTACT_QUERY] = handleGenerateContactQuery;
+  CONFIG.queries[SEND_ROLL_DIALOG_QUERY] = handleSendRollDialogQuery;
+  CONFIG.queries[SEND_USE_FORCE_DIALOG_QUERY] = handleSendUseForceDialogQuery;
+  CONFIG.queries[RESOLVE_INVOKE_PROMPT_QUERY] = handleResolveInvokePromptQuery;
 }
 
 /**
@@ -959,28 +1103,20 @@ export async function requestZoneUpgradeImprove(
 }
 
 async function requestToggleZoneUnlockable(
-  kind: "tutor" | "merchant",
+  kind: ZoneUnlockableKind,
   crew: Actor,
   zone: Actor,
   targetUuid: string,
 ): Promise<boolean> {
+  const cfg = ZONE_UNLOCKABLE_CONFIG[kind];
   const ref = { uuid: targetUuid, id: targetUuid.split(".").pop() ?? targetUuid };
   let ok = false;
-  let unlockedNow = false;
   if (zone.isOwner) {
     const zSys = getZoneSystem(zone);
-    if (kind === "tutor") {
-      const res = toggleZoneTutorUnlocked(zSys.tutors, ref);
-      if (!res.changed) return false;
-      unlockedNow = res.unlocked;
-      await zone.update({ "system.tutors": res.tutors });
-    } else {
-      const res = toggleZoneMerchantUnlocked(zSys.merchants, ref);
-      if (!res.changed) return false;
-      unlockedNow = res.unlocked;
-      await zone.update({ "system.merchants": res.merchants });
-    }
-    if (unlockedNow) {
+    const res = cfg.toggleFn(zSys[cfg.field], ref);
+    if (!res.changed) return false;
+    await zone.update({ [`system.${cfg.field}`]: res.nextEntries });
+    if (res.unlocked) {
       const npcDoc = await fromUuid(targetUuid);
       if (npcDoc && "items" in npcDoc && npcDoc.type === "npc") {
         await ensureNpcObserverOwnership(npcDoc);
@@ -988,22 +1124,18 @@ async function requestToggleZoneUnlockable(
     }
     ok = true;
   } else {
-    const res = await dispatchGmQuery<boolean>(
-      kind === "tutor" ? TOGGLE_ZONE_TUTOR_QUERY : TOGGLE_ZONE_MERCHANT_QUERY,
-      {
-        crewUuid: crew.uuid,
-        zoneUuid: zone.uuid,
-        ...(kind === "tutor" ? { tutorUuid: targetUuid } : { merchantUuid: targetUuid }),
-      },
-    );
+    const res = await dispatchGmQuery<boolean>(cfg.queryName, {
+      crewUuid: crew.uuid,
+      zoneUuid: zone.uuid,
+      [cfg.payloadKey]: targetUuid,
+    });
     ok = res === true;
   }
 
   if (ok) {
-    const fallbackLabel = kind === "tutor" ? "Tutor" : "Merchant";
     const targetName =
-      game.actors.contents.find((a) => matchesActorRef(targetUuid, a))?.name ?? fallbackLabel;
-    await recordLogNote("crew", zone, `Toggled ${fallbackLabel}: ${targetName}`);
+      game.actors.contents.find((a) => matchesActorRef(targetUuid, a))?.name ?? cfg.label;
+    await recordLogNote("crew", zone, `Toggled ${cfg.label}: ${targetName}`);
   }
   return ok;
 }
@@ -1028,6 +1160,17 @@ export async function requestToggleZoneMerchant(
   merchantUuid: string,
 ): Promise<boolean> {
   return requestToggleZoneUnlockable("merchant", crew, zone, merchantUuid);
+}
+
+/**
+ * Toggle a Medic's `unlocked` state on a Zone directly (if owner) or via GM query.
+ */
+export async function requestToggleZoneMedic(
+  crew: Actor,
+  zone: Actor,
+  medicUuid: string,
+): Promise<boolean> {
+  return requestToggleZoneUnlockable("medic", crew, zone, medicUuid);
 }
 
 /**
@@ -1140,4 +1283,109 @@ export async function requestAdvanceClock(clock: Actor, delta: number): Promise<
     delta,
   });
   return res === true;
+}
+
+async function sendConfiguredDialogToOwner(
+  actor: DisjunctusActor,
+  kind: "roll" | "useForce",
+  queryName: string,
+  config: RollDialogConfig | UseForceDialogConfig,
+  summaryText: string,
+): Promise<boolean> {
+  const users = game.users?.contents ?? [];
+  const { activeOwnerIds } = findOwningPlayerIds(actor, users);
+  const deliveredNames: string[] = [];
+
+  for (const userId of activeOwnerIds) {
+    const user = users.find((u) => u.id === userId);
+    if (!user?.query) continue;
+    try {
+      const ok = await user.query(queryName, { actorUuid: actor.uuid, config });
+      if (ok) deliveredNames.push(user.name?.trim() || user.id);
+    } catch (err) {
+      console.warn(`Disjunctus | Failed sending ${kind} dialog to ${userId}:`, err);
+    }
+  }
+
+  if (deliveredNames.length > 0) {
+    ui.notifications.info(`Sent roll dialog to ${deliveredNames.join(", ")}.`);
+    return true;
+  }
+
+  const whisperIds = collectActorWhisperRecipients(actor, users, game.user?.id);
+  const title = kind === "useForce" ? "GM Sent Use the Force Prompt" : "GM Sent Roll Prompt";
+  await ChatMessage.create({
+    whisper: whisperIds,
+    speaker: ChatMessage.getSpeaker({ actor }),
+    flags: {
+      [SYSTEM_ID]: {
+        sentRoll: {
+          kind,
+          actorUuid: actor.uuid,
+          config,
+        },
+      },
+    },
+    content: `
+      <div class="disjunctus-chat-card">
+        <h3>${escapeHtml(title)}</h3>
+        <p>${escapeHtml(summaryText)}</p>
+        <div class="disjunctus-chat-actions">
+          <button type="button" class="disjunctus-chat-btn" data-action="open-sent-roll">
+            Open Roll Dialog
+          </button>
+        </div>
+      </div>
+    `,
+  });
+  ui.notifications.warn(
+    `No online player owns ${actor.name} — whispered roll prompt to chat instead.`,
+  );
+  return true;
+}
+
+/**
+ * Forward a preconfigured `DisjunctusRollDialog` to the online player owning `actor`
+ * (or whisper an interactive chat launcher if no owning player is online).
+ *
+ * @param actor - Target Character Actor.
+ * @param config - Normalized roll dialog settings to open for the player.
+ * @returns `true` once sent or whispered.
+ */
+export async function sendRollDialogToOwner(
+  actor: DisjunctusActor,
+  config: RollDialogConfig,
+): Promise<boolean> {
+  const normalized = normalizeRollDialogConfig(config);
+  const summary =
+    normalized.tab === "fortune"
+      ? `Fortune Roll (${normalized.extraDice >= 0 ? `+${normalized.extraDice}` : normalized.extraDice}d)`
+      : `${normalized.tab === "push" ? "Push" : "Threat"} Roll — ${normalized.selectedStat}${normalized.threatText ? ` (${normalized.threatText})` : ""}`;
+  return sendConfiguredDialogToOwner(actor, "roll", SEND_ROLL_DIALOG_QUERY, normalized, summary);
+}
+
+/**
+ * Forward a preconfigured `UseTheForceDialog` to the online player owning `actor`
+ * (or whisper an interactive chat launcher if no owning player is online).
+ *
+ * @param actor - Target Character Actor.
+ * @param config - Normalized Use the Force dialog settings.
+ * @returns `true` once sent or whispered.
+ */
+export async function sendUseForceDialogToOwner(
+  actor: DisjunctusActor,
+  config: UseForceDialogConfig,
+): Promise<boolean> {
+  const normalized = normalizeUseForceDialogConfig(config);
+  const summary =
+    normalized.tab === "edge"
+      ? "Use the Force — Spend 1 Edge"
+      : `Use the Force — Push Roll (${normalized.selectedStat})`;
+  return sendConfiguredDialogToOwner(
+    actor,
+    "useForce",
+    SEND_USE_FORCE_DIALOG_QUERY,
+    normalized,
+    summary,
+  );
 }

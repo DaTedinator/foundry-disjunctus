@@ -7,7 +7,9 @@ import {
   type Standing,
 } from "../data/constants.js";
 import { clampClockSegments, clampClockValue, type ClockState } from "./clocks.js";
+import type { ClockDisplayMode } from "./status-card-modes.js";
 
+export * from "./status-card-modes.js";
 export * from "./status-cards.js";
 
 /**
@@ -61,16 +63,27 @@ export interface ClockTokenSegmentRect {
   readonly filled: boolean;
 }
 
+export interface ClockTokenLabelSlot {
+  readonly mode: "under" | "overlay";
+  readonly x: number;
+  readonly y: number;
+  readonly maxWidth: number;
+  readonly maxHeight: number;
+  readonly fontSize: number;
+}
+
 export type ClockTokenLayout =
   | {
       readonly kind: "clock";
       readonly fillColor: number;
       readonly circles: readonly ClockTokenCircleGeometry[];
+      readonly labelSlot: ClockTokenLabelSlot | null;
     }
   | {
       readonly kind: "track";
       readonly fillColor: number;
       readonly rows: ReadonlyArray<readonly ClockTokenSegmentRect[]>;
+      readonly labelSlot: ClockTokenLabelSlot | null;
     };
 
 /**
@@ -132,18 +145,102 @@ export function buildWedgePolygonPoints(
 }
 
 /**
+ * Wrap `text` to at most `maxLines` fitting approximately within `maxWidthPx` at `fontSizePx`,
+ * truncating any overflow onto an ellipsized (`…`) final line so Mode 1 (`"under"`) Clock labels
+ * never exceed two lines inside the token's bottom band.
+ *
+ * @param text - Clock Actor name.
+ * @param maxWidthPx - Available horizontal text width in pixels.
+ * @param fontSizePx - Rendered font size in pixels.
+ * @param maxLines - Maximum allowed lines (default `2`).
+ * @returns Wrapped (and ellipsized if needed) label string.
+ */
+export function formatClockUnderLabel(
+  text: string,
+  maxWidthPx: number,
+  fontSizePx: number,
+  maxLines = 2,
+): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  const safeLines = Math.max(1, Math.trunc(maxLines));
+  const avgCharW = Math.max(4, fontSizePx * 0.56);
+  const charsPerLine = Math.max(4, Math.floor(maxWidthPx / avgCharW));
+
+  const words = clean.split(" ");
+  const lines: string[] = [];
+  let current = "";
+  let truncated = false;
+
+  const pushSliceOfWord = (word: string): string => {
+    if (word.length <= charsPerLine) return word;
+    truncated = true;
+    return `${word.slice(0, Math.max(1, charsPerLine - 1))}…`;
+  };
+
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i]!;
+    if (!current) {
+      if (word.length > charsPerLine && lines.length === safeLines - 1) {
+        current = pushSliceOfWord(word);
+        if (i < words.length - 1) truncated = true;
+        break;
+      }
+      current = word.length > charsPerLine ? pushSliceOfWord(word) : word;
+      continue;
+    }
+
+    const candidate = `${current} ${word}`;
+    if (candidate.length <= charsPerLine) {
+      current = candidate;
+      continue;
+    }
+
+    if (lines.length + 1 >= safeLines) {
+      truncated = true;
+      break;
+    }
+    lines.push(current);
+    if (word.length > charsPerLine && lines.length === safeLines - 1) {
+      current = pushSliceOfWord(word);
+      if (i < words.length - 1) truncated = true;
+      break;
+    }
+    current = word.length > charsPerLine ? pushSliceOfWord(word) : word;
+  }
+
+  if (current) lines.push(current);
+  if (truncated && lines.length > 0) {
+    const lastIdx = lines.length - 1;
+    let last = lines[lastIdx]!;
+    if (!last.endsWith("…")) {
+      if (last.length >= charsPerLine) {
+        last = `${last.slice(0, Math.max(1, charsPerLine - 1)).trimEnd()}…`;
+      } else {
+        last = `${last}…`;
+      }
+      lines[lastIdx] = last;
+    }
+  }
+  return lines.slice(0, safeLines).join("\n");
+}
+
+/**
  * Compute normalized vector geometry (`circles` or `track` segment rectangles) to render a
- * `clock` Actor directly on the Foundry canvas inside `[0..widthPx] × [0..heightPx]`.
+ * `clock` Actor directly on the Foundry canvas inside `[0..widthPx] × [0..heightPx]`,
+ * plus internal label placement metadata for `"under"` and `"overlay"` Clock modes.
  *
  * @param widthPx - Token width in canvas pixels.
  * @param heightPx - Token height in canvas pixels.
  * @param state - Clock state (`value`, `max`, `count`, `type`, `category`).
+ * @param displayMode - Clock label mode (`"under" | "overlay" | "native"`, defaults to `"under"`).
  * @returns Pure geometry descriptor for PixiJS drawing.
  */
 export function computeClockTokenLayout(
   widthPx: number,
   heightPx: number,
   state: ClockState,
+  displayMode: ClockDisplayMode = "under",
 ): ClockTokenLayout {
   const w = Math.max(1, widthPx);
   const h = Math.max(1, heightPx);
@@ -160,17 +257,42 @@ export function computeClockTokenLayout(
     filledCounts.push(filled);
   }
 
+  let clockAreaH = h;
+  let labelSlot: ClockTokenLabelSlot | null = null;
+  if (displayMode === "under") {
+    const bandRatio = h > 110 ? 0.22 : 0.3;
+    const bandH = Math.max(20, Math.round(h * bandRatio));
+    clockAreaH = Math.max(18, h - bandH);
+    labelSlot = {
+      mode: "under",
+      x: w / 2,
+      y: clockAreaH + bandH / 2,
+      maxWidth: Math.max(20, w - 4),
+      maxHeight: Math.max(14, bandH - 2),
+      fontSize: h > 110 ? 11 : 9.5,
+    };
+  } else if (displayMode === "overlay") {
+    labelSlot = {
+      mode: "overlay",
+      x: w / 2,
+      y: h / 2,
+      maxWidth: Math.max(24, w - 8),
+      maxHeight: Math.max(24, h - 8),
+      fontSize: Math.max(10, Math.min(14, Math.round(Math.min(w, h) * 0.16))),
+    };
+  }
+
   if (state.type === "track") {
     const padX = w * 0.07;
-    const padY = h * 0.14;
-    const rowGap = count > 1 ? Math.min(8, h * 0.06) : 0;
+    const padY = clockAreaH * 0.12;
+    const rowGap = count > 1 ? Math.min(8, clockAreaH * 0.06) : 0;
     const colGap = maxPerClock > 1 ? Math.min(5, w * 0.025) : 0;
     const innerW = Math.max(8, w - padX * 2);
-    const innerH = Math.max(8, h - padY * 2);
+    const innerH = Math.max(8, clockAreaH - padY * 2);
     const rawRowH = (innerH - rowGap * (count - 1)) / count;
-    const rowH = Math.min(rawRowH, count <= 2 ? h * 0.44 : h * 0.24);
+    const rowH = Math.min(rawRowH, count <= 2 ? clockAreaH * 0.48 : clockAreaH * 0.25);
     const totalTrackH = rowH * count + rowGap * (count - 1);
-    const startY = (h - totalTrackH) / 2;
+    const startY = (clockAreaH - totalTrackH) / 2;
     const segW = Math.max(2, (innerW - colGap * (maxPerClock - 1)) / maxPerClock);
 
     const rows: ClockTokenSegmentRect[][] = filledCounts.map((filled, rIdx) => {
@@ -183,7 +305,7 @@ export function computeClockTokenLayout(
         filled: sIdx < filled,
       }));
     });
-    return { kind: "track", fillColor, rows };
+    return { kind: "track", fillColor, rows, labelSlot };
   }
 
   const centers: Array<readonly [number, number]> =
@@ -196,33 +318,33 @@ export function computeClockTokenLayout(
           ]
         : count === 3
           ? [
-              [0.27, 0.27],
-              [0.73, 0.27],
-              [0.5, 0.73],
+              [0.27, 0.26],
+              [0.73, 0.26],
+              [0.5, 0.74],
             ]
           : [
-              [0.27, 0.27],
-              [0.73, 0.27],
-              [0.27, 0.73],
-              [0.73, 0.73],
+              [0.27, 0.26],
+              [0.73, 0.26],
+              [0.27, 0.74],
+              [0.73, 0.74],
             ];
 
   const radius =
     count === 1
-      ? Math.min(w, h) * 0.42
+      ? Math.min(w, clockAreaH) * 0.43
       : count === 2
-        ? Math.min(w * 0.22, h * 0.42)
-        : Math.min(w, h) * 0.195;
+        ? Math.min(w * 0.22, clockAreaH * 0.43)
+        : Math.min(w, clockAreaH) * 0.21;
 
   const circles: ClockTokenCircleGeometry[] = centers.map(([nx, ny], idx) => ({
     cx: w * nx,
-    cy: h * ny,
+    cy: clockAreaH * ny,
     radius,
     max: maxPerClock,
     filled: filledCounts[idx] ?? 0,
   }));
 
-  return { kind: "clock", fillColor, circles };
+  return { kind: "clock", fillColor, circles, labelSlot };
 }
 
 /**

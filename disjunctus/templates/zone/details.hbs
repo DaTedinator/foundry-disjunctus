@@ -133,6 +133,42 @@
       </ul>
     </div>
 
+    <div class="zone-medics-block">
+      <header class="section-bar-header">
+        <h3 class="section-bar-title">Medics</h3>
+      </header>
+      <ul class="upgrade-list zone-tutor-list">
+        {{#each zoneMedics}}
+          <li class="upgrade-card zone-tutor-row {{#if this.unlocked}}unlocked{{else}}locked{{/if}}" data-medic-uuid="{{this.uuid}}">
+            <div class="upgrade-card-top">
+              <div class="pip-row">
+                {{#if @root.editable}}
+                  <button
+                    type="button"
+                    class="pip-dot {{#if this.unlocked}}filled{{/if}}"
+                    data-action="toggleZoneMedic"
+                    data-medic-uuid="{{this.uuid}}"
+                    title="Toggle Medic Unlocked"
+                  ></button>
+                {{else}}
+                  <span class="pip-dot {{#if this.unlocked}}filled{{/if}}"></span>
+                {{/if}}
+              </div>
+              <div class="zone-tutor-identity">
+                <a class="upgrade-title" data-action="openActor" data-uuid="{{this.uuid}}">{{this.name}}</a>
+                <small class="muted zone-tutor-slug">Tier {{this.medicTier}}{{#if this.slug}} · {{this.slug}}{{/if}}</small>
+              </div>
+              {{#if @root.editable}}
+                <button type="button" class="subtle-x" data-action="unlinkZoneMedic" data-medic-uuid="{{this.uuid}}" title="Unlink Medic">×</button>
+              {{/if}}
+            </div>
+          </li>
+        {{else}}
+          <li class="muted">{{#if editable}}Drop Medic NPCs here to associate them with this Zone.{{else}}None{{/if}}</li>
+        {{/each}}
+      </ul>
+    </div>
+
     <div class="zone-clocks-block">
       <header class="section-bar-header">
         <h3 class="section-bar-title">Clocks</h3>

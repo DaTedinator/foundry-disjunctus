@@ -4,6 +4,7 @@ import {
   refreshStatusCardTokensByType,
   registerDisjunctusTokenClass,
 } from "./canvas/token.js";
+import { renderDisjunctusTokenHud } from "./canvas/token-hud.js";
 import { CharacterData } from "./data/actor/character.js";
 import { CrewData } from "./data/actor/crew.js";
 import { FactionData } from "./data/actor/faction.js";
@@ -26,7 +27,12 @@ import {
   setLiveFonts,
   syncFontsFromSettings,
 } from "./documents/fonts.js";
-import { registerGmQueries } from "./documents/gm-queries.js";
+import {
+  RESOLVE_INVOKE_PROMPT_QUERY,
+  dispatchGmQuery,
+  registerGmQueries,
+  requestAdvanceClock,
+} from "./documents/gm-queries.js";
 import {
   generateAndCreateNpcActor,
   openGenerateNpcDialog,
@@ -40,7 +46,6 @@ import {
   syncActorTokenMetadata,
   syncAllActorTokens,
   toggleStatusCardTokens,
-  toggleTokenStatusCard,
 } from "./documents/tokens.js";
 import { DisjunctusItem } from "./documents/item.js";
 import { runSystemMigrations } from "./documents/migrations.js";
@@ -62,14 +67,18 @@ import {
 } from "./logic/fonts.js";
 import {
   removeFactionRelation,
+  removeZoneMedic,
   removeZoneMerchant,
   removeZoneNpc,
   removeZoneTutor,
 } from "./logic/relations.js";
 import { isDefaultDocumentImage } from "./logic/text.js";
+import { escapeHtml } from "./logic/text.js";
+import { normalizeRollDialogConfig, normalizeUseForceDialogConfig } from "./logic/rolls.js";
+import { openRollDialog } from "./rolls/roll-dialog.js";
+import { openUseTheForceDialog } from "./rolls/use-force-dialog.js";
 import {
   getDefaultStatusCardCreatePatch,
-  isTokenStatusCard,
   supportsStatusCard,
 } from "./logic/tokens.js";
 import {
@@ -155,38 +164,10 @@ Hooks.on("updateToken", (doc: unknown) => {
 });
 
 /**
- * Add a Status Card toggle button on Foundry's Token HUD for editable
- * `character`, `npc`, `faction`, and `zone` tokens.
+ * Attach Disjunctus Token HUD display mode cycling, 1:1 card hitboxes, and docked action bars.
  */
 Hooks.on("renderTokenHUD", (hud: unknown, html: unknown) => {
-  const el = html instanceof HTMLElement ? html : (html as [HTMLElement] | undefined)?.[0];
-  if (!(el instanceof HTMLElement)) return;
-  const tokenObj = (hud as { object?: { document?: TokenDocument; actor?: Actor | null } })?.object;
-  const tokenDoc = tokenObj?.document;
-  const actor = tokenObj?.actor;
-  if (!tokenDoc || !actor || !supportsStatusCard(actor.type)) return;
-  if (game.user?.isGM !== true && actor.isOwner !== true) return;
-  if (el.querySelector(".disjunctus-status-card-hud")) return;
-
-  const col = el.querySelector<HTMLElement>(".col.right");
-  if (!col) return;
-
-  const active = isTokenStatusCard(tokenDoc);
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = `control-icon disjunctus-status-card-hud${active ? " active" : ""}`;
-  btn.dataset.action = "disjunctusToggleStatusCard";
-  btn.title = "Toggle Status Card";
-  btn.setAttribute("data-tooltip", "Toggle Status Card");
-  btn.setAttribute("aria-label", "Toggle Status Card");
-  btn.innerHTML = '<i class="fa-solid fa-id-card"></i>';
-  btn.addEventListener("click", async (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    const next = await toggleTokenStatusCard(tokenDoc);
-    btn.classList.toggle("active", next);
-  });
-  col.appendChild(btn);
+  renderDisjunctusTokenHud(hud, html);
 });
 
 /**
@@ -560,18 +541,28 @@ Hooks.on("preCreateActor", (actorDoc: unknown) => {
   if (desired.height !== undefined) protoUpdate["prototypeToken.height"] = desired.height;
   const cardDefaults = getDefaultStatusCardCreatePatch(actor.type, actor.prototypeToken?.flags, true);
   if (cardDefaults) Object.assign(protoUpdate, cardDefaults);
+  if (actor.type === "clock") {
+    const protoDisj = (actor.prototypeToken?.flags as Record<string, unknown> | undefined)?.[SYSTEM_ID];
+    const hasClockMode =
+      typeof protoDisj === "object" &&
+      protoDisj !== null &&
+      "clockDisplayMode" in protoDisj;
+    if (!hasClockMode) {
+      protoUpdate[`prototypeToken.flags.${SYSTEM_ID}.clockDisplayMode`] = "under";
+    }
+  }
   actor.updateSource?.(protoUpdate);
 });
 
 /**
- * Enforce `actorLink`, synced linked-token `name`, Clock size & permanent nameplate,
- * default 6×1 Status Card mode (unless explicitly toggled off), and automatic disposition.
+ * Enforce `actorLink`, synced linked-token `name`, Clock size & default label mode,
+ * default Tabletop Status Card mode (unless explicitly toggled off), and automatic disposition.
  */
 Hooks.on("preCreateToken", (tokenDoc: unknown) => {
   const token = tokenDoc as TokenDocument | undefined;
   const baseActor = token?.actorId ? game.actors.get(token.actorId) : undefined;
   if (!token || !baseActor) return;
-  const desired = getDesiredTokenPatchForActor(baseActor);
+  const desired = getDesiredTokenPatchForActor(baseActor, undefined, token);
   const tokenUpdate: Record<string, unknown> = {
     disposition: desired.disposition,
   };
@@ -582,6 +573,16 @@ Hooks.on("preCreateToken", (tokenDoc: unknown) => {
   if (desired.height !== undefined) tokenUpdate.height = desired.height;
   const cardDefaults = getDefaultStatusCardCreatePatch(baseActor.type, token.flags, false);
   if (cardDefaults) Object.assign(tokenUpdate, cardDefaults);
+  if (baseActor.type === "clock") {
+    const tokDisj = (token.flags as Record<string, unknown> | undefined)?.[SYSTEM_ID];
+    const hasClockMode =
+      typeof tokDisj === "object" &&
+      tokDisj !== null &&
+      "clockDisplayMode" in tokDisj;
+    if (!hasClockMode) {
+      tokenUpdate[`flags.${SYSTEM_ID}.clockDisplayMode`] = "under";
+    }
+  }
   token.updateSource(tokenUpdate);
 });
 
@@ -634,9 +635,13 @@ function rerenderSheetsDependingOnActor(actor: Actor): void {
         return charSys.clocks.some((c) => matchesActorRef(c, actor));
       }
       if (actor.type === "npc") {
+        const npcSys = getNpcSystem(actor);
         return (
-          getNpcSystem(actor).isTutor ||
-          charSys.contacts.some((c) => matchesActorRef(c.actorUuid, actor))
+          npcSys.isTutor ||
+          npcSys.isMerchant ||
+          npcSys.isMedic ||
+          charSys.contacts.some((c) => matchesActorRef(c.actorUuid, actor)) ||
+          charSys.vicePurveyors.some((u) => matchesActorRef(u, actor))
         );
       }
       if (actor.type === "zone") {
@@ -750,6 +755,17 @@ function rerenderSheetsDependingOnItem(itemDoc: unknown): void {
   } else if (parent.type === "npc") {
     MerchantShopWindow.refreshForMerchant(parent.uuid);
     rerenderOpenSheets((app) => app instanceof ZoneSheet || app instanceof CrewSheet);
+  } else if (parent.type === "clock") {
+    rerenderOpenSheets((app) => {
+      if (app instanceof CharacterSheet && getCharacterSystem(app.actor).clocks.some((c) => matchesActorRef(c, parent))) {
+        (app.actor as unknown as { prepareDerivedData?: () => void }).prepareDerivedData?.();
+        return true;
+      }
+      if (app instanceof CrewSheet) {
+        return true;
+      }
+      return false;
+    });
   }
 }
 
@@ -793,12 +809,22 @@ Hooks.on("updateActor", (doc: unknown, changed: unknown, _options: unknown, _use
   if (actor.type === "clock") {
     ClocksSidebarTab.refreshAll();
     refreshClockTokenGraphics(actor.id);
+    if (getClockSystem(actor).category === "supply") {
+      refreshStatusCardTokensByType(["character", "npc"]);
+    }
     if (game.user?.isActiveGM === true) {
       void syncActorTokenMetadata(actor);
     }
   } else {
     if (supportsStatusCard(actor.type)) {
       refreshStatusCardTokenGraphics(actor.id);
+    }
+    if (actor.type === "crew") {
+      refreshStatusCardTokensByType(["character", "npc", "zone", "faction"]);
+    } else if (actor.type === "zone") {
+      refreshStatusCardTokensByType(["character", "npc", "crew"]);
+    } else if (actor.type === "character") {
+      refreshStatusCardTokensByType(["npc"]);
     }
     if (shouldRefreshDirectoriesOnUpdate(actor, changed)) {
       refreshAllDirectories();
@@ -899,25 +925,42 @@ Hooks.on("deleteActor", (doc: unknown, _options: unknown, _userId: unknown) => {
       (a) => a.type === "character" || a.type === "crew",
     ) as DisjunctusActor[]) {
       void owner.unlinkContact(actor.uuid);
+      if (owner.type === "character") {
+        const vp = getCharacterSystem(owner).vicePurveyors;
+        const nextVp = vp.filter((u) => !matchesActorRef(u, actor));
+        if (nextVp.length !== vp.length) {
+          void owner.update({ "system.vicePurveyors": nextVp });
+        }
+      }
     }
     for (const zone of game.actors.filter((a) => a.type === "zone")) {
       const zSys = getZoneSystem(zone);
       const nextNpcs = removeZoneNpc(zSys.npcs, actor);
       const nextTutors = removeZoneTutor(zSys.tutors, actor);
       const nextMerchants = removeZoneMerchant(zSys.merchants, actor);
+      const nextMedics = removeZoneMedic(zSys.medics, actor);
       const clearPoc = matchesActorRef(zSys.pointOfContactUuid, actor);
       if (
         clearPoc ||
         nextNpcs.length !== zSys.npcs.length ||
         nextTutors.length !== zSys.tutors.length ||
-        nextMerchants.length !== zSys.merchants.length
+        nextMerchants.length !== zSys.merchants.length ||
+        nextMedics.length !== zSys.medics.length
       ) {
         void zone.update({
           "system.npcs": nextNpcs,
           "system.tutors": nextTutors,
           "system.merchants": nextMerchants,
+          "system.medics": nextMedics,
           ...(clearPoc ? { "system.pointOfContactUuid": "" } : {}),
         });
+      }
+    }
+    for (const clk of game.actors.filter((a) => a.type === "clock")) {
+      const supplyNpcs = getClockSystem(clk).supplyNpcs;
+      const nextSupplyNpcs = supplyNpcs.filter((u) => !matchesActorRef(u, actor));
+      if (nextSupplyNpcs.length !== supplyNpcs.length) {
+        void clk.update({ "system.supplyNpcs": nextSupplyNpcs });
       }
     }
   } else if (actor.type === "clock") {
@@ -984,6 +1027,10 @@ Hooks.on("createItem", (doc: unknown, _options: unknown, userId: unknown) => {
   maybeUnlockForceSensitive(doc, userId);
   rerenderSheetsDependingOnItem(doc);
   refreshAllSidebarTabs();
+  const item = doc as Item | undefined;
+  if (item?.type === "gear" && (item.parent?.type === "character" || item.parent?.type === "crew" || item.parent?.type === "clock")) {
+    refreshStatusCardTokensByType(["character"]);
+  }
 });
 
 /**
@@ -996,11 +1043,18 @@ Hooks.on("updateItem", (doc: unknown, changed: unknown, _options: unknown, userI
   if (item && shouldRefreshDirectoriesOnUpdate(item, changed)) {
     refreshAllDirectories();
   }
+  if (item?.type === "gear" && (item.parent?.type === "character" || item.parent?.type === "crew" || item.parent?.type === "clock")) {
+    refreshStatusCardTokensByType(["character"]);
+  }
 });
 
 Hooks.on("deleteItem", (doc: unknown) => {
   rerenderSheetsDependingOnItem(doc);
   refreshAllSidebarTabs();
+  const item = doc as Item | undefined;
+  if (item?.type === "gear" && (item.parent?.type === "character" || item.parent?.type === "crew" || item.parent?.type === "clock")) {
+    refreshStatusCardTokensByType(["character"]);
+  }
 });
 
 /**
@@ -1242,6 +1296,175 @@ Hooks.on("renderChatMessageHTML", (message: unknown, html: unknown) => {
           await msg.update({ [`flags.${SYSTEM_ID}.darkCallsApplied`]: true });
         } catch (err) {
           console.warn("Disjunctus | Could not persist darkCallsApplied flag:", err);
+        }
+      }
+    });
+  }
+
+  const sentRollBtn = html.querySelector<HTMLButtonElement>('[data-action="open-sent-roll"]');
+  if (sentRollBtn) {
+    sentRollBtn.addEventListener("click", async () => {
+      const sentRoll = getDisjunctusChatFlags(msg).sentRoll;
+      if (!sentRoll?.actorUuid) return;
+      const actor = (await fromUuid(sentRoll.actorUuid)) as DisjunctusActor | null;
+      if (!actor || actor.type !== "character") return;
+      if (sentRoll.kind === "useForce") {
+        const cfg = normalizeUseForceDialogConfig(sentRoll.config);
+        await openUseTheForceDialog(actor, cfg.tab, cfg);
+      } else {
+        const cfg = normalizeRollDialogConfig(sentRoll.config);
+        await openRollDialog(actor, cfg.tab, cfg.selectedStat, cfg);
+      }
+    });
+  }
+
+  const acceptInvokeBtn = html.querySelector<HTMLButtonElement>('[data-action="accept-invoke-prompt"]');
+  const toughOutInvokeBtn = html.querySelector<HTMLButtonElement>(
+    '[data-action="tough-out-invoke-prompt"]',
+  );
+  if (acceptInvokeBtn || toughOutInvokeBtn) {
+    const promptFlag = getDisjunctusChatFlags(msg).invokePrompt;
+    const lockInvokeButtons = (resolution: "accepted" | "toughedOut"): void => {
+      if (acceptInvokeBtn) {
+        acceptInvokeBtn.disabled = true;
+        if (resolution === "accepted") acceptInvokeBtn.textContent = "Accepted (+1 XP)";
+      }
+      if (toughOutInvokeBtn) {
+        toughOutInvokeBtn.disabled = true;
+        if (resolution === "toughedOut") toughOutInvokeBtn.textContent = "Toughed Out";
+      }
+    };
+    const persistInvokeResolution = async (
+      resolution: "accepted" | "toughedOut",
+    ): Promise<void> => {
+      if (!msg || !promptFlag) return;
+      const canDirectUpdate =
+        game.user?.isGM === true || msg.author?.id === game.user?.id;
+      if (canDirectUpdate) {
+        try {
+          await msg.update({
+            [`flags.${SYSTEM_ID}.invokePrompt`]: {
+              ...promptFlag,
+              resolved: true,
+              resolution,
+            },
+          });
+          return;
+        } catch (err) {
+          console.warn("Disjunctus | Could not directly update invokePrompt flag:", err);
+        }
+      }
+      await dispatchGmQuery(RESOLVE_INVOKE_PROMPT_QUERY, {
+        messageId: msg.id,
+        resolution,
+      });
+    };
+
+    if (promptFlag?.resolved && promptFlag.resolution) {
+      lockInvokeButtons(promptFlag.resolution);
+    }
+
+    const handleInvokeChoice = async (resolution: "accepted" | "toughedOut"): Promise<void> => {
+      if (!promptFlag?.actorUuid || promptFlag.resolved) return;
+      const actor = (await fromUuid(promptFlag.actorUuid)) as DisjunctusActor | null;
+      if (!actor?.isOwner || actor.type !== "character") return;
+
+      lockInvokeButtons(resolution);
+
+      if (resolution === "accepted") {
+        const currentXp = getAdvancementSystem(actor).xp;
+        const nextXp = currentXp + 1;
+        const reasonSuffix = promptFlag.reason ? `: ${escapeHtml(promptFlag.reason)}` : "";
+        await actor.updateLogged(
+          "xp",
+          `Invoked ${promptFlag.kind} (${escapeHtml(promptFlag.label)})${reasonSuffix} (+1 XP: ${currentXp} → ${nextXp})`,
+          "system.levelUp.xp",
+          nextXp,
+        );
+        await ChatMessage.create({
+          speaker: ChatMessage.getSpeaker({ actor }),
+          content: `
+            <div class="disjunctus-chat-card">
+              <h3>${escapeHtml(promptFlag.kind)} Invoked — ${escapeHtml(promptFlag.label)}</h3>
+              ${promptFlag.reason ? `<p>${escapeHtml(promptFlag.reason)}</p>` : ""}
+              <p class="disjunctus-outcome"><strong>${escapeHtml(actor.name)}</strong> accepted the invoke and gained <strong>+1 XP</strong>.</p>
+            </div>
+          `,
+        });
+      } else {
+        if (promptFlag.kind === "Harm") {
+          const entries = getCharacterSystem(actor).harm.entries;
+          let targetIdx =
+            typeof promptFlag.harmIndex === "number" && promptFlag.harmIndex >= 0
+              ? promptFlag.harmIndex
+              : -1;
+          if (
+            targetIdx < 0 ||
+            targetIdx >= entries.length ||
+            `L${entries[targetIdx]?.level} ${entries[targetIdx]?.label}` !== promptFlag.label
+          ) {
+            targetIdx = entries.findIndex(
+              (e) => `L${e.level} ${e.label}` === promptFlag.label,
+            );
+          }
+          if (targetIdx >= 0) {
+            const nextEntries = entries.map((e, i) =>
+              i === targetIdx ? { ...e, toughedOut: true } : e,
+            );
+            await actor.updateLogged(
+              "harm",
+              `Toughed Out Harm (${escapeHtml(promptFlag.label)})`,
+              "system.harm.entries",
+              nextEntries,
+            );
+          }
+        }
+        await ChatMessage.create({
+          speaker: ChatMessage.getSpeaker({ actor }),
+          content: `
+            <div class="disjunctus-chat-card">
+              <h3>${escapeHtml(promptFlag.kind)} Toughed Out — ${escapeHtml(promptFlag.label)}</h3>
+              ${promptFlag.reason ? `<p>${escapeHtml(promptFlag.reason)}</p>` : ""}
+              <p class="disjunctus-outcome"><strong>${escapeHtml(actor.name)}</strong> toughed out ${escapeHtml(promptFlag.kind)} (<strong>${escapeHtml(promptFlag.label)}</strong>).</p>
+            </div>
+          `,
+        });
+      }
+
+      await persistInvokeResolution(resolution);
+    };
+
+    acceptInvokeBtn?.addEventListener("click", () => void handleInvokeChoice("accepted"));
+    toughOutInvokeBtn?.addEventListener("click", () => void handleInvokeChoice("toughedOut"));
+  }
+
+  const supplyTickBtn = html.querySelector<HTMLButtonElement>('[data-action="tick-supply-clock"]');
+  if (supplyTickBtn) {
+    const supplyFlag = getDisjunctusChatFlags(msg).supplyTickPrompt;
+    if (supplyFlag?.ticked) {
+      supplyTickBtn.disabled = true;
+      supplyTickBtn.textContent = "Ticked (+1)";
+    }
+    supplyTickBtn.addEventListener("click", async () => {
+      if (supplyTickBtn.disabled) return;
+      const clockUuid = supplyFlag?.clockUuid || supplyTickBtn.dataset.clockUuid;
+      if (!clockUuid) return;
+      const clockDoc = await fromUuid(clockUuid);
+      if (!clockDoc || !("items" in clockDoc) || clockDoc.type !== "clock") return;
+      supplyTickBtn.disabled = true;
+      const ok = await requestAdvanceClock(clockDoc, 1);
+      if (!ok) {
+        supplyTickBtn.disabled = false;
+        return;
+      }
+      supplyTickBtn.textContent = "Ticked (+1)";
+      if (msg && (game.user?.isGM === true || msg.author?.id === game.user?.id)) {
+        try {
+          await msg.update({
+            [`flags.${SYSTEM_ID}.supplyTickPrompt`]: { clockUuid, ticked: true },
+          });
+        } catch (err) {
+          console.warn("Disjunctus | Could not persist supplyTickPrompt flag:", err);
         }
       }
     });

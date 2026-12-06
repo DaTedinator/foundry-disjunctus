@@ -12,11 +12,14 @@ import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
 import {
   computeZoneHeatUpdate,
   groupZoneUpgradesByType,
+  removeZoneMedic,
   removeZoneMerchant,
   removeZoneNpc,
   removeZoneTutor,
+  toggleZoneMedicUnlocked,
   toggleZoneMerchantUnlocked,
   toggleZoneTutorUnlocked,
+  upsertZoneMedic,
   upsertZoneMerchant,
   upsertZoneNpc,
   upsertZoneTutor,
@@ -67,6 +70,10 @@ interface ZoneMerchantView extends ZoneTutorView {
   readonly itemCount: number;
 }
 
+interface ZoneMedicView extends ZoneTutorView {
+  readonly medicTier: number;
+}
+
 interface ZoneFactionView {
   readonly uuid: string;
   readonly name: string;
@@ -94,6 +101,8 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
       unlinkZoneTutor: ZoneSheet.prototype._onUnlinkZoneTutor,
       toggleZoneMerchant: ZoneSheet.prototype._onToggleZoneMerchant,
       unlinkZoneMerchant: ZoneSheet.prototype._onUnlinkZoneMerchant,
+      toggleZoneMedic: ZoneSheet.prototype._onToggleZoneMedic,
+      unlinkZoneMedic: ZoneSheet.prototype._onUnlinkZoneMedic,
       openMerchantShop: ZoneSheet.prototype._onOpenMerchantShop,
       unlinkCrew: ZoneSheet.prototype._onUnlinkCrew,
       createZoneUpgrade: ZoneSheet.prototype._onCreateZoneUpgrade,
@@ -249,6 +258,22 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
       });
     }
 
+    const zoneMedics: ZoneMedicView[] = [];
+    for (const medEntry of sys.medics) {
+      const medicDoc = await fromUuid(medEntry.actorUuid);
+      if (!medicDoc || !("items" in medicDoc) || medicDoc.type !== "npc") continue;
+      const mSys = getNpcSystem(medicDoc);
+      zoneMedics.push({
+        uuid: medicDoc.uuid,
+        name: medicDoc.name,
+        img: medicDoc.img,
+        hasCustomImage: !isDefaultDocumentImage(medicDoc.img),
+        slug: mSys.slug,
+        unlocked: medEntry.unlocked,
+        medicTier: mSys.medicTier,
+      });
+    }
+
     const linkedClocks = await resolveLinkedClocks(sys.clocks);
     const [descriptionField, notesField] = await Promise.all([
       enrichRichTextField(sys.description, this.actor, this.isEditable),
@@ -271,6 +296,7 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
       zoneUpgradeGroups,
       zoneTutors,
       zoneMerchants,
+      zoneMedics,
       linkedFactions,
       linkedNpcs,
       linkedCrews,
@@ -323,7 +349,7 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
     }
     if (actor.type === "npc") {
       const nSys = getNpcSystem(actor);
-      if (nSys.isTutor || nSys.isMerchant) {
+      if (nSys.isTutor || nSys.isMerchant || nSys.isMedic) {
         const zSys = getZoneSystem(this.actor);
         const updates: Record<string, unknown> = {};
         if (nSys.isTutor) {
@@ -331,6 +357,9 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
         }
         if (nSys.isMerchant) {
           updates["system.merchants"] = upsertZoneMerchant(zSys.merchants, actor);
+        }
+        if (nSys.isMedic) {
+          updates["system.medics"] = upsertZoneMedic(zSys.medics, actor);
         }
         await this.actor.update(updates);
         await ensureNpcObserverOwnership(actor);
@@ -473,6 +502,40 @@ export class ZoneSheet extends BaseDisjunctusActorSheet {
     if (doc && "items" in doc && doc.type === "npc") {
       await MerchantShopWindow.openForMerchant(doc);
     }
+  }
+
+  async _onToggleZoneMedic(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    const uuid =
+      target.dataset.medicUuid ?? target.closest<HTMLElement>("[data-medic-uuid]")?.dataset.medicUuid;
+    if (!uuid) return;
+    const res = toggleZoneMedicUnlocked(getZoneSystem(this.actor).medics, {
+      uuid,
+      id: uuid.split(".").pop() ?? uuid,
+    });
+    if (res.changed) {
+      await this.actor.update({ "system.medics": res.medics });
+      if (res.unlocked) {
+        const doc = await fromUuid(uuid);
+        if (doc && "items" in doc && doc.type === "npc") {
+          await ensureNpcObserverOwnership(doc);
+        }
+      }
+      const medicName = game.actors.contents.find((a) => matchesActorRef(uuid, a))?.name ?? "Medic";
+      await recordLogNote("crew", this.actor, `Toggled Medic: ${medicName}`);
+    }
+  }
+
+  async _onUnlinkZoneMedic(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    const uuid =
+      target.dataset.medicUuid ?? target.closest<HTMLElement>("[data-medic-uuid]")?.dataset.medicUuid;
+    if (!uuid) return;
+    const next = removeZoneMedic(getZoneSystem(this.actor).medics, {
+      uuid,
+      id: uuid.split(".").pop() ?? uuid,
+    });
+    await this.actor.update({ "system.medics": next });
   }
 
   async _onUnlinkFaction(_event: Event, target: HTMLElement): Promise<void> {

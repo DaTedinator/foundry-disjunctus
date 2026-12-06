@@ -70,22 +70,21 @@ export async function promptDarkSideCheck(actor: DisjunctusActor): Promise<void>
   if (sys.tempted) {
     await actor.exitTemptationWithTrauma();
   } else if (severity.enterTemptation && !actualized) {
-    const prevStress = sys.stress.value;
-    await actor.update({
-      "system.tempted": true,
-      "system.stress.value": severity.stressCost,
-    });
+    await actor.update({ "system.tempted": true });
     await recordSheetChange("stress", actor, "Tempted: No → Yes", "system.tempted", false, true);
-    await recordSheetChange(
-      "stress",
-      actor,
-      `Stress: ${prevStress} → ${severity.stressCost}`,
-      "system.stress.value",
-      prevStress,
-      severity.stressCost,
-    );
-  } else {
+  } else if (severity.stressCost > 0) {
     await actor.adjustStress(severity.stressCost);
+  }
+
+  let outcomeHtml = "";
+  if (sys.tempted) {
+    outcomeHtml = "Triggered <strong>Trauma</strong> and exited <strong>Temptation</strong>.";
+  } else if (severity.enterTemptation && !actualized) {
+    outcomeHtml = "Immediately entered <strong>Temptation</strong>.";
+  } else if (severity.enterTemptation && actualized) {
+    outcomeHtml = "Already <strong>Actualized</strong> — cannot enter Temptation (Stress unchanged).";
+  } else {
+    outcomeHtml = `Took <strong>${severity.stressCost} Stress</strong>.`;
   }
 
   await ChatMessage.create({
@@ -93,11 +92,7 @@ export async function promptDarkSideCheck(actor: DisjunctusActor): Promise<void>
     content: `
       <div class="disjunctus-chat-card">
         <h3>Dark Side Act — ${severity.kind.toUpperCase()} Transgression (${yesCount}/5)</h3>
-        <p>${
-          severity.enterTemptation && !actualized
-            ? "Immediately entered <strong>Temptation</strong> with Stress set to <strong>1</strong>."
-            : `Took <strong>${severity.stressCost} Stress</strong>.`
-        }</p>
+        <p>${outcomeHtml}</p>
       </div>
     `,
   });

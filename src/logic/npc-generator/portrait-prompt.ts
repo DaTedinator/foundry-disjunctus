@@ -1,3 +1,4 @@
+import { getSpeciesFieldLabels } from "./traits.js";
 import type { GeneratedNpc } from "./types.js";
 
 const SPECIES_ANATOMY_HINTS: Readonly<Record<string, string>> = {
@@ -130,44 +131,100 @@ function resolveProfessionKit(npc: GeneratedNpc): ProfessionVisualKit {
 }
 
 /**
- * Build a rich, art-directed character portrait prompt from a `GeneratedNpc` (or minimal
- * NPC metadata snapshot), formatted as a full-body Star Wars RPG sourcebook concept art
- * illustration on a clean light neutral gray background with zero scenery clutter.
- *
- * @param npc - Structured generated NPC payload.
- * @returns Clean single-string image generation prompt suitable for saving in `flags.disjunctus.portraitPrompt`.
+ * Live editable NPC Actor fields consumed by `buildLiveNpcPortraitPrompt`.
  */
-export function buildNpcPortraitPrompt(npc: GeneratedNpc): string {
-  const speciesLower = npc.identity.species.trim().toLowerCase();
+export interface LiveNpcPromptSnapshot {
+  readonly name: string;
+  readonly species?: string;
+  readonly slug?: string;
+  readonly factionName?: string;
+  readonly factionRole?: string;
+  readonly gender?: string;
+  readonly homeworld?: string;
+  readonly height?: string;
+  readonly skinLabel?: string;
+  readonly skinColor?: string;
+  readonly featureLabel?: string;
+  readonly featureDesc?: string;
+  readonly eyeColor?: string;
+  readonly firstLook?: string;
+  readonly demeanor?: string;
+  readonly tags?: readonly string[];
+  readonly descriptionText?: string;
+}
+
+function parseHeightCueFromString(rawHeight: string | undefined, isDroid: boolean): string {
+  if (!rawHeight?.trim()) return isDroid ? "medium-frame standing" : "well-proportioned standing";
+  const cmMatch = rawHeight.match(/(\d+(?:\.\d+)?)\s*cm/i);
+  if (cmMatch?.[1]) {
+    return inferHeightCue(Number(cmMatch[1]), isDroid);
+  }
+  return rawHeight.trim();
+}
+
+function composePortraitPrompt(params: {
+  readonly species: string;
+  readonly gender: string;
+  readonly roleText: string;
+  readonly heightCue: string;
+  readonly skinPhrase: string | null;
+  readonly featurePhrase: string | null;
+  readonly eyePhrase: string | null;
+  readonly visualDescriptors: readonly string[];
+  readonly demeanorList: readonly string[];
+  readonly kitHay: string;
+  readonly tags: readonly string[];
+}): string {
+  const speciesLower = params.species.trim().toLowerCase();
   const isDroid = speciesLower === "droid";
   const anatomyHint = SPECIES_ANATOMY_HINTS[speciesLower];
-  const buildCue = inferHeightCue(npc.appearance.heightCm, isDroid);
 
-  const skinPart = `${npc.appearance.skinOrCovering.color.toLowerCase()} ${npc.appearance.skinOrCovering.type.toLowerCase()}`;
-  const hairPart = npc.appearance.hairOrFeature
-    ? `${npc.appearance.hairOrFeature.length.toLowerCase()} ${npc.appearance.hairOrFeature.color.toLowerCase()} ${npc.appearance.hairOrFeature.type.toLowerCase()}`
-    : null;
-  const eyePart = `${npc.appearance.eyeColor.toLowerCase()} eyes`;
+  const traitList = [params.skinPhrase, params.featurePhrase, params.eyePhrase].filter(
+    (x): x is string => Boolean(x),
+  );
+  const withClause =
+    traitList.length === 0
+      ? ""
+      : traitList.length === 1
+        ? ` with ${traitList[0]}`
+        : traitList.length === 2
+          ? ` with ${traitList[0]} and ${traitList[1]}`
+          : ` with ${traitList.slice(0, -1).join(", ")}, and ${traitList[traitList.length - 1]}`;
 
-  const visualDescriptors = npc.appearance.descriptors
-    .map((d) => d.trim().toLowerCase())
-    .filter((d) => d.length > 0 && !NON_VISUAL_DESCRIPTORS.has(d));
-
-  const titlePrefix = npc.name.title ? `${npc.name.title.toLowerCase()} ` : "";
   const subjectHeader = isDroid
-    ? `${buildCue} Star Wars ${npc.identity.profession.toLowerCase()} droid with ${skinPart} and ${eyePart}`
-    : `${buildCue} ${npc.identity.gender.toLowerCase()} ${npc.identity.species} ${titlePrefix}${npc.identity.profession.toLowerCase()} with ${skinPart}${hairPart ? `, ${hairPart}` : ""}, and ${eyePart}`;
+    ? `${params.heightCue} Star Wars ${params.roleText} droid${withClause}`
+    : `${params.heightCue} ${params.gender} ${params.species} ${params.roleText}${withClause}`;
 
   const featureSentence = anatomyHint
-    ? `${anatomyHint}${visualDescriptors.length > 0 ? `, noticeably ${visualDescriptors.join(", ")}` : ""}`
-    : visualDescriptors.length > 0
-      ? `noticeably ${visualDescriptors.join(", ")}`
+    ? `${anatomyHint}${params.visualDescriptors.length > 0 ? `, noticeably ${params.visualDescriptors.join(", ")}` : ""}`
+    : params.visualDescriptors.length > 0
+      ? `noticeably ${params.visualDescriptors.join(", ")}`
       : "";
 
-  const kit = resolveProfessionKit(npc);
+  const syntheticForKit: GeneratedNpc = {
+    meta: { generatorVersion: "1.0.0", seed: "kit" },
+    name: { title: null, first: "", last: null, full: "" },
+    identity: {
+      species: params.species,
+      gender: params.gender,
+      homeworld: "",
+      tags: params.tags,
+      profession: params.kitHay,
+      slug: params.roleText,
+    },
+    appearance: {
+      heightCm: 175,
+      skinOrCovering: { type: "Skin", color: "Natural" },
+      hairOrFeature: null,
+      eyeColor: "Dark",
+      descriptors: [],
+    },
+    personality: { demeanor: [] },
+  };
+  const kit = resolveProfessionKit(syntheticForKit);
   const demeanor =
-    npc.personality.demeanor.length > 0
-      ? `${npc.personality.demeanor.slice(0, 2).join(" and ").toLowerCase()} expression and stance`
+    params.demeanorList.length > 0
+      ? `${params.demeanorList.slice(0, 2).join(" and ").toLowerCase()} expression and stance`
       : "composed standing posture";
 
   const segments = [
@@ -182,44 +239,110 @@ export function buildNpcPortraitPrompt(npc: GeneratedNpc): string {
 }
 
 /**
+ * Build a rich, art-directed character portrait prompt from a `GeneratedNpc` payload,
+ * formatted as a full-body Star Wars RPG sourcebook concept art illustration.
+ *
+ * @param npc - Structured generated NPC payload.
+ * @returns Clean single-string image generation prompt.
+ */
+export function buildNpcPortraitPrompt(npc: GeneratedNpc): string {
+  const titlePrefix = npc.name.title ? `${npc.name.title.toLowerCase()} ` : "";
+  const visualDescriptors = npc.appearance.descriptors
+    .map((d) => d.trim().toLowerCase())
+    .filter((d) => d.length > 0 && !NON_VISUAL_DESCRIPTORS.has(d));
+
+  return composePortraitPrompt({
+    species: npc.identity.species,
+    gender: npc.identity.gender.toLowerCase(),
+    roleText: `${titlePrefix}${npc.identity.profession.toLowerCase()}`.trim(),
+    heightCue: inferHeightCue(
+      npc.appearance.heightCm,
+      npc.identity.species.trim().toLowerCase() === "droid",
+    ),
+    skinPhrase: `${npc.appearance.skinOrCovering.color.toLowerCase()} ${npc.appearance.skinOrCovering.type.toLowerCase()}`,
+    featurePhrase: npc.appearance.hairOrFeature
+      ? `${npc.appearance.hairOrFeature.length.toLowerCase()} ${npc.appearance.hairOrFeature.color.toLowerCase()} ${npc.appearance.hairOrFeature.type.toLowerCase()}`
+      : null,
+    eyePhrase: `${npc.appearance.eyeColor.toLowerCase()} eyes`,
+    visualDescriptors,
+    demeanorList: npc.personality.demeanor,
+    kitHay: `${npc.identity.profession} ${npc.name.title ?? ""}`,
+    tags: npc.identity.tags,
+  });
+}
+
+/**
+ * Build a live portrait generation prompt on-the-fly from an NPC Actor's current
+ * editable sheet fields (`species`, `slug`, `gender`, `height`, covering/feature,
+ * `eyeColor`, `firstLook`, `demeanor`, `factionRole`, `contactTags`, and fallback description).
+ *
+ * @param snapshot - Current live NPC fields snapshot.
+ * @returns Single-string art-directed portrait prompt.
+ */
+export function buildLiveNpcPortraitPrompt(snapshot: LiveNpcPromptSnapshot): string {
+  const species = snapshot.species?.trim() || "Human";
+  const isDroid = species.trim().toLowerCase() === "droid";
+  const defaults = getSpeciesFieldLabels(species);
+  const slug = snapshot.slug?.trim() || "Spacer";
+  const gender = snapshot.gender?.trim().toLowerCase() || "adult";
+
+  const skinLabel = (snapshot.skinLabel?.trim() || defaults.skinLabel).toLowerCase();
+  const skinColor = snapshot.skinColor?.trim().toLowerCase() || "";
+  const skinPhrase = skinColor ? `${skinColor} ${skinLabel}` : null;
+
+  const featureLabel = (snapshot.featureLabel?.trim() || defaults.featureLabel).toLowerCase();
+  const featureDesc = snapshot.featureDesc?.trim().toLowerCase() || "";
+  const featurePhrase = featureDesc ? `${featureDesc} ${featureLabel}` : null;
+
+  const eyeColor = snapshot.eyeColor?.trim().toLowerCase() || "";
+  const eyePhrase = eyeColor
+    ? eyeColor.includes("eye") || eyeColor.includes("receptor") || eyeColor.includes("sensor")
+      ? eyeColor
+      : `${eyeColor} eyes`
+    : null;
+
+  const firstLookItems = (snapshot.firstLook ?? "")
+    .split(",")
+    .map((d) => d.trim().toLowerCase())
+    .filter((d) => d.length > 0 && !NON_VISUAL_DESCRIPTORS.has(d));
+
+  const fallbackDesc =
+    firstLookItems.length === 0 && snapshot.descriptionText
+      ? snapshot.descriptionText
+          .replace(/<[^>]*>/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 120)
+      : "";
+  const visualDescriptors = fallbackDesc ? [fallbackDesc] : firstLookItems;
+
+  const demeanorList = (snapshot.demeanor ?? "")
+    .split(",")
+    .map((d) => d.trim())
+    .filter(Boolean);
+
+  return composePortraitPrompt({
+    species,
+    gender,
+    roleText: slug,
+    heightCue: parseHeightCueFromString(snapshot.height, isDroid),
+    skinPhrase,
+    featurePhrase,
+    eyePhrase,
+    visualDescriptors,
+    demeanorList,
+    kitHay: `${slug} ${snapshot.factionRole ?? ""} ${snapshot.factionName ?? ""}`,
+    tags: snapshot.tags ?? [],
+  });
+}
+
+/**
  * Fallback pure builder constructing a portrait prompt from an existing NPC Actor's
- * sheet fields (`name`, `species`, `slug`, `contactTags`, plain text `description`)
- * when no generator metadata was originally stored.
+ * sheet fields (`name`, `species`, `slug`, `contactTags`, plain text `description`).
  *
  * @param snapshot - Lightweight NPC Actor fields.
  * @returns Clean image generation prompt string.
  */
-export function buildPortraitPromptFromActorSnapshot(snapshot: {
-  readonly name: string;
-  readonly species?: string;
-  readonly slug?: string;
-  readonly tags?: readonly string[];
-  readonly descriptionText?: string;
-}): string {
-  const species = snapshot.species?.trim() || "Human";
-  const slug = snapshot.slug?.trim() || "Spacer";
-  const isDroid = species.toLowerCase() === "droid";
-  const synthetic: GeneratedNpc = {
-    meta: { generatorVersion: "1.0.0", seed: "manual" },
-    name: { title: null, first: snapshot.name || "Unknown", last: null, full: snapshot.name || "Unknown" },
-    identity: {
-      species,
-      gender: "Adult",
-      homeworld: "Outer Rim",
-      tags: snapshot.tags ?? [],
-      profession: slug,
-      slug,
-    },
-    appearance: {
-      heightCm: 175,
-      skinOrCovering: { type: isDroid ? "Plating" : "Skin", color: "Natural" },
-      hairOrFeature: null,
-      eyeColor: isDroid ? "Amber photoreceptors" : "Sharp",
-      descriptors: snapshot.descriptionText
-        ? [snapshot.descriptionText.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120)].filter(Boolean)
-        : [],
-    },
-    personality: { demeanor: [] },
-  };
-  return buildNpcPortraitPrompt(synthetic);
+export function buildPortraitPromptFromActorSnapshot(snapshot: LiveNpcPromptSnapshot): string {
+  return buildLiveNpcPortraitPrompt(snapshot);
 }

@@ -3,8 +3,15 @@ import type { DisjunctusActor } from "../documents/actor.js";
 import { requestAdvanceClock } from "../documents/gm-queries.js";
 import { CLOCK_STYLE_CONFIG, toClockViewData } from "../logic/clocks.js";
 import { describeEventReward } from "../logic/events.js";
+import { compareGearByLoadAndName } from "../logic/gear.js";
 import { transformClockSubmitData } from "../logic/sheet-submit.js";
-import { getCharacterSystem, getClockSystem, getCrewSystem } from "../types/system.js";
+import {
+  getCharacterSystem,
+  getClockSystem,
+  getCrewSystem,
+  getGearSystem,
+  getNpcSystem,
+} from "../types/system.js";
 import { openEventBuilderDialog } from "./event-dialogs.js";
 import { bindInlineClickEdits, enrichRichTextField } from "./sheet-helpers.js";
 
@@ -27,6 +34,10 @@ export class ClockSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       toggleSetup: ClockSheet.prototype._onToggleSetup,
       editCompletionEvent: ClockSheet.prototype._onEditCompletionEvent,
       clearCompletionEvent: ClockSheet.prototype._onClearCompletionEvent,
+      openSupplyItem: ClockSheet.prototype._onOpenSupplyItem,
+      deleteSupplyItem: ClockSheet.prototype._onDeleteSupplyItem,
+      openSupplyNpc: ClockSheet.prototype._onOpenSupplyNpc,
+      unlinkSupplyNpc: ClockSheet.prototype._onUnlinkSupplyNpc,
     },
   };
 
@@ -73,6 +84,50 @@ export class ClockSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
             }
           : {};
 
+    const isSupply = view.category === "supply";
+    const supplyItems = isSupply
+      ? this.actor.items.contents
+          .filter((i) => i.type === "gear")
+          .map((item) => {
+            const gSys = getGearSystem(item);
+            return {
+              id: item.id,
+              name: item.name,
+              load: gSys.load,
+              fine: gSys.fine,
+              summary: gSys.summary,
+            };
+          })
+          .sort(compareGearByLoadAndName)
+      : [];
+
+    const supplyNpcs: Array<{
+      readonly uuid: string;
+      readonly name: string;
+      readonly slug: string;
+      readonly rolesLabel: string;
+    }> = [];
+    if (isSupply) {
+      for (const npcUuid of sys.supplyNpcs) {
+        if (!npcUuid.trim()) continue;
+        const npcDoc = await fromUuid(npcUuid.trim());
+        if (!npcDoc || !("items" in npcDoc) || npcDoc.type !== "npc") continue;
+        const nSys = getNpcSystem(npcDoc);
+        const roles: string[] = [];
+        if (nSys.isTutor) roles.push("Tutor");
+        if (nSys.isMerchant) roles.push("Merchant");
+        if (nSys.isMedic) roles.push(`Medic T${nSys.medicTier}`);
+        if (nSys.isCohort) roles.push("Cohort");
+        if (nSys.isVicePurveyor) roles.push("Vice Purveyor");
+        supplyNpcs.push({
+          uuid: npcDoc.uuid,
+          name: npcDoc.name,
+          slug: nSys.slug,
+          rolesLabel: roles.join(" · "),
+        });
+      }
+    }
+
     return {
       actor: this.actor,
       system: sys,
@@ -84,6 +139,9 @@ export class ClockSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       subClocks: view.subClocks,
       category: view.category,
       categoryLabel: view.categoryLabel,
+      isSupply,
+      supplyItems,
+      supplyNpcs,
       missionCategories: categories
         .filter((c) => c.group === "Mission")
         .map((c) => ({ ...c, selected: c.key === view.category })),
@@ -115,6 +173,59 @@ export class ClockSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
         void requestAdvanceClock(this.actor, -1);
       });
     }
+  }
+
+  override async _onDropItem(_event: DragEvent, item: Item): Promise<Item | null> {
+    if (!this.isEditable) return null;
+    if (getClockSystem(this.actor).category !== "supply") return null;
+    if (item.parent?.id === this.actor.id || item.type !== "gear") return null;
+    const data = item.toObject() as Record<string, unknown>;
+    const rawSys =
+      typeof data.system === "object" && data.system !== null
+        ? (data.system as Record<string, unknown>)
+        : {};
+    data.system = { ...rawSys, carried: false };
+    await this.actor.createEmbeddedDocuments("Item", [data]);
+    return item;
+  }
+
+  override async _onDropActor(_event: DragEvent, actor: Actor): Promise<Actor | null> {
+    if (!this.isEditable) return null;
+    if (getClockSystem(this.actor).category !== "supply") return null;
+    if (actor.type !== "npc") return null;
+    const current = getClockSystem(this.actor).supplyNpcs;
+    if (!current.some((u) => matchesActorRef(u, actor))) {
+      await this.actor.update({ "system.supplyNpcs": [...current, actor.uuid] });
+    }
+    return actor;
+  }
+
+  async _onOpenSupplyItem(_event: Event, target: HTMLElement): Promise<void> {
+    const itemId = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId;
+    if (itemId) this.actor.items.get(itemId)?.sheet?.render(true);
+  }
+
+  async _onDeleteSupplyItem(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    const itemId = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId;
+    if (itemId) await this.actor.deleteEmbeddedDocuments("Item", [itemId]);
+  }
+
+  async _onOpenSupplyNpc(_event: Event, target: HTMLElement): Promise<void> {
+    const uuid = target.closest<HTMLElement>("[data-npc-uuid]")?.dataset.npcUuid;
+    if (!uuid) return;
+    const doc = await fromUuid(uuid);
+    doc?.sheet?.render(true);
+  }
+
+  async _onUnlinkSupplyNpc(_event: Event, target: HTMLElement): Promise<void> {
+    if (!this.isEditable) return;
+    const uuid = target.closest<HTMLElement>("[data-npc-uuid]")?.dataset.npcUuid;
+    if (!uuid) return;
+    const next = getClockSystem(this.actor).supplyNpcs.filter(
+      (u) => !matchesActorRef(u, { uuid, id: uuid.split(".").pop() ?? "" }),
+    );
+    await this.actor.update({ "system.supplyNpcs": next });
   }
 
   override _processFormData(

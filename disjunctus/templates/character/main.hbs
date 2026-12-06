@@ -229,6 +229,22 @@
                 {{/each}}
               </ul>
             {{/if}}
+            {{#if discreetSupplyGear.length}}
+              <ul class="gear-list gear-supply-section">
+                {{#each discreetSupplyGear}}
+                  <li data-supply-clock-uuid="{{this.supplyClockUuid}}" data-supply-item-id="{{this.supplyItemId}}">
+                    <div class="gear-row">
+                      {{#if this.isZeroLoad}}
+                        <input type="checkbox" checked disabled data-tooltip="0-Load (Always available)" />
+                      {{else}}
+                        <input type="checkbox" data-action="toggleCarried" {{#if this.carried}}checked{{/if}} />
+                      {{/if}}
+                      <span class="gear-name {{#if this.isZeroLoad}}zero-load{{/if}} {{#if this.fine}}item-fine{{/if}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</span>
+                    </div>
+                  </li>
+                {{/each}}
+              </ul>
+            {{/if}}
           </div>
 
           <div class="gear-group {{#if isDiscreet}}load-dimmed{{/if}}">
@@ -270,6 +286,21 @@
                       {{#if @root.editable}}
                         <button type="button" class="subtle-x" data-action="deleteItem">×</button>
                       {{/if}}
+                    </div>
+                  </li>
+                {{/each}}
+              </ul>
+            {{/if}}
+            {{#if conspicuousSupplyGear.length}}
+              <ul class="gear-list gear-supply-section">
+                {{#each conspicuousSupplyGear}}
+                  <li data-supply-clock-uuid="{{this.supplyClockUuid}}" data-supply-item-id="{{this.supplyItemId}}" class="{{#if (and @root.isDiscreet (not this.carried))}}dimmed-item{{/if}}">
+                    <div class="gear-row">
+                      <span class="double-check">
+                        <input type="checkbox" data-action="toggleCarried" {{#if this.carried}}checked{{/if}} />
+                        <input type="checkbox" data-action="toggleCarried" {{#if this.carried}}checked{{/if}} />
+                      </span>
+                      <span class="gear-name {{#if this.fine}}item-fine{{/if}}" {{#if this.summary}}data-tooltip-html="{{this.summary}}"{{/if}}>{{this.name}}</span>
                     </div>
                   </li>
                 {{/each}}

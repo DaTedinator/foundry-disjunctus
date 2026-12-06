@@ -44,6 +44,7 @@ export class ClockData extends foundry.abstract.TypeDataModel {
       completionEvent: new fields.ObjectField({ required: false, nullable: true, initial: null }),
       completionTriggered: new fields.BooleanField({ required: true, initial: false }),
       deleteOnComplete: new fields.BooleanField({ required: true, initial: false }),
+      supplyNpcs: new fields.ArrayField(new fields.DocumentUUIDField({ type: "Actor" })),
     };
   }
 

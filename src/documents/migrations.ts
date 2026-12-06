@@ -1,9 +1,10 @@
 import { SYSTEM_ID } from "../data/constants.js";
 import {
   CURRENT_MIGRATION_VERSION,
+  planNpcDescriptionMigration,
   planUniversalGearMigration,
 } from "../logic/migrations.js";
-import { getGearSystem } from "../types/system.js";
+import { getGearSystem, getNpcSystem } from "../types/system.js";
 
 function readMigrationVersion(): number {
   try {
@@ -75,12 +76,50 @@ export async function runSystemMigrations(force = false): Promise<void> {
       }
     }
 
-    await game.settings.set(SYSTEM_ID, "migrationVersion", CURRENT_MIGRATION_VERSION);
-
     if (plan.hasChanges) {
       ui.notifications.info(
-        `Disjunctus Migration v${CURRENT_MIGRATION_VERSION}: Seeded Armory on ${plan.crewAdditions.length} Crew(s), cleaned standard universal gear on ${plan.characterRemovals.length} Character(s).`,
+        `Disjunctus Migration v1: Seeded Armory on ${plan.crewAdditions.length} Crew(s), cleaned standard universal gear on ${plan.characterRemovals.length} Character(s).`,
       );
     }
   }
+
+  if (force || currentVersion < 2) {
+    const npcSnapshots = game.actors.contents
+      .filter((a) => a.type === "npc")
+      .map((npc) => {
+        const nSys = getNpcSystem(npc);
+        return {
+          id: npc.id,
+          name: npc.name,
+          species: nSys.species,
+          gender: nSys.gender,
+          homeworld: nSys.homeworld,
+          height: nSys.height,
+          skinLabel: nSys.skinLabel,
+          skinColor: nSys.skinColor,
+          featureLabel: nSys.featureLabel,
+          featureDesc: nSys.featureDesc,
+          eyeColor: nSys.eyeColor,
+          firstLook: nSys.firstLook,
+          demeanor: nSys.demeanor,
+          description: nSys.description,
+        };
+      });
+
+    const npcUpdates = planNpcDescriptionMigration(npcSnapshots);
+    for (const upd of npcUpdates) {
+      const npcActor = game.actors.get(upd.npcId);
+      if (npcActor) {
+        await npcActor.update(upd.patch);
+      }
+    }
+
+    if (npcUpdates.length > 0) {
+      ui.notifications.info(
+        `Disjunctus Migration v2: Migrated structured appearance traits on ${npcUpdates.length} NPC(s).`,
+      );
+    }
+  }
+
+  await game.settings.set(SYSTEM_ID, "migrationVersion", CURRENT_MIGRATION_VERSION);
 }

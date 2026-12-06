@@ -1,12 +1,12 @@
 import { DEFAULT_CREW_XP_PER_LEVEL, DEFAULT_XP_PER_LEVEL } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
-import { createCategorizedClock } from "../documents/clock.js";
+import { createCategorizedClock, postSupplyClockTickPrompt } from "../documents/clock.js";
 import {
   triggerCharacterLevelUp,
   triggerCrewLevelUp,
   triggerOverindulgeEvent,
 } from "../documents/events.js";
-import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
+import { recordLogNote } from "../logging/change-log.js";
 import { getWorldNumberSetting } from "../logging/settings.js";
 import {
   computeAdvancementXp,
@@ -14,16 +14,33 @@ import {
   resolveCharacterXpTriggers,
   resolveCrewXpTriggers,
 } from "../logic/downtime.js";
+import { collectAvailableMedicUuids } from "../logic/relations.js";
 import { escapeHtml } from "../logic/text.js";
-import { getAdvancementSystem, getCharacterSystem, getClassSystem } from "../types/system.js";
 import {
+  getAdvancementSystem,
+  getCharacterSystem,
+  getClassSystem,
+  getCrewSystem,
+  getNpcSystem,
+  getZoneSystem,
+} from "../types/system.js";
+import {
+  applyWorkForCoin,
   consumeDowntimeAction,
   openRecoverDialog,
+  openWorkDialog,
   openWorkProjectDialog,
   openXpTriggerEventDialog,
+  type AvailableMedicOption,
 } from "./downtime-dialogs.js";
 import { EventWindow } from "./event-window.js";
-import { removeArrayEntry, resolveLinkedClocks } from "./sheet-helpers.js";
+import {
+  buildSupplyZoneSnapshots,
+  findUsableSupplyClockForNpc,
+  removeArrayEntry,
+  resolveLinkedClocks,
+  resolveSupplyClockBundles,
+} from "./sheet-helpers.js";
 
 /**
  * Execute Indulge Vice for `actor`, consuming Coin/Stash, resetting Stress,
@@ -40,6 +57,7 @@ export async function handleIndulgeVice(actor: DisjunctusActor): Promise<void> {
   const stash = sys.stash;
   const spendCoinForAction = sys.downtime.spendCoin;
   const actionsTaken = sys.downtime.actionsTaken;
+  const extraCoinActions = sys.downtime.extraCoinActions;
 
   const result = computeIndulgeVice({
     stress: currentStress,
@@ -62,6 +80,7 @@ export async function handleIndulgeVice(actor: DisjunctusActor): Promise<void> {
     "system.coin": result.nextCoin,
     "system.stash": result.nextStash,
     "system.downtime.actionsTaken": nextActions,
+    ...(spendCoinForAction ? { "system.downtime.extraCoinActions": extraCoinActions + 1 } : {}),
     ...(shouldAutoCheckCoin ? { "system.downtime.spendCoin": true } : {}),
   });
 
@@ -93,6 +112,7 @@ export async function handleIndulgeVice(actor: DisjunctusActor): Promise<void> {
 export async function handleResetDowntime(actor: DisjunctusActor): Promise<void> {
   await actor.update({
     "system.downtime.actionsTaken": 0,
+    "system.downtime.extraCoinActions": 0,
     "system.downtime.spendCoin": false,
   });
   await recordLogNote("downtime", actor, "Reset Downtime actions");
@@ -122,31 +142,18 @@ export async function handleAcquire(actor: DisjunctusActor): Promise<void> {
  * @param actor - Character Actor performing Work — For Coin.
  */
 export async function handleWorkForCoin(actor: DisjunctusActor): Promise<void> {
-  if (!(await consumeDowntimeAction(actor))) return;
-  const { coin, stash } = getCharacterSystem(actor);
-  if (coin < 4) {
-    const nextCoin = coin + 1;
-    await actor.update({ "system.coin": nextCoin });
-    await recordSheetChange(
-      "downtime",
-      actor,
-      `Work — For Coin: Coin ${coin} → ${nextCoin}`,
-      "system.coin",
-      coin,
-      nextCoin,
-    );
-  } else {
-    const nextStash = Math.min(40, stash + 2);
-    await actor.update({ "system.stash": nextStash });
-    await recordSheetChange(
-      "downtime",
-      actor,
-      `Work — For Coin: Stash ${stash} → ${nextStash} (Coin full)`,
-      "system.stash",
-      stash,
-      nextStash,
-    );
-  }
+  await applyWorkForCoin(actor);
+}
+
+/**
+ * Open the unified tabbed Work dialog (`Project` tab default, `Coin` tab second).
+ *
+ * @param actor - Character Actor performing Work.
+ */
+export async function handleWork(actor: DisjunctusActor): Promise<void> {
+  const linkedClocks = await resolveLinkedClocks(getCharacterSystem(actor).clocks);
+  const projectClocks = linkedClocks.filter((c) => c.category === "project");
+  await openWorkDialog(actor, projectClocks, "project");
 }
 
 /**
@@ -161,12 +168,73 @@ export async function handleWorkOnProject(actor: DisjunctusActor): Promise<void>
 }
 
 /**
- * Open the Recover Downtime dialog for `actor`.
+ * Open the Recover Downtime dialog for `actor`, pre-populating unlocked Zone Medics
+ * (respecting the Crew's Active Zone filter) plus usable Supply Clock Medics.
  *
  * @param actor - Character Actor recovering from Harm.
  */
 export async function handleRecover(actor: DisjunctusActor): Promise<void> {
-  await openRecoverDialog(actor);
+  const sys = getCharacterSystem(actor);
+  const availableMedics: AvailableMedicOption[] = [];
+  const rawCrewUuid = sys.crewUuid.trim();
+  const crewDoc = rawCrewUuid ? await fromUuid(rawCrewUuid) : null;
+  let activeZoneUuid = "";
+  if (crewDoc && "items" in crewDoc && crewDoc.type === "crew") {
+    const cSys = getCrewSystem(crewDoc);
+    activeZoneUuid = cSys.activeZoneUuid.trim();
+    const resolvedZones: Array<{
+      readonly uuid: string;
+      readonly id: string;
+      readonly name: string;
+      readonly medics: ReturnType<typeof getZoneSystem>["medics"];
+    }> = [];
+    for (const zUuid of cSys.zones) {
+      if (!zUuid.trim()) continue;
+      const zDoc = await fromUuid(zUuid.trim());
+      if (!zDoc || !("items" in zDoc) || zDoc.type !== "zone") continue;
+      resolvedZones.push({
+        uuid: zDoc.uuid,
+        id: zDoc.id,
+        name: zDoc.name,
+        medics: getZoneSystem(zDoc).medics,
+      });
+    }
+    const candidates = collectAvailableMedicUuids(cSys.activeZoneUuid, resolvedZones);
+    for (const cand of candidates) {
+      const medicDoc = await fromUuid(cand.medicUuid);
+      if (!medicDoc || !("items" in medicDoc) || medicDoc.type !== "npc") continue;
+      const mSys = getNpcSystem(medicDoc);
+      availableMedics.push({
+        uuid: medicDoc.uuid,
+        name: medicDoc.name,
+        tier: mSys.medicTier,
+        sourceLabel: cand.zoneName,
+      });
+    }
+  }
+
+  const supplyBundles = await resolveSupplyClockBundles(
+    sys.clocks,
+    activeZoneUuid,
+    buildSupplyZoneSnapshots(),
+  );
+  for (const bundle of supplyBundles) {
+    for (const npcDoc of bundle.usableNpcs) {
+      const nSys = getNpcSystem(npcDoc);
+      if (!nSys.isMedic) continue;
+      if (availableMedics.some((m) => m.uuid === npcDoc.uuid)) continue;
+      availableMedics.push({
+        uuid: npcDoc.uuid,
+        name: npcDoc.name,
+        tier: nSys.medicTier,
+        sourceLabel: `Supply: ${bundle.clock.name}`,
+        supplyClockUuid: bundle.clock.uuid,
+        supplyClockName: bundle.clock.name,
+      });
+    }
+  }
+
+  await openRecoverDialog(actor, availableMedics);
 }
 
 /**
@@ -176,10 +244,12 @@ export async function handleRecover(actor: DisjunctusActor): Promise<void> {
  *
  * @param actor - Character or Crew Actor training.
  * @param tutorActor - Optional Tutor NPC selected on the sheet.
+ * @param supplyClockActor - Optional Supply Clock providing `tutorActor`.
  */
 export async function handleTrain(
   actor: DisjunctusActor,
   tutorActor?: Actor | null,
+  supplyClockActor?: Actor | null,
 ): Promise<void> {
   const { level, xp, pendingDraws } = getAdvancementSystem(actor);
   const xpCost =
@@ -205,6 +275,18 @@ export async function handleTrain(
     actor,
     `Trained${tutorSuffix}: Level ${level} → ${nextLevel} (XP ${xp} → ${nextXp})`,
   );
+
+  if (actor.type === "character" && tutorActor) {
+    const resolvedSupplyClock =
+      supplyClockActor ?? (await findUsableSupplyClockForNpc(actor, tutorActor));
+    if (resolvedSupplyClock) {
+      await postSupplyClockTickPrompt(
+        resolvedSupplyClock,
+        actor,
+        `Trained with Supply Tutor: ${tutorActor.name}`,
+      );
+    }
+  }
 
   if (actor.type === "character") {
     const event = await triggerCharacterLevelUp(actor, tutorActor);

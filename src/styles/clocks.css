@@ -137,3 +137,38 @@
     }
   }
 }
+
+.clock-supply-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-top: 0.35rem;
+  padding: 0.45rem;
+  border-radius: 4px;
+  background: var(--dj-supply-gear-bg);
+  box-shadow: 0 0 6px var(--dj-supply-gear-glow);
+
+  .clock-supply-subhead {
+    font-family: var(--dj-font-display);
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--dj-text-muted);
+  }
+
+  .clock-supply-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .clock-supply-row {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.85rem;
+  }
+}

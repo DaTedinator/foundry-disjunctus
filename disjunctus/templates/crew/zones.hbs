@@ -170,6 +170,38 @@
             </ul>
           </div>
         {{/if}}
+
+        {{#if this.medics.length}}
+          <div class="crew-zone-medics">
+            <h5 class="upgrade-sublabel">Medics</h5>
+            <ul class="upgrade-list zone-tutor-list">
+              {{#each this.medics}}
+                <li class="upgrade-card zone-tutor-row {{#if this.unlocked}}unlocked{{else}}locked{{/if}}" data-medic-uuid="{{this.uuid}}">
+                  <div class="upgrade-card-top">
+                    <div class="pip-row">
+                      {{#if @root.editable}}
+                        <button
+                          type="button"
+                          class="pip-dot {{#if this.unlocked}}filled{{/if}} {{#if ../zoneGmOffline}}gm-offline{{/if}}"
+                          data-action="toggleZoneMedic"
+                          data-zone-uuid="{{../uuid}}"
+                          data-medic-uuid="{{this.uuid}}"
+                          {{#if ../zoneGmOffline}}aria-disabled="true" title="Requires an active GM online"{{else}}title="Toggle Medic Unlocked"{{/if}}
+                        ></button>
+                      {{else}}
+                        <span class="pip-dot {{#if this.unlocked}}filled{{/if}}"></span>
+                      {{/if}}
+                    </div>
+                    <div class="zone-tutor-identity">
+                      <a class="upgrade-title" data-action="openActor" data-uuid="{{this.uuid}}">{{this.name}}</a>
+                      <small class="muted zone-tutor-slug">Tier {{this.medicTier}}{{#if this.slug}} · {{this.slug}}{{/if}}</small>
+                    </div>
+                  </div>
+                </li>
+              {{/each}}
+            </ul>
+          </div>
+        {{/if}}
       </article>
     {{/with}}
   {{else}}
