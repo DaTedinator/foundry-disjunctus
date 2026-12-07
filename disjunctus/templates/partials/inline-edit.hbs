@@ -9,7 +9,8 @@
     <input
       type="text"
       class="inline-click-input {{#if inputClass}}{{inputClass}}{{/if}}"
-      name="{{name}}"
+      {{#if name}}name="{{name}}"{{/if}}
+      {{#if syncTarget}}data-sync-target="{{syncTarget}}"{{/if}}
       value="{{value}}"
       placeholder="{{placeholder}}"
       hidden

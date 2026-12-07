@@ -338,6 +338,7 @@ import { MerchantShopWindow } from "../src/sheets/merchant-shop.js";
 import { SkillSheet } from "../src/sheets/items/skill-sheet.js";
 import { UpgradeSheet } from "../src/sheets/items/upgrade-sheet.js";
 import {
+  bindInlineClickEdits,
   enrichRichTextField,
   removeStringTag,
   toggleEmbeddedUpgradeUnlocked,
@@ -8432,4 +8433,268 @@ test("Token Status Menu revamp: multi-mode PC/NPC/Crew/Faction/Zone cards, 80px 
   assert.equal(coinPc.system.downtime.actionsTaken, 0);
   assert.equal(coinPc.system.downtime.extraCoinActions, 0);
   assert.equal(coinPc.system.downtime.spendCoin, false);
+});
+
+test("form field uniqueness audit: no duplicate non-radio names across sheet PARTS, syncTarget mirroring, and trainTutor guard", () => {
+  const sheetClasses = [
+    CharacterSheet,
+    ContactSheet,
+    ClockSheet,
+    CrewSheet,
+    FactionSheet,
+    ZoneSheet,
+    AbilitySheet,
+    ClassSheet,
+    GearSheet,
+    HeritageSheet,
+    SkillSheet,
+    UpgradeSheet,
+  ] as const;
+
+  const extractFormNames = (src: string): string[] => {
+    const names: string[] = [];
+    const tagRe = /<(input|select|textarea|prose-mirror)\b([^>]*)>/gi;
+    for (const match of src.matchAll(tagRe)) {
+      const tag = (match[1] ?? "").toLowerCase();
+      const attrs = match[2] ?? "";
+      const typeMatch = /\btype=["']([^"']+)["']/i.exec(attrs);
+      const inputType = (typeMatch?.[1] ?? "").toLowerCase();
+      if (tag === "input" && inputType === "radio") continue;
+      const nameMatch = /\bname=["']([^"']+)["']/i.exec(attrs);
+      if (nameMatch?.[1]) {
+        names.push(nameMatch[1]);
+      }
+    }
+    const partialRe = /\{\{>\s*(disjunctus-inline-edit|disjunctus-rich-text)\b([\s\S]*?)\}\}/g;
+    for (const match of src.matchAll(partialRe)) {
+      const args = match[2] ?? "";
+      const nameMatch = /\bname=["']([^"']+)["']/.exec(args);
+      if (nameMatch?.[1]) {
+        names.push(nameMatch[1]);
+      }
+    }
+    return names;
+  };
+
+  for (const SheetCls of sheetClasses) {
+    const parts = (SheetCls as { PARTS?: Record<string, { template?: string }> }).PARTS ?? {};
+    const counts = new Map<string, number>();
+    for (const part of Object.values(parts)) {
+      const tpl = part.template ?? "";
+      const diskPath = path.normalize(tpl.replace(/^systems\//, ""));
+      const src = fs.readFileSync(diskPath, "utf8");
+      for (const fieldName of extractFormNames(src)) {
+        counts.set(fieldName, (counts.get(fieldName) ?? 0) + 1);
+      }
+    }
+
+    for (const [fieldName, count] of counts.entries()) {
+      if (SheetCls === ContactSheet && fieldName === "system.factionRole" && count === 2) {
+        const contactSrc = fs.readFileSync("disjunctus/templates/contact-sheet.hbs", "utf8");
+        assert.ok(
+          contactSrc.includes("{{#if (or settingsOpen (not editable))}}") &&
+            contactSrc.includes("{{#if settingsOpen}}"),
+          "ContactSheet system.factionRole duplicate must remain guarded by mutually exclusive settingsOpen blocks",
+        );
+        continue;
+      }
+      assert.equal(
+        count,
+        1,
+        `${SheetCls.name} has duplicate non-radio form field name="${fieldName}" (${count} occurrences)`,
+      );
+    }
+  }
+
+  // Character Vice canonical vs mirrored inline-edit + trainTutor form-submit suppression
+  const headerHbs = fs.readFileSync("disjunctus/templates/character/header.hbs", "utf8");
+  const downtimeHbs = fs.readFileSync("disjunctus/templates/character/downtime.hbs", "utf8");
+  assert.match(headerHbs, /name="system\.vice"/);
+  assert.doesNotMatch(downtimeHbs, /name="system\.vice"/);
+  assert.match(downtimeHbs, /syncTarget="system\.vice"/);
+  const trainTutorTags = downtimeHbs.match(/<input\b[^>]*name="trainTutor"[^>]*>/g) ?? [];
+  assert.equal(trainTutorTags.length, 2);
+  for (const tag of trainTutorTags) {
+    assert.match(tag, /data-no-form-submit="true"/);
+  }
+
+  // transformCharacterSubmitData strips trainTutor immutably
+  const rawSubmit = {
+    name: "Kaelen",
+    trainTutor: "Actor.tutor1",
+    system: { edge: { value: 2 }, vice: "Gambling" },
+  };
+  const transformed = transformCharacterSubmitData(rawSubmit, {
+    name: "Kaelen",
+    system: { useAliasAsName: false, actualized: false, stress: { max: 9 } },
+  });
+  assert.equal("trainTutor" in transformed, false);
+  assert.equal(rawSubmit.trainTutor, "Actor.tutor1");
+  assert.equal((transformed.system as { vice: string }).vice, "Gambling");
+
+  // bindInlineClickEdits bidirectional mirroring between canonical and syncTarget controls
+  type Listener = (ev: Event) => void;
+  class MockEl {
+    hidden = false;
+    textContent = "";
+    value = "";
+    placeholder = "";
+    dataset: Record<string, string | undefined> = {};
+    private readonly attrs = new Map<string, string>();
+    private readonly classes = new Set<string>();
+    private readonly listeners = new Map<string, Listener[]>();
+    classList = {
+      toggle: (cls: string, force?: boolean) => {
+        const next = force ?? !this.classes.has(cls);
+        if (next) this.classes.add(cls);
+        else this.classes.delete(cls);
+        return next;
+      },
+      contains: (cls: string) => this.classes.has(cls),
+    };
+    parentContainer: MockEl | null = null;
+    childDisplay: MockEl | null = null;
+    childInput: MockEl | null = null;
+    queryAllMap = new Map<string, MockEl[]>();
+
+    setAttribute(k: string, v: string): void {
+      this.attrs.set(k, v);
+    }
+    getAttribute(k: string): string | null {
+      return this.attrs.get(k) ?? null;
+    }
+    querySelector(sel: string): MockEl | null {
+      if (sel === ".inline-click-display") return this.childDisplay;
+      if (sel === ".inline-click-input") return this.childInput;
+      return null;
+    }
+    querySelectorAll(sel: string): MockEl[] {
+      return this.queryAllMap.get(sel) ?? [];
+    }
+    closest(sel: string): MockEl | null {
+      return sel === ".inline-click-edit" ? this.parentContainer : null;
+    }
+    addEventListener(type: string, fn: Listener): void {
+      const list = this.listeners.get(type) ?? [];
+      list.push(fn);
+      this.listeners.set(type, list);
+    }
+    dispatchEvent(ev: Event): boolean {
+      for (const fn of this.listeners.get(ev.type) ?? []) {
+        fn(ev);
+      }
+      return true;
+    }
+    focus(): void {}
+    select(): void {}
+    blur(): void {
+      this.dispatchEvent(new Event("blur"));
+    }
+  }
+
+  const makeInlinePair = (opts: {
+    name?: string;
+    syncTarget?: string;
+    value: string;
+  }): { container: MockEl; display: MockEl; input: MockEl } => {
+    const container = new MockEl();
+    container.dataset.placeholder = "Add vice...";
+    const display = new MockEl();
+    display.textContent = opts.value || "Add vice...";
+    const input = new MockEl();
+    input.value = opts.value;
+    input.placeholder = "Add vice...";
+    input.hidden = true;
+    input.parentContainer = container;
+    if (opts.name) input.setAttribute("name", opts.name);
+    if (opts.syncTarget) input.dataset.syncTarget = opts.syncTarget;
+    container.childDisplay = display;
+    container.childInput = input;
+    return { container, display, input };
+  };
+
+  const root = new MockEl();
+  const headerPair = makeInlinePair({ name: "system.vice", value: "Sabacc" });
+  const downtimePair = makeInlinePair({ syncTarget: "system.vice", value: "Sabacc" });
+  root.queryAllMap.set(".inline-click-edit", [headerPair.container, downtimePair.container]);
+  root.queryAllMap.set(".inline-click-input[data-sync-target]", [downtimePair.input]);
+  root.queryAllMap.set("input[name], textarea[name]", [headerPair.input]);
+
+  bindInlineClickEdits(root as unknown as HTMLElement, true);
+
+  let canonicalChangeEvents = 0;
+  let canonicalBubbles = false;
+  headerPair.input.addEventListener("change", (ev) => {
+    canonicalChangeEvents += 1;
+    canonicalBubbles = ev.bubbles;
+  });
+
+  // Editing mirror propagates to canonical and suppresses mirror's own change propagation
+  downtimePair.display.dispatchEvent(new Event("click"));
+  downtimePair.input.value = "Spice";
+  downtimePair.input.blur();
+  let mirrorPropagated = true;
+  const mirrorChangeEv = new Event("change", { bubbles: true });
+  mirrorChangeEv.stopPropagation = () => {
+    mirrorPropagated = false;
+  };
+  downtimePair.input.dispatchEvent(mirrorChangeEv);
+
+  assert.equal(mirrorPropagated, false);
+  assert.equal(headerPair.input.value, "Spice");
+  assert.equal(headerPair.display.textContent, "Spice");
+  assert.equal(canonicalChangeEvents, 1);
+  assert.equal(canonicalBubbles, true);
+
+  // Editing canonical updates mirror input and display
+  headerPair.display.dispatchEvent(new Event("click"));
+  headerPair.input.value = "Deathsticks";
+  headerPair.input.blur();
+  assert.equal(downtimePair.input.value, "Deathsticks");
+  assert.equal(downtimePair.display.textContent, "Deathsticks");
+
+  // BaseDisjunctusActorSheet._onChangeForm ignores data-no-form-submit="true" and unnamed inputs
+  class MockHtmlBase {
+    readonly dataset: Record<string, string | undefined>;
+    private readonly fieldName: string | null;
+    constructor(fieldName: string | null, noFormSubmit?: string) {
+      this.fieldName = fieldName;
+      this.dataset = noFormSubmit ? { noFormSubmit } : {};
+    }
+    getAttribute(attr: string): string | null {
+      return attr === "name" ? this.fieldName : null;
+    }
+  }
+
+  const g = globalThis as Record<string, unknown>;
+  const prevHtmlElement = g.HTMLElement;
+  const baseProto = Object.getPrototypeOf(BaseDisjunctusActorSheet.prototype) as {
+    _onChangeForm: (formConfig: unknown, event: Event) => void;
+  };
+  const prevSuperOnChangeForm = baseProto._onChangeForm;
+  const forwardedTargets: unknown[] = [];
+
+  try {
+    g.HTMLElement = MockHtmlBase;
+    baseProto._onChangeForm = (_cfg: unknown, ev: Event) => {
+      forwardedTargets.push(ev.target);
+    };
+
+    const sheetStub = Object.create(BaseDisjunctusActorSheet.prototype) as BaseDisjunctusActorSheet;
+    const makeEv = (target: unknown): Event => ({ target }) as unknown as Event;
+
+    sheetStub._onChangeForm({}, makeEv(new MockHtmlBase(null)));
+    sheetStub._onChangeForm({}, makeEv(new MockHtmlBase("trainTutor", "true")));
+    const edgeTarget = new MockHtmlBase("system.edge.value");
+    sheetStub._onChangeForm({}, makeEv(edgeTarget));
+
+    assert.deepEqual(forwardedTargets, [edgeTarget]);
+  } finally {
+    baseProto._onChangeForm = prevSuperOnChangeForm;
+    if (prevHtmlElement === undefined) {
+      delete g.HTMLElement;
+    } else {
+      g.HTMLElement = prevHtmlElement;
+    }
+  }
 });

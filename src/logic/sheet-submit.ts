@@ -39,6 +39,7 @@ export function transformCharacterSubmitData(
   current: { readonly name: string; readonly system: Record<string, unknown> },
 ): Record<string, unknown> {
   const result: Record<string, unknown> = { ...submitData };
+  if ("trainTutor" in result) delete result.trainTutor;
   const sys: Record<string, unknown> = isRecord(submitData.system) ? { ...submitData.system } : {};
   let touchedSystem = isRecord(submitData.system);
 

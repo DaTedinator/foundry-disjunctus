@@ -172,7 +172,10 @@ export abstract class BaseDisjunctusActorSheet extends HandlebarsApplicationMixi
 
   override _onChangeForm(formConfig: unknown, event: Event): void {
     const target = event.target;
-    if (target instanceof HTMLElement && !target.getAttribute("name")) {
+    if (
+      target instanceof HTMLElement &&
+      (!target.getAttribute("name") || target.dataset.noFormSubmit === "true")
+    ) {
       return;
     }
     super._onChangeForm(formConfig, event);

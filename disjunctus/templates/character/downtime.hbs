@@ -16,7 +16,7 @@
           <strong>Vice:</strong>
           {{> disjunctus-inline-edit
             editable=editable
-            name="system.vice"
+            syncTarget="system.vice"
             value=system.vice
             placeholder="Add vice..."
             title="Click to edit Vice"
@@ -162,6 +162,7 @@
                 value=""
                 data-action="selectTrainTutor"
                 data-tutor-uuid=""
+                data-no-form-submit="true"
                 {{#if soloTutorSelected}}checked{{/if}}
               />
               <span>None (Solo)</span>
@@ -175,6 +176,7 @@
                   data-action="selectTrainTutor"
                   data-tutor-uuid="{{this.uuid}}"
                   data-supply-clock-uuid="{{this.supplyClockUuid}}"
+                  data-no-form-submit="true"
                   {{#if this.selected}}checked{{/if}}
                 />
                 <span>

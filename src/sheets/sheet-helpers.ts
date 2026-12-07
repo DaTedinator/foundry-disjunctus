@@ -320,12 +320,32 @@ export function bindAutoSizeInputs(root: HTMLElement, isEditable: boolean): void
   });
 }
 
+function updateInlineEditDisplay(
+  container: HTMLElement,
+  display: HTMLElement,
+  rawValue: string,
+  placeholder: string,
+  formatDisplay?: (rawValue: string, container: HTMLElement) => string,
+): void {
+  const trimmed = rawValue.trim();
+  const formatted = formatDisplay ? formatDisplay(trimmed, container) : trimmed;
+  display.textContent = formatted || placeholder;
+  display.classList.toggle("muted", !trimmed);
+}
+
 /**
  * Bind click-to-edit behavior to `.inline-click-edit` containers within `root`.
  *
  * Renders clean display text that swaps into an editable `<input>` on click (or
  * keyboard Enter/Space), commits via `blur` -> Foundry `submitOnChange`, and
  * cancels on Escape without firing a change event.
+ *
+ * When an input carries `data-sync-target="<fieldName>"` (without a `name` attribute),
+ * changes on that mirror input are synchronized into the canonical `<input>`/`<textarea>`
+ * with `name="<fieldName>"` inside `root` and dispatched as a bubbling `change` event
+ * on the canonical control, avoiding duplicate `FormData` keys across multi-part sheets.
+ * Edits committed on a canonical named input also mirror back to any matching
+ * `[data-sync-target]` displays and inputs in `root`.
  *
  * @param root - Rendered sheet root element.
  * @param isEditable - Whether the sheet is currently editable by the user.
@@ -345,6 +365,7 @@ export function bindInlineClickEdits(
     container.dataset.inlineEditBound = "true";
 
     const placeholder = container.dataset.placeholder ?? input.placeholder ?? "";
+    const syncTarget = input.dataset.syncTarget?.trim() ?? "";
     let isEditing = false;
     let originalValue = input.value;
 
@@ -364,13 +385,62 @@ export function bindInlineClickEdits(
       if (!save) {
         input.value = originalValue;
       }
-      const trimmed = input.value.trim();
-      const formatted = formatDisplay ? formatDisplay(trimmed, container) : trimmed;
-      display.textContent = formatted || placeholder;
-      display.classList.toggle("muted", !trimmed);
+      updateInlineEditDisplay(container, display, input.value, placeholder, formatDisplay);
       input.hidden = true;
       display.hidden = false;
+
+      const fieldName = input.getAttribute("name")?.trim() ?? "";
+      if (save && fieldName) {
+        root.querySelectorAll<HTMLInputElement>(".inline-click-input[data-sync-target]").forEach(
+          (mirror) => {
+            if (mirror.dataset.syncTarget !== fieldName) return;
+            mirror.value = input.value;
+            const mirrorContainer = mirror.closest<HTMLElement>(".inline-click-edit");
+            const mirrorDisplay = mirrorContainer?.querySelector<HTMLElement>(
+              ".inline-click-display",
+            );
+            if (mirrorContainer && mirrorDisplay) {
+              const mirrorPlaceholder = mirrorContainer.dataset.placeholder ?? mirror.placeholder ?? "";
+              updateInlineEditDisplay(
+                mirrorContainer,
+                mirrorDisplay,
+                mirror.value,
+                mirrorPlaceholder,
+                formatDisplay,
+              );
+            }
+          },
+        );
+      }
     };
+
+    if (syncTarget) {
+      input.addEventListener("change", (event: Event) => {
+        event.stopPropagation();
+        const canonical = Array.from(
+          root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+            "input[name], textarea[name]",
+          ),
+        ).find((el) => el.getAttribute("name") === syncTarget);
+        if (!canonical) return;
+        canonical.value = input.value;
+        const canonicalContainer = canonical.closest<HTMLElement>(".inline-click-edit");
+        const canonicalDisplay =
+          canonicalContainer?.querySelector<HTMLElement>(".inline-click-display");
+        if (canonicalContainer && canonicalDisplay) {
+          const canonicalPlaceholder =
+            canonicalContainer.dataset.placeholder ?? canonical.placeholder ?? "";
+          updateInlineEditDisplay(
+            canonicalContainer,
+            canonicalDisplay,
+            canonical.value,
+            canonicalPlaceholder,
+            formatDisplay,
+          );
+        }
+        canonical.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    }
 
     display.addEventListener("click", activate);
     display.addEventListener("keydown", (event: KeyboardEvent) => {
