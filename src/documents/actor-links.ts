@@ -1,5 +1,14 @@
 import { SYSTEM_ID } from "../data/constants.js";
-import { mergeContactLinks, shouldEnforceActorLink } from "../logic/actor-links.js";
+import {
+  mergeContactLinks,
+  planDeletedActorCleanup,
+  planWorldOrphanLinkPrune,
+  shouldEnforceActorLink,
+  type ActorCleanupPatch,
+  type ActorRefSummary,
+  type OrphanCleanupActorSnapshot,
+} from "../logic/actor-links.js";
+import { getActorSelectedTutorUuid } from "../logic/status-card-modes.js";
 
 /**
  * Foundry V14 `CONFIG.queries` key used by non-GM players when linking a Contact
@@ -92,4 +101,61 @@ export async function handleGrantContactObserverQuery(payload: unknown): Promise
     await npcDoc.update({ "ownership.default": 2 });
   }
   return true;
+}
+
+function toCleanupSnapshot(actor: Actor): OrphanCleanupActorSnapshot {
+  const selectedTutorUuid =
+    actor.type === "character" ? getActorSelectedTutorUuid(actor) : "";
+  return {
+    id: actor.id,
+    uuid: actor.uuid,
+    type: actor.type,
+    system: (actor.system ?? {}) as unknown as Readonly<Record<string, unknown>>,
+    ...(selectedTutorUuid ? { selectedTutorUuid } : {}),
+  };
+}
+
+async function applyActorCleanupPatches(patches: readonly ActorCleanupPatch[]): Promise<number> {
+  let updated = 0;
+  for (const patch of patches) {
+    const target = game.actors.get(patch.actorId);
+    if (!target || typeof target.update !== "function") continue;
+    await target.update(patch.update);
+    updated += 1;
+  }
+  return updated;
+}
+
+/**
+ * Remove every dangling cross-actor reference pointing to `deletedRef` across all
+ * remaining world Actors. Runs only on the active GM client.
+ *
+ * @param deletedRef - Identifying `{ id, uuid, type }` of the deleted Actor.
+ * @returns Number of world Actors updated.
+ */
+export async function cleanupDeletedActorLinks(deletedRef: ActorRefSummary): Promise<number> {
+  if (!isActiveGm()) return 0;
+  const snapshots = game.actors.contents.map(toCleanupSnapshot);
+  const patches = planDeletedActorCleanup(deletedRef, snapshots);
+  return applyActorCleanupPatches(patches);
+}
+
+/**
+ * Sweep every world Actor and remove any pre-existing dangling cross-actor UUIDs
+ * whose target Actor no longer exists (exposed via `game.disjunctus.pruneOrphanLinks()`).
+ * Runs only on the active GM client.
+ *
+ * @returns Number of world Actors updated.
+ */
+export async function pruneOrphanActorLinks(): Promise<number> {
+  if (!isActiveGm()) return 0;
+  const snapshots = game.actors.contents.map(toCleanupSnapshot);
+  const patches = planWorldOrphanLinkPrune(snapshots);
+  const updated = await applyActorCleanupPatches(patches);
+  ui.notifications.info(
+    updated > 0
+      ? `Disjunctus: Pruned dangling Actor references across ${updated} Actor(s).`
+      : "Disjunctus: No dangling Actor references found.",
+  );
+  return updated;
 }

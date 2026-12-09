@@ -235,15 +235,6 @@
       gap: 0.35rem;
     }
 
-    .crew-tier-select {
-      width: auto;
-      height: auto;
-      min-height: unset;
-      padding: 0.15rem 0.45rem;
-      font-family: var(--dj-font-mono);
-      font-size: 0.85rem;
-    }
-
     .crew-infamy-block {
       display: inline-flex;
       align-items: center;

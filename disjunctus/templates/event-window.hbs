@@ -112,7 +112,11 @@
                 <div class="event-input-group">
                   <label class="event-input-label">{{this.label}}</label>
                   {{#if this.isSelect}}
-                    <select class="event-input-control" data-card-input-name="{{this.name}}">
+                    <select
+                      class="event-input-control"
+                      data-card-input-name="{{this.name}}"
+                      {{#if this.filterByPrefixInput}}data-filter-by-prefix-input="{{this.filterByPrefixInput}}" data-empty-option-label="{{this.emptyOptionLabel}}"{{/if}}
+                    >
                       {{#each this.options}}
                         <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
                       {{/each}}

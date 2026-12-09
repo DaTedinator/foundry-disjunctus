@@ -44,7 +44,7 @@ export const TRADITION_ATTRIBUTES: Record<Alignment, Record<AttributeKey, string
   },
 } as const;
 
-export type TenetStatus = "intact" | "reinterpreted" | "rejected" | "replaced";
+export type TenetStatus = "intact" | "reinterpreted" | "rejected" | "reforged";
 
 /**
  * Canonical category options for standard class abilities (`forcePower: false`).

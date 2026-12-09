@@ -6,7 +6,7 @@ import {
   requestZoneStateUpdate,
 } from "../documents/gm-queries.js";
 import { cycleTokenDisplayMode } from "../documents/tokens.js";
-import { recordSheetChange } from "../logging/change-log.js";
+import { buildEnterTemptationPublicLog, recordSheetChange } from "../logging/change-log.js";
 import { getTotalClockCapacity } from "../logic/clocks.js";
 import { computeZoneHeatUpdate } from "../logic/relations.js";
 import {
@@ -315,6 +315,8 @@ function mountCharacterHudControls(
       "system.tempted",
       cur,
       !cur,
+      undefined,
+      !cur ? { publicLog: buildEnterTemptationPublicLog(actor) } : undefined,
     );
     refreshStatusCardTokenGraphics(actor.id);
   };

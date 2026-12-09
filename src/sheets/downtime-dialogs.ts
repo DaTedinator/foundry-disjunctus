@@ -12,7 +12,11 @@ import {
   requestAdvanceClock,
   warnGmRequired,
 } from "../documents/gm-queries.js";
-import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
+import {
+  buildEnterTemptationPublicLog,
+  recordLogNote,
+  recordSheetChange,
+} from "../logging/change-log.js";
 import { getWorldBooleanSetting } from "../logging/settings.js";
 import {
   advanceClockValue,
@@ -173,7 +177,16 @@ export async function openFlashbackDialog(actor: DisjunctusActor): Promise<void>
   }
 
   if (stressRes.triggeredTemptation) {
-    await recordSheetChange("stress", actor, "Tempted: No → Yes", "system.tempted", false, true);
+    await recordSheetChange(
+      "stress",
+      actor,
+      "Tempted: No → Yes",
+      "system.tempted",
+      false,
+      true,
+      undefined,
+      { publicLog: buildEnterTemptationPublicLog(actor, `Flashback (${tier.label})`) },
+    );
     ui.notifications.warn(`${actor.name} has entered Temptation!`);
   } else if (stressRes.triggeredTrauma) {
     ui.notifications.error(`${actor.name} suffered a Trauma from Stress overflow!`);

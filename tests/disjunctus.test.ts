@@ -24,8 +24,10 @@ import { HeritageData } from "../src/data/item/heritage.js";
 import { UpgradeData } from "../src/data/item/upgrade.js";
 import type { DisjunctusActor } from "../src/documents/actor.js";
 import {
+  cleanupDeletedActorLinks,
   ensureLinkedActorTokens,
   handleGrantContactObserverQuery,
+  pruneOrphanActorLinks,
 } from "../src/documents/actor-links.js";
 import { createCategorizedClock, resolveAutoClockFolder } from "../src/documents/clock.js";
 import { applyEventOption, applyEventOptions, cleanupTriggeringClock } from "../src/documents/events.js";
@@ -42,6 +44,7 @@ import {
   getClientCrossActorEditState,
   handleAdvanceClockQuery,
   handleCreateClockQuery,
+  handleDeletePublicLogQuery,
   handleEnsureAutoSortFolderQuery,
   handleGrantCrewAbilityQuery,
   handleGrantCrewMembersResourceQuery,
@@ -62,11 +65,22 @@ import {
   setFactionParent,
   setSymmetricFactionRelation,
 } from "../src/documents/relationships.js";
-import { handleDeleteChangeLogMessage } from "../src/logging/change-log.js";
+import {
+  buildEnterTemptationPublicLog,
+  handleDeleteChangeLogMessage,
+  recordCompoundSheetChange,
+  recordLogNote,
+  recordSheetChange,
+  wireChangeLogMessage,
+} from "../src/logging/change-log.js";
+import { coalescePatchOps, sameRecipientSet } from "../src/logic/change-log.js";
+import { buildPublicLogHtml, getHarmLevelSeverityLabel } from "../src/logic/public-logs.js";
 import {
   GM_REQUIRED_MESSAGE,
   getCrossActorEditState,
   mergeContactLinks,
+  planDeletedActorCleanup,
+  planWorldOrphanLinkPrune,
   shouldEnforceActorLink,
 } from "../src/logic/actor-links.js";
 import {
@@ -173,6 +187,10 @@ import {
   buildOverindulgeEventBlueprint,
   buildTraumaEventBlueprint,
   buildUpgradeOptionsEventBlueprint,
+  filterForcePipActionsForAttribute,
+  getReXExplainerHtml,
+  getTraditionActionVerb,
+  isForcePipActionValidForReclaim,
 } from "../src/logic/event-builders.js";
 import {
   appendPendingEvent,
@@ -349,7 +367,12 @@ import {
   getPendingDirectoryContext,
   setPendingDirectoryContext,
 } from "../src/sheets/tabbed-directory.js";
-import { SIDEBAR_TAB_ORDER, TAB_ALLOWED_TYPES } from "../src/sheets/tabs-config.js";
+import {
+  FACTIONS_SUBTABS,
+  GEAR_SUBTABS,
+  SIDEBAR_TAB_ORDER,
+  TAB_ALLOWED_TYPES,
+} from "../src/sheets/tabs-config.js";
 import { ZoneSheet } from "../src/sheets/zone-sheet.js";
 import {
   getAbilitySystem,
@@ -2420,9 +2443,8 @@ test("src/types/system.ts boundary accessors normalize defaults, bounds, and par
   assert.deepEqual(zone.tutors, [{ actorUuid: "Actor.t1", unlocked: true }]);
 
   const crew = getCrewSystem({
-    system: { tier: 9, infamyModifier: 9, coin: 12, cred: -1, vault: 5, bank: 3, contacts: ["Actor.n1"] },
+    system: { infamyModifier: 9, coin: 12, cred: -1, vault: 5, bank: 3, contacts: ["Actor.n1"] },
   });
-  assert.equal(crew.tier, 5);
   assert.equal(crew.infamyModifier, 4);
   assert.equal(crew.coin, 4);
   assert.equal(crew.cred, 0);
@@ -8348,19 +8370,18 @@ test("Token Status Menu revamp: multi-mode PC/NPC/Crew/Faction/Zone cards, 80px 
   );
   assert.equal(npcViceSnap.vicePurveyorActive, true);
 
-  // Crew 4×1 card at 320×80: Roman Tier, Infamy pips, Active Zone
+  // Crew 4×1 card at 320×80: Infamy pips, Active Zone (no Crew Tier)
   assert.equal(toRomanNumeral(3), "III");
   const crewSnap = buildCrewStatusCardSnapshot(
     {
       name: "Starlight",
-      system: { tier: 2, infamyModifier: 1, coin: 3, activeZoneUuid: "Actor.zCore", zones: ["Actor.zCore", "Actor.zRim"], levelUp: { level: 3 } },
+      system: { infamyModifier: 1, coin: 3, activeZoneUuid: "Actor.zCore", zones: ["Actor.zCore", "Actor.zRim"], levelUp: { level: 3 } },
     },
     richWorld,
   );
   assert.equal(crewSnap.infamy, 3); // 2 known zones + 1 modifier
   assert.equal(crewSnap.activeZoneName, "Corellia");
   const crewLayout = computeCrewStatusCardLayout(320, 80, crewSnap);
-  assert.equal(crewLayout.tierText.text, "TIER II");
   assert.equal(crewLayout.infamyRow.boxes.filter((b) => b.filled).length, 3);
   assert.equal(crewLayout.activeZoneText?.text, "Corellia");
 
@@ -8695,6 +8716,976 @@ test("form field uniqueness audit: no duplicate non-radio names across sheet PAR
       delete g.HTMLElement;
     } else {
       g.HTMLElement = prevHtmlElement;
+    }
+  }
+});
+
+test("Sidebar subtab ordering/filters, Crew tier schema removal, and ReX Force pip attribute enforcement", async () => {
+  // 1. Crews subtab precedes Factions subtab
+  assert.deepEqual(
+    FACTIONS_SUBTABS.map((s) => s.key),
+    ["crews", "factions"],
+  );
+
+  // 2. Gear sidebar includes "other" subtab for gear without weapon/armor/tool tags
+  assert.deepEqual(
+    GEAR_SUBTABS.map((s) => s.key),
+    ["weapons", "armor", "tools", "other", "special", "all"],
+  );
+  const otherSub = GEAR_SUBTABS.find((s) => s.key === "other")!;
+  const mkGear = (tags: string[], rarity = "common") =>
+    ({ type: "gear", system: { itemTags: tags, rarity } }) as unknown as Item;
+  assert.equal(otherSub.matches(mkGear([])), true);
+  assert.equal(otherSub.matches(mkGear(["Utility"])), true);
+  assert.equal(otherSub.matches(mkGear(["Weapon"])), false);
+  assert.equal(otherSub.matches(mkGear(["armor"])), false);
+  assert.equal(otherSub.matches(mkGear(["Tool"])), false);
+
+  // 3. CrewData schema has no tier field (while Faction tier remains)
+  const crewFields = CrewData.defineSchema();
+  assert.equal("tier" in crewFields, false);
+  const factionFields = FactionData.defineSchema();
+  assert.equal("tier" in factionFields, true);
+
+  // 4. filterForcePipActionsForAttribute & isForcePipActionValidForReclaim enforce matching attribute
+  const allForceChoices = [
+    { value: "insight::survey", label: "Survey (Perception, 0/1)" },
+    { value: "prowess::skirmish", label: "Skirmish (Might, 0/1)" },
+    { value: "resolve::attune", label: "Attune (Willpower, 0/1)" },
+  ];
+  assert.deepEqual(filterForcePipActionsForAttribute(allForceChoices, "prowess"), [
+    { value: "prowess::skirmish", label: "Skirmish (Might, 0/1)" },
+  ]);
+  assert.deepEqual(filterForcePipActionsForAttribute(allForceChoices, "resolve"), [
+    { value: "resolve::attune", label: "Attune (Willpower, 0/1)" },
+  ]);
+  assert.equal(filterForcePipActionsForAttribute(allForceChoices, "none").length, 3);
+  assert.deepEqual(
+    filterForcePipActionsForAttribute([{ value: "insight::survey", label: "Survey" }], "prowess"),
+    [{ value: "none", label: "No Action Under Force Pip Cap" }],
+  );
+
+  assert.equal(isForcePipActionValidForReclaim("prowess::skirmish", "prowess"), true);
+  assert.equal(isForcePipActionValidForReclaim("insight::survey", "prowess"), false);
+  assert.equal(isForcePipActionValidForReclaim("none", "prowess"), true);
+  assert.equal(isForcePipActionValidForReclaim("insight::survey", "none"), true);
+
+  // 5. buildBreakTemptationEventBlueprint links forcePipAction to reclaimAttr and defaults within attribute
+  const bp = buildBreakTemptationEventBlueprint({
+    actorName: "Kaelen",
+    heritageItemId: "her1",
+    alignment: "light",
+    tenets: [{ original: "Protect the weak.", current: "Protect the weak.", status: "intact" }],
+    unreclaimedAttributes: [
+      { key: "prowess", displayName: "Body" },
+      { key: "resolve", displayName: "Spirit" },
+    ],
+    forcePipActions: allForceChoices,
+    existingTraumas: [],
+    singleTenetIndex: 0,
+  });
+  const forceField = bp.options[0]?.inputs?.find((f) => f.name === "forcePipAction");
+  assert.equal(forceField?.kind, "select");
+  if (forceField?.kind === "select") {
+    assert.equal(forceField.filterByPrefixInput, "reclaimAttr");
+    assert.equal(forceField.defaultValue, "prowess::skirmish");
+  }
+  const normalized = normalizeEventBlueprint(bp);
+  const normForce = normalized?.options[0]?.inputs?.find((f) => f.name === "forcePipAction");
+  assert.equal(normForce?.kind, "select");
+  if (normForce?.kind === "select") {
+    assert.equal(normForce.filterByPrefixInput, "reclaimAttr");
+    assert.equal(normForce.emptyOptionLabel, "No Action Under Force Pip Cap");
+  }
+
+  // 6. applyEventOption rejects mismatched forcePipAction during rexTenet reward application
+  let updatedActorPayloads: Record<string, unknown>[] = [];
+  let updatedHeritageCount = 0;
+  const mockHeritage = {
+    id: "h1",
+    type: "heritage",
+    system: {
+      alignment: "light",
+      tenets: [{ original: "Old", current: "Old", status: "intact" }],
+    },
+    update: async () => {
+      updatedHeritageCount += 1;
+    },
+  };
+  const queuedEvent = normalizePendingEvent({
+    ...bp,
+    id: "evt-rex-1",
+    kind: "ad-hoc",
+    createdAt: Date.now(),
+  })!;
+  const mockChar = {
+    id: "c1",
+    uuid: "Actor.c1",
+    name: "Kaelen",
+    type: "character",
+    isOwner: true,
+    system: {
+      tempted: true,
+      stress: { value: 9, max: 9 },
+      actualized: false,
+      attributes: {
+        insight: { reclaimed: false, actions: { survey: { visible: true, pips: 1, forcePips: 0 } } },
+        prowess: { reclaimed: false, actions: { skirmish: { visible: true, pips: 1, forcePips: 0 } } },
+        resolve: { reclaimed: false, actions: { attune: { visible: true, pips: 1, forcePips: 0 } } },
+      },
+      pendingEvents: [queuedEvent],
+    },
+    items: makeMockItems([mockHeritage]),
+    update: async (payload: Record<string, unknown>) => {
+      updatedActorPayloads.push(payload);
+    },
+  } as unknown as DisjunctusActor;
+
+  const opt = bp.options[0]!;
+  const mismatchOk = await applyEventOption(mockChar, "evt-rex-1", opt.id, {
+    tenetText: "Updated Tenet",
+    reclaimAttr: "prowess",
+    forcePipAction: "insight::survey",
+  });
+  assert.equal(mismatchOk, false);
+  assert.equal(updatedHeritageCount, 0);
+  assert.equal(updatedActorPayloads.length, 0);
+
+  const matchOk = await applyEventOption(mockChar, "evt-rex-1", opt.id, {
+    tenetText: "Updated Tenet",
+    reclaimAttr: "prowess",
+    forcePipAction: "prowess::skirmish",
+  });
+  assert.equal(matchOk, true);
+  assert.equal(updatedHeritageCount, 1);
+  assert.equal(updatedActorPayloads[0]?.["system.attributes.prowess.reclaimed"], true);
+  assert.equal(updatedActorPayloads[0]?.["system.attributes.prowess.actions.skirmish.forcePips"], 1);
+
+  // 7. Gray Reforge verb/status, legacy "replaced" migration, and Entered Temptation explainer HTML
+  assert.deepEqual(getTraditionActionVerb("light"), {
+    verb: "Reinterpret",
+    pastVerb: "Reinterpreted",
+    status: "reinterpreted",
+  });
+  assert.deepEqual(getTraditionActionVerb("dark"), {
+    verb: "Reject",
+    pastVerb: "Rejected",
+    status: "rejected",
+  });
+  assert.deepEqual(getTraditionActionVerb("gray"), {
+    verb: "Reforge",
+    pastVerb: "Reforged",
+    status: "reforged",
+  });
+
+  const darkExplainer = getReXExplainerHtml("dark");
+  const lightExplainer = getReXExplainerHtml("light");
+  const grayExplainer = getReXExplainerHtml("gray");
+  assert.ok(darkExplainer.includes("<strong>Reject</strong>"));
+  assert.ok(darkExplainer.includes("rejection"));
+  assert.ok(lightExplainer.includes("<strong>Reinterpret</strong>"));
+  assert.ok(lightExplainer.includes("interpretation"));
+  assert.ok(grayExplainer.includes("<strong>Reforge</strong>"));
+  assert.ok(grayExplainer.includes("reforging"));
+  assert.ok(grayExplainer.includes("1 Force pip to an action in that attribute"));
+
+  const temptGray = buildEnterTemptationEventBlueprint("Rook", "gray");
+  assert.ok(temptGray.options[0]?.description.includes("<strong>Reforge</strong>"));
+
+  const migratedHeritage = HeritageData.migrateData({
+    alignment: "gray",
+    tenets: [{ original: "A", current: "B", status: "replaced" }],
+  });
+  assert.deepEqual(migratedHeritage.tenets, [{ original: "A", current: "B", status: "reforged" }]);
+  assert.equal(
+    getHeritageSystem({ system: { alignment: "gray", tenets: [{ original: "A", current: "B", status: "replaced" }] } })
+      .tenets[0]?.status,
+    "reforged",
+  );
+});
+
+test("Fix 1: orphan-link cleanup planners, consolidated patches, and active-GM prune execution", async () => {
+  const npcDel = { id: "npc1", uuid: "Actor.npc1", type: "npc" };
+  const npcKeep = { id: "npc2", uuid: "Actor.npc2", type: "npc" };
+  const clkDel = { id: "clk1", uuid: "Actor.clk1", type: "clock" };
+  const facDel = { id: "fac1", uuid: "Actor.fac1", type: "faction" };
+  const zoneDel = { id: "zone1", uuid: "Actor.zone1", type: "zone" };
+  const crewDel = { id: "crew1", uuid: "Actor.crew1", type: "crew" };
+
+  const worldSnaps = [
+    {
+      id: "pc1",
+      uuid: "Actor.pc1",
+      type: "character",
+      selectedTutorUuid: "Actor.npc1",
+      system: {
+        crewUuid: "Actor.crew1",
+        clocks: ["Actor.clk1", "Actor.clkKeep"],
+        contacts: [
+          { actorUuid: "Actor.npc1", standing: 1 },
+          { actorUuid: "Actor.npc2", standing: 0 },
+        ],
+        vicePurveyors: ["Actor.npc1", "Actor.npc2"],
+        load: {
+          carriedSupplyKeys: ["Actor.clk1::itemA", "Actor.clkKeep::itemB"],
+          carriedArmoryIds: ["arm1"],
+        },
+      },
+    },
+    {
+      id: "pcClean",
+      uuid: "Actor.pcClean",
+      type: "character",
+      selectedTutorUuid: "Actor.npc2",
+      system: {
+        crewUuid: "",
+        clocks: ["Actor.clkKeep"],
+        contacts: [{ actorUuid: "Actor.npc2", standing: 0 }],
+        vicePurveyors: ["Actor.npc2"],
+        load: { carriedSupplyKeys: ["Actor.clkKeep::itemB"], carriedArmoryIds: [] },
+      },
+    },
+    {
+      id: "zone1",
+      uuid: "Actor.zone1",
+      type: "zone",
+      system: {
+        pointOfContactUuid: "Actor.npc1",
+        factions: ["Actor.fac1", "Actor.facKeep"],
+        npcs: [{ actorUuid: "Actor.npc1", role: "Fixer" }, { actorUuid: "Actor.npc2", role: "Ally" }],
+        tutors: [{ actorUuid: "Actor.npc1", unlocked: true }],
+        merchants: [{ actorUuid: "Actor.npc1", unlocked: true }],
+        medics: [{ actorUuid: "Actor.npc1", unlocked: false }],
+        clocks: ["Actor.clk1"],
+      },
+    },
+    {
+      id: "clkKeep",
+      uuid: "Actor.clkKeep",
+      type: "clock",
+      system: {
+        supplyNpcs: ["Actor.npc1", "Actor.npc2"],
+      },
+    },
+    {
+      id: "crew1",
+      uuid: "Actor.crew1",
+      type: "crew",
+      system: {
+        activeZoneUuid: "Actor.zone1",
+        zones: ["Actor.zone1", "Actor.zoneKeep"],
+        contacts: [{ actorUuid: "Actor.npc1", standing: 1 }],
+        clocks: ["Actor.clk1"],
+        relations: [{ actorUuid: "Actor.fac1", status: -2 }, { actorUuid: "Actor.facKeep", status: 1 }],
+      },
+    },
+    {
+      id: "facChild",
+      uuid: "Actor.facChild",
+      type: "faction",
+      system: {
+        parentUuid: "Actor.fac1",
+        clocks: ["Actor.clk1"],
+        relations: [{ actorUuid: "Actor.fac1", status: 3 }, { actorUuid: "Actor.crew1", status: -1 }],
+      },
+    },
+    {
+      id: "npc2",
+      uuid: "Actor.npc2",
+      type: "npc",
+      system: {
+        factionUuid: "Actor.fac1",
+        factionName: "Syndicate",
+        factionRole: "Enforcer",
+        clocks: ["Actor.clk1"],
+      },
+    },
+  ];
+
+  // 1. Deleting NPC produces consolidated patches and touches pcClean not at all
+  const npcPatches = planDeletedActorCleanup(npcDel, worldSnaps);
+  assert.equal(npcPatches.some((p) => p.actorId === "pcClean"), false);
+  const pcNpcPatch = npcPatches.find((p) => p.actorId === "pc1")?.update;
+  assert.deepEqual(pcNpcPatch?.["system.contacts"], [{ actorUuid: "Actor.npc2", standing: 0 }]);
+  assert.deepEqual(pcNpcPatch?.["system.vicePurveyors"], ["Actor.npc2"]);
+  assert.equal(pcNpcPatch?.["flags.disjunctus.selectedTutorUuid"], "");
+  const zoneNpcPatch = npcPatches.find((p) => p.actorId === "zone1")?.update;
+  assert.equal(zoneNpcPatch?.["system.pointOfContactUuid"], "");
+  assert.deepEqual(zoneNpcPatch?.["system.npcs"], [{ actorUuid: "Actor.npc2", role: "Ally" }]);
+  assert.deepEqual(zoneNpcPatch?.["system.tutors"], []);
+  assert.deepEqual(zoneNpcPatch?.["system.merchants"], []);
+  assert.deepEqual(zoneNpcPatch?.["system.medics"], []);
+  assert.deepEqual(npcPatches.find((p) => p.actorId === "clkKeep")?.update["system.supplyNpcs"], ["Actor.npc2"]);
+
+  // 2. Deleting Clock prunes clocks + matching carriedSupplyKeys in one patch
+  const clkPatches = planDeletedActorCleanup(clkDel, worldSnaps);
+  assert.equal(clkPatches.some((p) => p.actorId === "pcClean"), false);
+  const pcClkPatch = clkPatches.find((p) => p.actorId === "pc1")?.update;
+  assert.deepEqual(pcClkPatch?.["system.clocks"], ["Actor.clkKeep"]);
+  assert.deepEqual(pcClkPatch?.["system.load.carriedSupplyKeys"], ["Actor.clkKeep::itemB"]);
+
+  // 3. Deleting Faction clears parentUuid, npc faction fields, zone factions, and relations
+  const facPatches = planDeletedActorCleanup(facDel, worldSnaps);
+  const npcFacPatch = facPatches.find((p) => p.actorId === "npc2")?.update;
+  assert.deepEqual(npcFacPatch, {
+    "system.factionUuid": "",
+    "system.factionName": "",
+    "system.factionRole": "",
+  });
+  assert.equal(facPatches.find((p) => p.actorId === "facChild")?.update["system.parentUuid"], "");
+
+  // 4. Deleting Zone clears crew.zones + crew.activeZoneUuid
+  const zonePatches = planDeletedActorCleanup(zoneDel, worldSnaps);
+  assert.deepEqual(zonePatches.find((p) => p.actorId === "crew1")?.update, {
+    "system.zones": ["Actor.zoneKeep"],
+    "system.activeZoneUuid": "",
+  });
+
+  // 5. Deleting Crew clears pc.crewUuid + carriedArmoryIds and faction relations
+  const crewPatches = planDeletedActorCleanup(crewDel, worldSnaps);
+  assert.deepEqual(crewPatches.find((p) => p.actorId === "pc1")?.update, {
+    "system.crewUuid": "",
+    "system.load.carriedArmoryIds": [],
+  });
+  assert.deepEqual(crewPatches.find((p) => p.actorId === "facChild")?.update["system.relations"], [
+    { actorUuid: "Actor.fac1", status: 3 },
+  ]);
+
+  // 6. planWorldOrphanLinkPrune catches pre-existing dead UUIDs while keeping live ones
+  const liveOnlyWorld = [
+    ...worldSnaps.filter((a) => a.id !== "pcClean" && a.id !== "npcKeep"),
+    { id: "facKeep", uuid: "Actor.facKeep", type: "faction", system: { clocks: [], relations: [] } },
+    { id: "zoneKeep", uuid: "Actor.zoneKeep", type: "zone", system: { factions: [], npcs: [], tutors: [], merchants: [], medics: [], clocks: [] } },
+  ];
+  // Remove npc1, clk1, fac1 -> simulate actors deleted before hook ran
+  const deadTargetIds = new Set([npcDel.id, clkDel.id, facDel.id]);
+  const brokenWorld = liveOnlyWorld.filter((a) => !deadTargetIds.has(a.id));
+  const orphanPatches = planWorldOrphanLinkPrune(brokenWorld);
+  const orphanPc1 = orphanPatches.find((p) => p.actorId === "pc1")?.update;
+  assert.deepEqual(orphanPc1?.["system.contacts"], [{ actorUuid: "Actor.npc2", standing: 0 }]);
+  assert.deepEqual(orphanPc1?.["system.clocks"], ["Actor.clkKeep"]);
+  assert.deepEqual(orphanPc1?.["system.load.carriedSupplyKeys"], ["Actor.clkKeep::itemB"]);
+  assert.equal(orphanPc1?.["flags.disjunctus.selectedTutorUuid"], "");
+
+  // 7. cleanupDeletedActorLinks & pruneOrphanActorLinks respect isActiveGM and dispatch updates
+  const prevUser = { ...(game.user ?? { id: "gm-1", isGM: true, isActiveGM: true }) };
+  const prevActors = [...mockState.actorStore];
+  try {
+    const dispatches: Array<{ id: string; payload: Record<string, unknown> }> = [];
+    const pcDoc = {
+      id: "pc1",
+      uuid: "Actor.pc1",
+      type: "character",
+      name: "Vey",
+      isOwner: true,
+      system: {
+        crewUuid: "",
+        clocks: ["Actor.clkDead", "Actor.clkLive"],
+        contacts: [],
+        vicePurveyors: [],
+        load: { carriedSupplyKeys: ["Actor.clkDead::s1"], carriedArmoryIds: [] },
+      },
+      flags: { disjunctus: { selectedTutorUuid: "Actor.npcDead" } },
+      update: async (payload: Record<string, unknown>) => {
+        dispatches.push({ id: "pc1", payload });
+      },
+    };
+    const clkLive = {
+      id: "clkLive",
+      uuid: "Actor.clkLive",
+      type: "clock",
+      name: "Live Clock",
+      isOwner: true,
+      system: { supplyNpcs: [] },
+      update: async () => undefined,
+    };
+    mockState.actorStore.splice(0, mockState.actorStore.length, pcDoc as never, clkLive as never);
+
+    game.user = { id: "p1", name: "Player", isGM: false, isActiveGM: false };
+    assert.equal(await cleanupDeletedActorLinks(clkDel), 0);
+    assert.equal(await pruneOrphanActorLinks(), 0);
+    assert.equal(dispatches.length, 0);
+
+    game.user = { id: "gm", name: "GM", isGM: true, isActiveGM: true };
+    const updatedFromDelete = await cleanupDeletedActorLinks({
+      id: "clkDead",
+      uuid: "Actor.clkDead",
+      type: "clock",
+    });
+    assert.equal(updatedFromDelete, 1);
+    assert.deepEqual(dispatches[0]?.payload, {
+      "system.clocks": ["Actor.clkLive"],
+      "system.load.carriedSupplyKeys": [],
+    });
+
+    dispatches.length = 0;
+    const prunedCount = await pruneOrphanActorLinks();
+    assert.equal(prunedCount, 1);
+    assert.equal(dispatches[0]?.payload["flags.disjunctus.selectedTutorUuid"], "");
+  } finally {
+    game.user = prevUser as never;
+    mockState.actorStore.splice(0, mockState.actorStore.length, ...prevActors);
+  }
+});
+
+test("TODO batch 4: Start Downtime clears Edge, public log rendering, and pure change-log helpers", () => {
+  // 1. Start Downtime macro clears system.edge.value = 0
+  const macroPath = path.resolve("macros/start-downtime.js");
+  const macroSource = fs.readFileSync(macroPath, "utf8");
+  assert.ok(macroSource.includes('"system.edge.value": 0'), "start-downtime.js must reset Edge to 0");
+
+  // 2. sameRecipientSet normalizes order, whitespace, and duplicates
+  assert.equal(sameRecipientSet(["p1", "gm-1", "p1"], ["gm-1", " p1 "]), true);
+  assert.equal(sameRecipientSet(["p1", "gm-1"], ["p2", "gm-1"]), false);
+  assert.equal(sameRecipientSet(undefined, []), true);
+
+  // 3. coalescePatchOps merges sequential updates to same path & drops round-trip no-ops
+  const coalesced = coalescePatchOps([
+    { kind: "updateField", actorUuid: "Actor.pc1", path: "system.stress.value", before: 1, after: 2 },
+    { kind: "updateField", actorUuid: "Actor.pc1", path: "system.stress.value", before: 2, after: 4 },
+    { kind: "updateField", actorUuid: "Actor.pc1", path: "system.edge.value", before: 1, after: 0 },
+    { kind: "updateField", actorUuid: "Actor.pc1", path: "system.edge.value", before: 0, after: 1 },
+    { kind: "createEmbeddedItem", actorUuid: "Actor.pc1", itemId: "it1", itemData: { name: "Saber" } },
+  ]);
+  assert.equal(coalesced.length, 2);
+  assert.deepEqual(coalesced[0], {
+    kind: "updateField",
+    actorUuid: "Actor.pc1",
+    path: "system.stress.value",
+    before: 1,
+    after: 4,
+  });
+  assert.equal(coalesced[1]?.kind, "createEmbeddedItem");
+
+  // 4. buildPublicLogHtml renders all 6 milestone types with escaped HTML and full details
+  const enterHtml = buildPublicLogHtml({
+    kind: "enterTemptation",
+    actorName: "Kael <Vey>",
+    reason: "Max Stress",
+    alignment: "light",
+  });
+  assert.ok(enterHtml.includes("Kael &lt;Vey&gt;"));
+  assert.ok(enterHtml.includes("Entered Temptation"));
+  assert.ok(enterHtml.includes("Max Stress"));
+  assert.ok(enterHtml.includes("Light"));
+
+  const breakHtml = buildPublicLogHtml({
+    kind: "breakTemptation",
+    actorName: "Kael",
+    pastVerb: "Reinterpreted",
+    tenetNumber: 2,
+    newTenetText: "Act with <compassion>",
+    originalTenetText: "Obey the Council",
+    reclaimedAttribute: { before: "Conviction", after: "Resolve" },
+    forcePip: { actionLabel: "Attune", attributeLabel: "Resolve", before: 0, after: 1 },
+    clearedTemptation: true,
+    unlockedActualization: true,
+  });
+  assert.ok(breakHtml.includes("Reinterpreted Tenet #2"));
+  assert.ok(breakHtml.includes("Act with &lt;compassion&gt;"));
+  assert.ok(breakHtml.includes("Conviction"));
+  assert.ok(breakHtml.includes("Resolve"));
+  assert.ok(breakHtml.includes("Attune"));
+  assert.ok(breakHtml.includes("0 &rarr; 1"));
+
+  const traumaHtml = buildPublicLogHtml({
+    kind: "trauma",
+    actorName: "Kael",
+    condition: "Haunted",
+    totalTraumas: 2,
+    maxTrauma: 4,
+    allConditions: ["Cold", "Haunted"],
+    exitedTemptation: true,
+  });
+  assert.ok(traumaHtml.includes("Suffered Trauma: Haunted"));
+  assert.ok(traumaHtml.includes("<strong>2</strong> / 4"));
+  assert.ok(traumaHtml.includes("Cold, Haunted"));
+
+  assert.equal(getHarmLevelSeverityLabel(3), "Severe");
+  const harmHtml = buildPublicLogHtml({
+    kind: "harm",
+    actorName: "Kael",
+    harmLabel: "Blaster Burn",
+    harmLevel: 2,
+    clearedHealingFrom: 3,
+  });
+  assert.ok(harmHtml.includes("Suffered Harm: Blaster Burn"));
+  assert.ok(harmHtml.includes("Level 2 (Moderate)"));
+  assert.ok(harmHtml.includes("3 &rarr; 0"));
+
+  const lvlHtml = buildPublicLogHtml({
+    kind: "levelUp",
+    actorName: "Kael",
+    title: "Level 2 Advancement",
+    cards: [
+      {
+        title: "Force Leap",
+        badge: "Force Power",
+        effects: ["Gained Force Power: Force Leap", "+1 XP"],
+      },
+    ],
+    bonusEffects: ["+1 pip in Sway (now 2)"],
+  });
+  assert.ok(lvlHtml.includes("Level 2 Advancement"));
+  assert.ok(lvlHtml.includes("Force Leap"));
+  assert.ok(lvlHtml.includes("Gained Force Power: Force Leap"));
+  assert.ok(lvlHtml.includes("Bonus Grants"));
+  assert.ok(lvlHtml.includes("+1 pip in Sway (now 2)"));
+
+  const clkHtml = buildPublicLogHtml({
+    kind: "clockComplete",
+    actorName: "Kael",
+    clockName: "Study Holocron",
+    eventTitle: "Holocron Unlocked",
+    cards: [{ title: "Ancient Secret", effects: ["Gained Ability: Battle Meditation"] }],
+  });
+  assert.ok(clkHtml.includes("Study Holocron"));
+  assert.ok(clkHtml.includes("Holocron Unlocked"));
+  assert.ok(clkHtml.includes("Ancient Secret"));
+  assert.ok(clkHtml.includes("Gained Ability: Battle Meditation"));
+});
+
+test("TODO batch 4: private change-log whispers, linked public logs, Undo/Redo, and GM delete query", async () => {
+  const g = globalThis as unknown as Record<string, unknown>;
+  const prevUser = g.game && (g.game as { user?: unknown }).user;
+  const prevUsers = g.game && (g.game as { users?: unknown }).users;
+  const prevMessages = g.game && (g.game as { messages?: unknown }).messages;
+  const prevChatCreate = (g.ChatMessage as { create: unknown }).create;
+  const prevConfirm = foundry.applications.api.DialogV2.confirm;
+  const prevRandomId = foundry.utils.randomID;
+  const prevFromUuid = g.fromUuid;
+  const prevActors = [...mockState.actorStore];
+
+  interface MockMessage {
+    id: string;
+    content: string;
+    whisper?: string[];
+    author: { id: string };
+    speaker?: Record<string, unknown>;
+    flags: Record<string, unknown>;
+    deleted?: boolean;
+    update: (data: Record<string, unknown>) => Promise<MockMessage>;
+    delete: () => Promise<MockMessage>;
+  }
+
+  const messageStore: MockMessage[] = [];
+  let seqId = 1;
+  const makeMockMsg = (data: Record<string, unknown>): MockMessage => {
+    const id = `msg-${seqId++}`;
+    const msg: MockMessage = {
+      id,
+      content: String(data.content ?? ""),
+      ...(Array.isArray(data.whisper) ? { whisper: [...(data.whisper as string[])] } : {}),
+      author: { id: String((g.game as { user?: { id?: string } }).user?.id ?? "gm-1") },
+      ...(data.speaker ? { speaker: data.speaker as Record<string, unknown> } : {}),
+      flags: foundry.utils.duplicate((data.flags as Record<string, unknown>) ?? {}),
+      async update(patch: Record<string, unknown>) {
+        if ("content" in patch) this.content = String(patch.content ?? "");
+        if ("flags.disjunctus.changeLog" in patch) {
+          const dFlags = (this.flags.disjunctus ?? {}) as Record<string, unknown>;
+          dFlags.changeLog = foundry.utils.duplicate(patch["flags.disjunctus.changeLog"]);
+          this.flags.disjunctus = dFlags;
+        }
+        return this;
+      },
+      async delete() {
+        this.deleted = true;
+        const idx = messageStore.findIndex((m) => m.id === this.id);
+        if (idx >= 0) messageStore.splice(idx, 1);
+        return this;
+      },
+    };
+    return msg;
+  };
+
+  try {
+    let randSeq = 1;
+    foundry.utils.randomID = () => `id${randSeq++}`;
+    (g.ChatMessage as { create: (data: Record<string, unknown>) => Promise<MockMessage> }).create = async (
+      data: Record<string, unknown>,
+    ) => {
+      const msg = makeMockMsg(data);
+      messageStore.push(msg);
+      return msg;
+    };
+
+    const gmUser = { id: "gm-1", isGM: true, isActiveGM: true };
+    const p1User = { id: "p1", isGM: false, active: true };
+    const p2User = { id: "p2", isGM: false, active: true };
+    const p3User = { id: "p3", isGM: false, active: true };
+    (g.game as { user: unknown; users: unknown; messages: unknown }).user = gmUser;
+    (g.game as { users: unknown }).users = {
+      contents: [gmUser, p1User, p2User, p3User],
+      get: (id: string) => [gmUser, p1User, p2User, p3User].find((u) => u.id === id),
+      activeGM: gmUser,
+    };
+    (g.game as { messages: unknown }).messages = {
+      contents: messageStore,
+      get: (id: string) => messageStore.find((m) => m.id === id),
+    };
+
+    const pc1Items: Array<{
+      id: string;
+      uuid: string;
+      name: string;
+      type: string;
+      system: Record<string, unknown>;
+      update: (p: Record<string, unknown>) => Promise<unknown>;
+    }> = [];
+    const heritageItem = {
+      id: "her1",
+      uuid: "Actor.pc1.Item.her1",
+      name: "Jedi",
+      type: "heritage",
+      system: {
+        alignment: "light",
+        fulfilmentAbility: "",
+        tenets: [
+          { original: "Seek peace", current: "Seek peace", status: "intact" },
+          { original: "Serve all", current: "Serve all", status: "intact" },
+          { original: "Guard life", current: "Guard life", status: "intact" },
+        ],
+      },
+      async update(payload: Record<string, unknown>) {
+        if ("system.tenets" in payload) {
+          this.system.tenets = foundry.utils.duplicate(payload["system.tenets"]) as never;
+        }
+        return this;
+      },
+    };
+    pc1Items.push(heritageItem);
+
+    const pc1 = {
+      id: "pc1",
+      uuid: "Actor.pc1",
+      name: "Kael",
+      type: "character",
+      isOwner: true,
+      ownership: { default: 0, p1: 3 },
+      items: {
+        contents: pc1Items,
+        get: (id: string) => pc1Items.find((i) => i.id === id),
+      },
+      system: {
+        crewUuid: "",
+        tempted: false,
+        actualized: false,
+        stress: { value: 6, max: 9 },
+        trauma: { max: 4, conditions: [] as string[] },
+        harm: { entries: [] as Array<Record<string, unknown>>, healingValue: 0 },
+        attributes: {
+          insight: {
+            key: "insight",
+            traditionLabel: "Wisdom",
+            labelMode: "heritage",
+            customLabel: "",
+            reclaimed: false,
+            bonus: 0,
+            actions: { study: { pips: 1, forcePips: 0, visible: true } },
+          },
+          prowess: {
+            key: "prowess",
+            traditionLabel: "Body",
+            labelMode: "heritage",
+            customLabel: "",
+            reclaimed: false,
+            bonus: 0,
+            actions: {},
+          },
+          resolve: {
+            key: "resolve",
+            traditionLabel: "Spirit",
+            labelMode: "heritage",
+            customLabel: "",
+            reclaimed: false,
+            bonus: 0,
+            actions: {},
+          },
+        },
+        levelUp: { level: 1, xp: 0, pendingDraws: 1, triggers: [] },
+        pendingEvents: [] as Array<Record<string, unknown>>,
+      },
+      async update(payload: Record<string, unknown>) {
+        for (const [key, val] of Object.entries(payload)) {
+          if (key === "system.stress.value") this.system.stress.value = val as number;
+          else if (key === "system.tempted") this.system.tempted = val as boolean;
+          else if (key === "system.trauma.conditions") this.system.trauma.conditions = foundry.utils.duplicate(val) as string[];
+          else if (key === "system.attributes.insight.reclaimed") this.system.attributes.insight.reclaimed = val as boolean;
+          else if (key === "system.attributes.insight.actions.study.forcePips") {
+            this.system.attributes.insight.actions.study.forcePips = val as number;
+          } else if (key === "system.attributes.insight.actions.study.visible") {
+            this.system.attributes.insight.actions.study.visible = val as boolean;
+          } else if (key === "system.levelUp.xp") this.system.levelUp.xp = val as number;
+          else if (key === "system.levelUp.pendingDraws") this.system.levelUp.pendingDraws = val as number;
+          else if (key === "system.pendingEvents") this.system.pendingEvents = foundry.utils.duplicate(val) as never[];
+        }
+        return this;
+      },
+      async createEmbeddedDocuments(_type: string, docs: Array<Record<string, unknown>>) {
+        const created = docs.map((d, i) => ({
+          id: `emb${pc1Items.length + i + 1}`,
+          uuid: `Actor.pc1.Item.emb${pc1Items.length + i + 1}`,
+          name: String(d.name ?? "Item"),
+          type: String(d.type ?? "ability"),
+          system: foundry.utils.duplicate((d.system as Record<string, unknown>) ?? {}),
+          update: async () => undefined,
+        }));
+        pc1Items.push(...created);
+        return created;
+      },
+      async deleteEmbeddedDocuments(_type: string, ids: string[]) {
+        for (const id of ids) {
+          const idx = pc1Items.findIndex((i) => i.id === id);
+          if (idx >= 0) pc1Items.splice(idx, 1);
+        }
+        return [];
+      },
+    };
+
+    const pc2 = {
+      id: "pc2",
+      uuid: "Actor.pc2",
+      name: "Zara",
+      type: "character",
+      isOwner: true,
+      ownership: { default: 0, p2: 3 },
+      items: { contents: [], get: () => undefined },
+      system: { stress: { value: 2, max: 9 } },
+      async update(payload: Record<string, unknown>) {
+        if ("system.stress.value" in payload) this.system.stress.value = payload["system.stress.value"] as number;
+        return this;
+      },
+    };
+
+    mockState.actorStore.splice(0, mockState.actorStore.length, pc1 as never, pc2 as never);
+    g.fromUuid = async (uuid: string) =>
+      mockState.actorStore.find((a) => a.uuid === uuid) ?? null;
+    for (const cat of ["stress", "trauma", "harm", "xp", "downtime", "clocks", "crew"]) {
+      mockState.settingsStore.set(`disjunctus.log.${cat}`, true);
+    }
+
+    // 1. Tidy logs whisper only to GM + owning player(s), and different recipient sets do not coalesce
+    await recordSheetChange("stress", pc1 as never, "Stress: 5 → 6", "system.stress.value", 5, 6);
+    assert.equal(messageStore.length, 1);
+    assert.deepEqual([...(messageStore[0]?.whisper ?? [])].sort(), ["gm-1", "p1"]);
+
+    await recordSheetChange("stress", pc2 as never, "Stress: 1 → 2", "system.stress.value", 1, 2);
+    assert.equal(messageStore.length, 2);
+    assert.deepEqual([...(messageStore[1]?.whisper ?? [])].sort(), ["gm-1", "p2"]);
+
+    // 2. Entering Temptation posts BOTH a private tidy entry and an un-whispered public card;
+    //    clicking Undo reverts system.tempted AND deletes the linked public card; Redo restores both.
+    messageStore.length = 0;
+    pc1.system.tempted = true;
+    await recordSheetChange(
+      "stress",
+      pc1 as never,
+      "Tempted: No → Yes",
+      "system.tempted",
+      false,
+      true,
+      undefined,
+      { publicLog: buildEnterTemptationPublicLog(pc1 as never, "Max Stress") },
+    );
+    assert.equal(messageStore.length, 2);
+    const pubEnter = messageStore.find((m) => !m.whisper);
+    const privEnter = messageStore.find((m) => Array.isArray(m.whisper));
+    assert.ok(pubEnter, "Public display card should not have whisper array");
+    assert.ok(pubEnter.content.includes("Entered Temptation"));
+    assert.ok(pubEnter.content.includes("Light"));
+    assert.ok(privEnter, "Private tidy log should be whispered");
+    assert.deepEqual([...(privEnter.whisper ?? [])].sort(), ["gm-1", "p1"]);
+    const privFlag = (privEnter.flags.disjunctus as { changeLog: { entries: Array<{ id: string; publicMessageId?: string }> } }).changeLog;
+    assert.equal(privFlag.entries[0]?.publicMessageId, pubEnter.id);
+
+    // Simulate Undo and Redo button clicks via wireChangeLogMessage
+    const clickListeners = new Map<string, () => Promise<void>>();
+    const makeFakeHtml = (msg: MockMessage) => {
+      clickListeners.clear();
+      const entries = ((msg.flags.disjunctus as { changeLog: { entries: Array<{ id: string; undone: boolean }> } }).changeLog.entries);
+      const btns = entries.map((e) => ({
+        dataset: { logAction: e.undone ? "redo" : "undo", entryId: e.id },
+        addEventListener: (_ev: string, fn: () => Promise<void>) => {
+          clickListeners.set(`${e.undone ? "redo" : "undo"}:${e.id}`, fn);
+        },
+      }));
+      return {
+        querySelectorAll: () => btns,
+      } as unknown as HTMLElement;
+    };
+
+    wireChangeLogMessage(privEnter as never, makeFakeHtml(privEnter));
+    const entryId = privFlag.entries[0]!.id;
+    await clickListeners.get(`undo:${entryId}`)?.();
+    assert.equal(pc1.system.tempted, false);
+    assert.equal(messageStore.some((m) => m.id === pubEnter.id), false, "Public card deleted on Undo");
+
+    wireChangeLogMessage(privEnter as never, makeFakeHtml(privEnter));
+    await clickListeners.get(`redo:${entryId}`)?.();
+    assert.equal(pc1.system.tempted, true);
+    const repostedPub = messageStore.find((m) => !m.whisper);
+    assert.ok(repostedPub && repostedPub.content.includes("Entered Temptation"), "Public card restored on Redo");
+
+    // 3. applyEventOptions for Break Temptation (rexTenet) posts rich public card + undoable tidy log
+    messageStore.length = 0;
+    pc1.system.stress.value = 9;
+    pc1.system.tempted = true;
+    const rexEvent = {
+      id: "ev-rex-pub",
+      kind: "ad-hoc",
+      title: "Break Temptation",
+      description: "ReX a Tenet",
+      createdAt: 100,
+      options: [
+        {
+          id: "rex-0",
+          title: "Reinterpret Tenet #1",
+          description: "Test",
+          rewards: [
+            {
+              kind: "rexTenet",
+              heritageItemId: "her1",
+              tenetIndex: 0,
+              textInputName: "tenetText",
+              reclaimInputName: "reclaimAttr",
+              forcePipInputName: "forcePipAction",
+            },
+          ],
+        },
+      ],
+    };
+    pc1.system.pendingEvents = [rexEvent];
+    const rexOk = await applyEventOption(pc1 as never, "ev-rex-pub", "rex-0", {
+      tenetText: "Peace through empathy",
+      reclaimAttr: "insight",
+      forcePipAction: "insight::study",
+    });
+    assert.equal(rexOk, true);
+    assert.equal(heritageItem.system.tenets[0]?.current, "Peace through empathy");
+    assert.equal(pc1.system.attributes.insight.reclaimed, true);
+    assert.equal(pc1.system.attributes.insight.actions.study.forcePips, 1);
+
+    const pubRex = messageStore.find((m) => !m.whisper);
+    const privRex = messageStore.find((m) => Array.isArray(m.whisper));
+    assert.ok(pubRex && privRex);
+    assert.ok(pubRex.content.includes("Reinterpreted Tenet #1"));
+    assert.ok(pubRex.content.includes("Peace through empathy"));
+    assert.ok(pubRex.content.includes("Wisdom"));
+    assert.ok(pubRex.content.includes("Insight"));
+    assert.ok(pubRex.content.includes("Study"));
+    assert.ok(pubRex.content.includes("0 &rarr; 1"));
+
+    // Deleting the tidy log and confirming Undo reverts all rexTenet mutations AND deletes public card
+    foundry.applications.api.DialogV2.confirm = async () => true;
+    await handleDeleteChangeLogMessage(privRex as never);
+    assert.equal(heritageItem.system.tenets[0]?.current, "Seek peace");
+    assert.equal(heritageItem.system.tenets[0]?.status, "intact");
+    assert.equal(pc1.system.tempted, true);
+    assert.equal(pc1.system.stress.value, 9);
+    assert.equal(pc1.system.attributes.insight.reclaimed, false);
+    assert.equal(pc1.system.attributes.insight.actions.study.forcePips, 0);
+    assert.equal(messageStore.some((m) => m.id === pubRex.id), false);
+
+    // 4. applyEventOptions for Level-Up & Clock Completion & Trauma
+    messageStore.length = 0;
+    pc1.system.pendingEvents = [
+      {
+        id: "ev-lvl-pub",
+        kind: "level-up",
+        title: "Level 2 Advancement",
+        description: "Pick 1",
+        createdAt: 100,
+        options: [
+          {
+            id: "opt-ab",
+            title: "Force Push",
+            badge: "Force Power",
+            description: "Push foes",
+            rewards: [{ kind: "addAbility", itemUuid: "", itemName: "Force Push", category: "Alter", rarity: "common", forcePower: true }],
+          },
+        ],
+      },
+      {
+        id: "ev-clk-pub",
+        kind: "clock-complete",
+        title: "Holocron Decoded",
+        sourceLabel: "Ancient Holocron",
+        description: "Done",
+        createdAt: 101,
+        options: [
+          {
+            id: "opt-xp",
+            title: "Mastery Insight",
+            description: "Gain XP",
+            rewards: [{ kind: "addXp", amount: 2 }],
+          },
+        ],
+      },
+      {
+        id: "ev-trm-pub",
+        kind: "ad-hoc",
+        title: "Suffer Trauma",
+        description: "Trauma",
+        createdAt: 102,
+        options: [
+          {
+            id: "opt-trm",
+            title: "Gain Trauma",
+            description: "Take trauma",
+            rewards: [{ kind: "takeTrauma", inputName: "cond", exitTemptation: true }],
+          },
+        ],
+      },
+    ];
+
+    assert.equal(await applyEventOption(pc1 as never, "ev-lvl-pub", "opt-ab"), true);
+    const pubLvl = messageStore.find((m) => !m.whisper && m.content.includes("Level 2 Advancement"));
+    assert.ok(pubLvl && pubLvl.content.includes("Force Push") && pubLvl.content.includes("Gained Force Power: Force Push"));
+
+    messageStore.length = 0;
+    assert.equal(await applyEventOption(pc1 as never, "ev-clk-pub", "opt-xp"), true);
+    const pubClk = messageStore.find((m) => !m.whisper && m.content.includes("Ancient Holocron"));
+    assert.ok(pubClk && pubClk.content.includes("Mastery Insight") && pubClk.content.includes("+2 XP"));
+
+    messageStore.length = 0;
+    assert.equal(await applyEventOption(pc1 as never, "ev-trm-pub", "opt-trm", { cond: "Reckless" }), true);
+    const pubTrm = messageStore.find((m) => !m.whisper && m.content.includes("Suffered Trauma: Reckless"));
+    assert.ok(pubTrm && pubTrm.content.includes("<strong>1</strong> / 4"));
+
+    // 5. handleDeletePublicLogQuery enforces activeGM, publicLog flag, and ownership
+    const pubTrmId = pubTrm!.id;
+    const nonPubMsg = makeMockMsg({ content: "<p>Regular chat</p>", flags: {} });
+    messageStore.push(nonPubMsg);
+
+    assert.equal(await handleDeletePublicLogQuery({ messageId: nonPubMsg.id }, { user: gmUser as never }), false);
+    assert.equal(await handleDeletePublicLogQuery({ messageId: pubTrmId }, { user: p3User as never }), false);
+    assert.equal(messageStore.some((m) => m.id === pubTrmId), true);
+    assert.equal(await handleDeletePublicLogQuery({ messageId: pubTrmId }, { user: p1User as never }), true);
+    assert.equal(messageStore.some((m) => m.id === pubTrmId), false);
+
+    // 6. recordCompoundSheetChange & recordLogNote respect whisper recipients and options
+    messageStore.length = 0;
+    await recordCompoundSheetChange(
+      "harm",
+      pc1 as never,
+      "Added Harm",
+      [{ kind: "updateField", actorUuid: pc1.uuid, path: "system.stress.value", before: 0, after: 0 }],
+    );
+    await recordLogNote("downtime", pc2 as never, "Worked on project");
+    assert.equal(messageStore.length, 2);
+    assert.deepEqual([...(messageStore[0]?.whisper ?? [])].sort(), ["gm-1", "p1"]);
+    assert.deepEqual([...(messageStore[1]?.whisper ?? [])].sort(), ["gm-1", "p2"]);
+  } finally {
+    (g.game as { user: unknown }).user = prevUser;
+    (g.game as { users: unknown }).users = prevUsers;
+    (g.game as { messages: unknown }).messages = prevMessages;
+    (g.ChatMessage as { create: unknown }).create = prevChatCreate;
+    foundry.applications.api.DialogV2.confirm = prevConfirm;
+    foundry.utils.randomID = prevRandomId;
+    g.fromUuid = prevFromUuid;
+    mockState.actorStore.splice(0, mockState.actorStore.length, ...prevActors);
+    for (const cat of ["stress", "trauma", "harm", "xp", "downtime", "clocks", "crew"]) {
+      mockState.settingsStore.delete(`disjunctus.log.${cat}`);
     }
   }
 });

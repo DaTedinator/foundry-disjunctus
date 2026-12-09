@@ -20,6 +20,7 @@ import {
 } from "../logic/relations.js";
 import { getWorldBooleanSetting } from "../logging/settings.js";
 import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
+import { DELETE_PUBLIC_LOG_QUERY } from "../logic/change-log.js";
 import { normalizeEventBlueprint, type EventBlueprint } from "../logic/events.js";
 import {
   collectActorWhisperRecipients,
@@ -38,6 +39,7 @@ import {
   getAbilitySystem,
   getCharacterSystem,
   getCrewSystem,
+  getDisjunctusChatFlags,
   getFactionSystem,
   getNpcSystem,
   getUpgradeSystem,
@@ -75,6 +77,7 @@ export const GRANT_CREW_ABILITY_QUERY = `${SYSTEM_ID}.grantCrewAbility` as const
 export const SEND_ROLL_DIALOG_QUERY = `${SYSTEM_ID}.sendRollDialog` as const;
 export const SEND_USE_FORCE_DIALOG_QUERY = `${SYSTEM_ID}.sendUseForceDialog` as const;
 export const RESOLVE_INVOKE_PROMPT_QUERY = `${SYSTEM_ID}.resolveInvokePrompt` as const;
+export { DELETE_PUBLIC_LOG_QUERY };
 
 const OWNER_ACTOR_TYPES = ["character", "npc", "faction", "zone", "crew"] as const;
 const ZONE_TRACK_MAX: Record<"heat" | "rep", number> = {
@@ -935,6 +938,48 @@ export async function handleResolveInvokePromptQuery(
 }
 
 /**
+ * GM query handler (`DELETE_PUBLIC_LOG_QUERY`): deletes a linked public display
+ * `ChatMessage` on behalf of a non-GM user who undid the corresponding tidy change log.
+ * Restricted strictly to messages tagged with `flags.disjunctus.publicLog`.
+ *
+ * @param payload - `{ messageId }` payload.
+ * @param context - Foundry query caller context.
+ * @returns `true` if deleted or already missing, `false` if invalid or unauthorized.
+ */
+export async function handleDeletePublicLogQuery(
+  payload: unknown,
+  context?: { user?: UserDocument },
+): Promise<boolean> {
+  if (game.user?.isActiveGM !== true) return false;
+  if (!isRecord(payload)) return false;
+  const messageId = typeof payload.messageId === "string" ? payload.messageId.trim() : "";
+  if (!messageId) return false;
+
+  const msg =
+    game.messages?.get?.(messageId) ?? game.messages?.contents?.find((m) => m.id === messageId);
+  if (!msg) return true;
+
+  const pubFlag = getDisjunctusChatFlags(msg).publicLog;
+  if (!pubFlag) return false;
+
+  const caller = context?.user;
+  if (!caller) return false;
+  let permitted = caller.isGM === true || msg.author?.id === caller.id;
+  if (!permitted && pubFlag.actorUuid) {
+    const actorDoc =
+      game.actors.contents.find((a) => matchesActorRef(pubFlag.actorUuid!, a)) ??
+      (await fromUuid(pubFlag.actorUuid));
+    if (actorDoc && "items" in actorDoc && callerOwnsActor(actorDoc, caller)) {
+      permitted = true;
+    }
+  }
+  if (!permitted) return false;
+
+  await msg.delete();
+  return true;
+}
+
+/**
  * Register all Disjunctus `CONFIG.queries` handlers during Foundry `init`.
  */
 export function registerGmQueries(): void {
@@ -960,6 +1005,7 @@ export function registerGmQueries(): void {
   CONFIG.queries[SEND_ROLL_DIALOG_QUERY] = handleSendRollDialogQuery;
   CONFIG.queries[SEND_USE_FORCE_DIALOG_QUERY] = handleSendUseForceDialogQuery;
   CONFIG.queries[RESOLVE_INVOKE_PROMPT_QUERY] = handleResolveInvokePromptQuery;
+  CONFIG.queries[DELETE_PUBLIC_LOG_QUERY] = handleDeletePublicLogQuery;
 }
 
 /**
@@ -1043,9 +1089,11 @@ export async function requestZoneStateUpdate(
   }
 
   if (ok && prevVal !== value) {
+    const crewOwners = findOwningPlayerIds(crew, game.users?.contents ?? []).allOwnerIds;
+    const logOpts = crewOwners.length > 0 ? { extraRecipientIds: crewOwners } : undefined;
     if (field === "heat" || field === "rep") {
       const label = field === "heat" ? "Heat" : "Rep";
-      await recordSheetChange("crew", zone, `${label}: ${prevVal} → ${value}`, `system.${field}`, prevVal, value);
+      await recordSheetChange("crew", zone, `${label}: ${prevVal} → ${value}`, `system.${field}`, prevVal, value, undefined, logOpts);
     } else if (field === "known") {
       await recordSheetChange(
         "crew",
@@ -1054,9 +1102,11 @@ export async function requestZoneStateUpdate(
         "system.known",
         prevVal,
         value,
+        undefined,
+        logOpts,
       );
     } else if (field === "pointOfContactUuid") {
-      await recordLogNote("crew", zone, `Updated Point of Contact`);
+      await recordLogNote("crew", zone, `Updated Point of Contact`, logOpts);
     }
   }
   return ok;
@@ -1133,9 +1183,11 @@ async function requestToggleZoneUnlockable(
   }
 
   if (ok) {
+    const crewOwners = findOwningPlayerIds(crew, game.users?.contents ?? []).allOwnerIds;
+    const logOpts = crewOwners.length > 0 ? { extraRecipientIds: crewOwners } : undefined;
     const targetName =
       game.actors.contents.find((a) => matchesActorRef(targetUuid, a))?.name ?? cfg.label;
-    await recordLogNote("crew", zone, `Toggled ${cfg.label}: ${targetName}`);
+    await recordLogNote("crew", zone, `Toggled ${cfg.label}: ${targetName}`, logOpts);
   }
   return ok;
 }

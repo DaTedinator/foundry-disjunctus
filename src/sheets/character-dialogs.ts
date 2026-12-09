@@ -5,6 +5,9 @@ import {
   type AttributeKey,
 } from "../data/constants.js";
 import type { DisjunctusActor } from "../documents/actor.js";
+import { recordCompoundSheetChange } from "../logging/change-log.js";
+import { getTraditionActionVerb } from "../logic/event-builders.js";
+import type { PublicLogPayload } from "../logic/public-logs.js";
 import { escapeHtml } from "../logic/text.js";
 import {
   getCharacterSystem,
@@ -184,7 +187,23 @@ export async function openAddTraumaDialog(actor: DisjunctusActor): Promise<void>
   if (latestTrauma.includes(chosen)) return;
 
   const next = [...latestTrauma, chosen];
-  await actor.updateLogged("trauma", `Added Trauma: ${chosen}`, "system.trauma.conditions", next);
+  const traumaMax = getCharacterSystem(actor).trauma.max;
+  const publicLog: PublicLogPayload = {
+    kind: "trauma",
+    actorName: actor.name,
+    condition: chosen,
+    totalTraumas: next.length,
+    maxTrauma: traumaMax,
+    allConditions: next,
+  };
+  await actor.updateLogged(
+    "trauma",
+    `Added Trauma: ${chosen}`,
+    "system.trauma.conditions",
+    next,
+    undefined,
+    { publicLog },
+  );
 }
 
 async function promptHarmForm(
@@ -257,20 +276,53 @@ export async function openAddHarmDialog(actor: DisjunctusActor): Promise<void> {
   const result = await promptHarmForm("Add Harm", "Add");
   if (!result) return;
   const harmSys = getCharacterSystem(actor).harm;
+  const nextEntries = [...harmSys.entries, result];
+  const publicLog: PublicLogPayload = {
+    kind: "harm",
+    actorName: actor.name,
+    harmLabel: result.label,
+    harmLevel: result.level,
+    ...(harmSys.healingValue > 0 ? { clearedHealingFrom: harmSys.healingValue } : {}),
+  };
+
+  if (harmSys.healingValue > 0) {
+    await actor.update({
+      "system.harm.entries": nextEntries,
+      "system.harm.healingValue": 0,
+    });
+    await recordCompoundSheetChange(
+      "harm",
+      actor,
+      `Added Harm (${result.level}): ${result.label} (Healing ${harmSys.healingValue} → 0)`,
+      [
+        {
+          kind: "updateField",
+          actorUuid: actor.uuid,
+          path: "system.harm.entries",
+          before: harmSys.entries,
+          after: nextEntries,
+        },
+        {
+          kind: "updateField",
+          actorUuid: actor.uuid,
+          path: "system.harm.healingValue",
+          before: harmSys.healingValue,
+          after: 0,
+        },
+      ],
+      { publicLog },
+    );
+    return;
+  }
+
   await actor.updateLogged(
     "harm",
     `Added Harm (${result.level}): ${result.label}`,
     "system.harm.entries",
-    [...harmSys.entries, result],
+    nextEntries,
+    undefined,
+    { publicLog },
   );
-  if (harmSys.healingValue > 0) {
-    await actor.updateLogged(
-      "harm",
-      `Healing cleared: ${harmSys.healingValue} → 0`,
-      "system.harm.healingValue",
-      0,
-    );
-  }
 }
 
 /**
@@ -327,7 +379,7 @@ export async function openAddArmorDialog(actor: DisjunctusActor): Promise<void> 
 }
 
 /**
- * Prompt to Reinterpret/Reject/Replace or Edit a Heritage Tenet and optionally
+ * Prompt to Reinterpret/Reject/Reforge or Edit a Heritage Tenet and optionally
  * reclaim an Attribute.
  *
  * @param actor - Target Character Actor.
@@ -346,10 +398,11 @@ export async function openTenetDialog(
   const tenet = tenets[tenetIndex];
   if (!tenet) return;
 
-  const actionVerb =
-    alignment === "light" ? "Reinterpret" : alignment === "dark" ? "Reject" : "Replace";
-  const nextStatus =
-    alignment === "light" ? "reinterpreted" : alignment === "dark" ? "rejected" : "replaced";
+  const {
+    verb: actionVerb,
+    pastVerb,
+    status: nextStatus,
+  } = getTraditionActionVerb(alignment);
 
   const actualizedCheckbox = isEditMode
     ? `<div class="form-group">
@@ -408,8 +461,6 @@ export async function openTenetDialog(
       ? { ...t, current: result.current, status: result.markActualized ? nextStatus : "intact" }
       : t,
   );
-  const pastVerb =
-    alignment === "light" ? "Reinterpreted" : alignment === "dark" ? "Rejected" : "Replaced";
   const logLabel = isEditMode
     ? `Updated Tenet #${tenetIndex + 1}`
     : `${pastVerb} Tenet #${tenetIndex + 1}`;

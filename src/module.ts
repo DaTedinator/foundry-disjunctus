@@ -19,7 +19,11 @@ import { HeritageData } from "./data/item/heritage.js";
 import { SkillData } from "./data/item/skill.js";
 import { UpgradeData } from "./data/item/upgrade.js";
 import { DisjunctusActor } from "./documents/actor.js";
-import { ensureLinkedActorTokens } from "./documents/actor-links.js";
+import {
+  cleanupDeletedActorLinks,
+  ensureLinkedActorTokens,
+  pruneOrphanActorLinks,
+} from "./documents/actor-links.js";
 import { adjustSelectedClocks } from "./documents/clock.js";
 import { triggerBreakTemptationEvent } from "./documents/events.js";
 import {
@@ -38,10 +42,6 @@ import {
   openGenerateNpcDialog,
 } from "./documents/npc-generator.js";
 import {
-  unlinkNpcFromFaction,
-  unlinkZoneFromCrew,
-} from "./documents/relationships.js";
-import {
   getDesiredTokenPatchForActor,
   syncActorTokenMetadata,
   syncAllActorTokens,
@@ -51,7 +51,11 @@ import { DisjunctusItem } from "./documents/item.js";
 import { runSystemMigrations } from "./documents/migrations.js";
 import { exportVaultData } from "./import/vault-exporter.js";
 import { deleteEverything, importVaultData } from "./import/vault-importer.js";
-import { handleDeleteChangeLogMessage, wireChangeLogMessage } from "./logging/change-log.js";
+import {
+  buildEnterTemptationPublicLog,
+  handleDeleteChangeLogMessage,
+  wireChangeLogMessage,
+} from "./logging/change-log.js";
 import { getWorldBooleanSetting, registerSystemSettings } from "./logging/settings.js";
 import { shouldEnforceActorLink } from "./logic/actor-links.js";
 import { computeDarkCallsToYouUpdates } from "./logic/entanglements.js";
@@ -65,13 +69,6 @@ import {
   LABEL_FONT_OPTIONS,
   TITLE_FONT_OPTIONS,
 } from "./logic/fonts.js";
-import {
-  removeFactionRelation,
-  removeZoneMedic,
-  removeZoneMerchant,
-  removeZoneNpc,
-  removeZoneTutor,
-} from "./logic/relations.js";
 import { isDefaultDocumentImage } from "./logic/text.js";
 import { escapeHtml } from "./logic/text.js";
 import { normalizeRollDialogConfig, normalizeUseForceDialogConfig } from "./logic/rolls.js";
@@ -327,6 +324,7 @@ Hooks.once("ready", () => {
     deleteEverything,
     runMigrations: runSystemMigrations,
     syncLinkedTokens: ensureLinkedActorTokens,
+    pruneOrphanLinks: pruneOrphanActorLinks,
     syncAllTokens: syncAllActorTokens,
     adjustSelectedClocks,
     toggleStatusCardTokens,
@@ -920,107 +918,12 @@ Hooks.on("deleteActor", (doc: unknown, _options: unknown, _userId: unknown) => {
 
   if (game.user?.isActiveGM !== true) return;
 
-  if (actor.type === "npc") {
-    for (const owner of game.actors.filter(
-      (a) => a.type === "character" || a.type === "crew",
-    ) as DisjunctusActor[]) {
-      void owner.unlinkContact(actor.uuid);
-      if (owner.type === "character") {
-        const vp = getCharacterSystem(owner).vicePurveyors;
-        const nextVp = vp.filter((u) => !matchesActorRef(u, actor));
-        if (nextVp.length !== vp.length) {
-          void owner.update({ "system.vicePurveyors": nextVp });
-        }
-      }
+  void cleanupDeletedActorLinks({ id: actor.id, uuid: actor.uuid, type: actor.type }).then(() => {
+    if (actor.type === "character" || actor.type === "crew" || actor.type === "faction") {
+      return syncAllActorTokens();
     }
-    for (const zone of game.actors.filter((a) => a.type === "zone")) {
-      const zSys = getZoneSystem(zone);
-      const nextNpcs = removeZoneNpc(zSys.npcs, actor);
-      const nextTutors = removeZoneTutor(zSys.tutors, actor);
-      const nextMerchants = removeZoneMerchant(zSys.merchants, actor);
-      const nextMedics = removeZoneMedic(zSys.medics, actor);
-      const clearPoc = matchesActorRef(zSys.pointOfContactUuid, actor);
-      if (
-        clearPoc ||
-        nextNpcs.length !== zSys.npcs.length ||
-        nextTutors.length !== zSys.tutors.length ||
-        nextMerchants.length !== zSys.merchants.length ||
-        nextMedics.length !== zSys.medics.length
-      ) {
-        void zone.update({
-          "system.npcs": nextNpcs,
-          "system.tutors": nextTutors,
-          "system.merchants": nextMerchants,
-          "system.medics": nextMedics,
-          ...(clearPoc ? { "system.pointOfContactUuid": "" } : {}),
-        });
-      }
-    }
-    for (const clk of game.actors.filter((a) => a.type === "clock")) {
-      const supplyNpcs = getClockSystem(clk).supplyNpcs;
-      const nextSupplyNpcs = supplyNpcs.filter((u) => !matchesActorRef(u, actor));
-      if (nextSupplyNpcs.length !== supplyNpcs.length) {
-        void clk.update({ "system.supplyNpcs": nextSupplyNpcs });
-      }
-    }
-  } else if (actor.type === "clock") {
-    for (const owner of game.actors.filter((a) =>
-      ["character", "npc", "faction", "zone", "crew"].includes(a.type),
-    ) as DisjunctusActor[]) {
-      void owner.unlinkClock(actor.uuid);
-    }
-  } else if (actor.type === "faction") {
-    for (const otherFaction of game.actors.filter((a) => a.type === "faction")) {
-      if (matchesActorRef(getFactionSystem(otherFaction).parentUuid, actor)) {
-        void otherFaction.update({ "system.parentUuid": "" });
-      }
-    }
-    for (const npc of game.actors.filter(
-      (a) => a.type === "npc" && matchesActorRef(getNpcSystem(a).factionUuid, actor),
-    )) {
-      void unlinkNpcFromFaction(npc);
-    }
-    for (const zone of game.actors.filter((a) => a.type === "zone")) {
-      const existing = getZoneSystem(zone).factions;
-      const next = existing.filter((u) => !matchesActorRef(u, actor));
-      if (next.length !== existing.length) {
-        void zone.update({ "system.factions": next });
-      }
-    }
-    for (const partner of game.actors.filter((a) => a.type === "faction" || a.type === "crew")) {
-      const rels =
-        partner.type === "faction"
-          ? getFactionSystem(partner).relations
-          : getCrewSystem(partner).relations;
-      const res = removeFactionRelation(rels, actor);
-      if (res.changed) {
-        void partner.update({ "system.relations": res.relations });
-      }
-    }
-  } else if (actor.type === "zone") {
-    for (const crew of game.actors.filter((a) => a.type === "crew")) {
-      void unlinkZoneFromCrew(crew, actor.uuid);
-    }
-  } else if (actor.type === "crew") {
-    for (const pc of game.actors.filter(
-      (a) => a.type === "character" && matchesActorRef(getCharacterSystem(a).crewUuid, actor),
-    )) {
-      void pc.update({ "system.crewUuid": "" });
-    }
-    for (const partner of game.actors.filter((a) => a.type === "faction" || a.type === "crew")) {
-      const rels =
-        partner.type === "faction"
-          ? getFactionSystem(partner).relations
-          : getCrewSystem(partner).relations;
-      const res = removeFactionRelation(rels, actor);
-      if (res.changed) {
-        void partner.update({ "system.relations": res.relations });
-      }
-    }
-  }
-  if (actor.type === "character" || actor.type === "crew" || actor.type === "faction") {
-    void syncAllActorTokens();
-  }
+    return undefined;
+  });
 });
 
 Hooks.on("createItem", (doc: unknown, _options: unknown, userId: unknown) => {
@@ -1287,6 +1190,10 @@ Hooks.on("renderChatMessageHTML", (message: unknown, html: unknown) => {
             `The Dark Calls to You — ${upd.name}: ${upd.nextTempted ? "Entered Temptation" : "Cleared Temptation"}`,
             "system.tempted",
             upd.nextTempted,
+            undefined,
+            upd.nextTempted
+              ? { publicLog: buildEnterTemptationPublicLog(pc, "The Dark Calls to You") }
+              : undefined,
           );
         }
       }

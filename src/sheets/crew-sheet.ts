@@ -237,12 +237,6 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
     const sys = getCrewSystem(this.actor);
     const reputation = sys.reputation;
     const reputationPhrase = formatReputationPhrase(reputation);
-    const tier = sys.tier;
-    const tierOptions = [0, 1, 2, 3, 4, 5].map((n) => ({
-      value: n,
-      label: `Tier ${n}`,
-      selected: n === tier,
-    }));
 
     const crewAbilities: Array<{
       readonly id: string;
@@ -584,7 +578,6 @@ export class CrewSheet extends BaseDisjunctusActorSheet {
       tabs: this._prepareTabs("primary"),
       reputation,
       reputationPhrase,
-      tierOptions,
       infamy,
       infamyMax: CREW_MAX_INFAMY,
       infamyBoxes,

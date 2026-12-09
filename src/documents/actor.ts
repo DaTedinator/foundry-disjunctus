@@ -5,7 +5,11 @@ import {
   type AttributeKey,
   type Standing,
 } from "../data/constants.js";
-import { recordSheetChange } from "../logging/change-log.js";
+import {
+  buildEnterTemptationPublicLog,
+  recordSheetChange,
+  type RecordChangeOptions,
+} from "../logging/change-log.js";
 import type { LogCategory } from "../logging/settings.js";
 import {
   computeAttributeRating,
@@ -122,12 +126,13 @@ export class DisjunctusActor extends Actor {
     path: string,
     nextValue: unknown,
     itemId?: string,
+    options?: RecordChangeOptions,
   ): Promise<void> {
     const target = itemId ? this.items.get(itemId) : this;
     if (!target) return;
     const before = foundry.utils.getProperty(target, path);
     await target.update({ [path]: nextValue });
-    await recordSheetChange(category, this, label, path, before, nextValue, itemId);
+    await recordSheetChange(category, this, label, path, before, nextValue, itemId, options);
   }
 
   /**
@@ -184,6 +189,8 @@ export class DisjunctusActor extends Actor {
         "system.tempted",
         false,
         true,
+        undefined,
+        { publicLog: buildEnterTemptationPublicLog(this, "Max Stress") },
       );
       ui.notifications.warn(`${this.name} has entered Temptation!`);
       await queueEnterTemptationEvent(this);
@@ -229,7 +236,16 @@ export class DisjunctusActor extends Actor {
         currentVal,
         clamped,
       );
-      await recordSheetChange("stress", this, "Tempted: No → Yes", "system.tempted", false, true);
+      await recordSheetChange(
+        "stress",
+        this,
+        "Tempted: No → Yes",
+        "system.tempted",
+        false,
+        true,
+        undefined,
+        { publicLog: buildEnterTemptationPublicLog(this, "Max Stress") },
+      );
       await queueEnterTemptationEvent(this);
       return;
     }
@@ -306,10 +322,12 @@ export class DisjunctusActor extends Actor {
    */
   async unlinkClock(clockUuid: string): Promise<void> {
     if (!["character", "npc", "faction", "zone", "crew"].includes(this.type)) return;
+    const targetRef = { uuid: clockUuid, id: clockUuid.split(".").pop() ?? clockUuid };
     const existing = Array.isArray(this.system.clocks)
       ? this.system.clocks.filter((u): u is string => typeof u === "string")
       : [];
-    const next = existing.filter((u) => u !== clockUuid);
+    const next = existing.filter((u) => !matchesActorRef(u, targetRef));
+    if (next.length === existing.length) return;
     if (this.type === "character") {
       await this.updateLogged("clocks", "Unlinked Clock", "system.clocks", next);
     } else {
@@ -363,6 +381,7 @@ export class DisjunctusActor extends Actor {
     const targetRef = { uuid: actorUuid, id: actorUuid.split(".").pop() ?? actorUuid };
     const existing = this.type === "crew" ? getCrewSystem(this).contacts : getCharacterSystem(this).contacts;
     const next = existing.filter((c) => !matchesActorRef(c.actorUuid, targetRef));
+    if (next.length === existing.length) return;
     if (this.type === "character") {
       await this.updateLogged("contacts", "Unlinked Contact", "system.contacts", next);
     } else {

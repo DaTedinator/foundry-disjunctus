@@ -42,7 +42,7 @@ export function getDirectoryEntryMeta(doc: Actor | Item): string {
     }
     if (doc.type === "crew") {
       const cSys = getCrewSystem(doc);
-      return cSys.shipName.trim() || `Tier ${cSys.tier}`;
+      return cSys.shipName.trim() || cSys.slug.trim();
     }
     return "";
   }

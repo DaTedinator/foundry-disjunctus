@@ -2,8 +2,15 @@
   <section class="details-stack">
     {{#if forceSensitive}}
       <div class="heritage-section">
-        <h3 class="section-bar-label">
-          {{#if embeddedHeritage}}{{embeddedHeritage.name}} <span class="alignment">({{embeddedHeritage.system.alignment}})</span>{{else}}No Heritage{{/if}}
+        <h3 class="section-bar-label heritage-bar-label">
+          <span>{{#if embeddedHeritage}}{{embeddedHeritage.name}} <span class="alignment">({{embeddedHeritage.system.alignment}})</span>{{else}}No Heritage{{/if}}</span>
+          {{#if heritageRexExplainerHtml}}
+            <span
+              class="heritage-rex-help"
+              data-tooltip-html="{{heritageRexExplainerHtml}}"
+              aria-label="How to Break Temptation"
+            ><i class="fas fa-circle-question"></i></span>
+          {{/if}}
         </h3>
         {{#if embeddedHeritage}}
           <div class="tenets-row">
@@ -17,7 +24,7 @@
                   {{#if (eq this.status "intact")}}
                     {{#if (and @root.editable @root.system.tempted)}}
                       <button type="button" class="tenet-rex-btn alignment-{{../embeddedHeritage.system.alignment}}" data-action="reTenet" data-index="{{@index}}">
-                        {{#if (eq ../embeddedHeritage.system.alignment "light")}}Reinterpret{{else if (eq ../embeddedHeritage.system.alignment "dark")}}Reject{{else}}Replace{{/if}}
+                        {{#if (eq ../embeddedHeritage.system.alignment "light")}}Reinterpret{{else if (eq ../embeddedHeritage.system.alignment "dark")}}Reject{{else}}Reforge{{/if}}
                       </button>
                     {{/if}}
                   {{else}}

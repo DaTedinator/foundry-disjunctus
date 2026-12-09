@@ -1259,6 +1259,25 @@
       width: 100%;
     }
 
+    .heritage-bar-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.4rem;
+    }
+
+    .heritage-rex-help {
+      color: var(--dj-text-muted);
+      cursor: help;
+      font-size: 0.9rem;
+      line-height: 1;
+      transition: color 0.15s ease;
+
+      &:hover {
+        color: var(--dj-accent);
+      }
+    }
+
     span.alignment {
       display: none;
     }

@@ -1,5 +1,5 @@
 import type { DisjunctusActor } from "../documents/actor.js";
-import { recordSheetChange } from "../logging/change-log.js";
+import { buildEnterTemptationPublicLog, recordSheetChange } from "../logging/change-log.js";
 import { evaluateDarkSideAct } from "../logic/stress.js";
 import { getCharacterSystem } from "../types/system.js";
 
@@ -71,7 +71,16 @@ export async function promptDarkSideCheck(actor: DisjunctusActor): Promise<void>
     await actor.exitTemptationWithTrauma();
   } else if (severity.enterTemptation && !actualized) {
     await actor.update({ "system.tempted": true });
-    await recordSheetChange("stress", actor, "Tempted: No → Yes", "system.tempted", false, true);
+    await recordSheetChange(
+      "stress",
+      actor,
+      "Tempted: No → Yes",
+      "system.tempted",
+      false,
+      true,
+      undefined,
+      { publicLog: buildEnterTemptationPublicLog(actor, "Dark Side Act") },
+    );
   } else if (severity.stressCost > 0) {
     await actor.adjustStress(severity.stressCost);
   }

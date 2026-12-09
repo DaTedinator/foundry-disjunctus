@@ -47,11 +47,6 @@
   </div>
   <div class="crew-header-right">
     <div class="crew-header-meta-row">
-      <select class="crew-tier-select" name="system.tier" aria-label="Crew Tier">
-        {{#each tierOptions}}
-          <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
-        {{/each}}
-      </select>
       {{#if (and editable isGM)}}
         <button type="button" class="icon-btn-subtle" data-action="toggleSettings" title="Crew GM Settings">
           <i class="fas fa-cog"></i>

@@ -8,6 +8,7 @@ import {
   type EventOptionSelection,
 } from "../documents/events.js";
 import { getGmPendingEvents } from "../logging/settings.js";
+import { filterForcePipActionsForAttribute } from "../logic/event-builders.js";
 import {
   describeEventReward,
   type EventInputField,
@@ -38,6 +39,8 @@ interface EventInputView {
   readonly rows: number;
   readonly required: boolean;
   readonly customInitiallyVisible: boolean;
+  readonly filterByPrefixInput: string;
+  readonly emptyOptionLabel: string;
   readonly options: ReadonlyArray<{
     readonly value: string;
     readonly label: string;
@@ -85,6 +88,8 @@ function toEventInputView(field: EventInputField): EventInputView {
       rows: 2,
       required: false,
       customInitiallyVisible: false,
+      filterByPrefixInput: field.filterByPrefixInput ?? "",
+      emptyOptionLabel: field.emptyOptionLabel ?? "None",
       options: field.options.map((o) => ({
         value: o.value,
         label: o.label,
@@ -107,6 +112,8 @@ function toEventInputView(field: EventInputField): EventInputView {
       rows: 2,
       required: true,
       customInitiallyVisible: useCustom,
+      filterByPrefixInput: "",
+      emptyOptionLabel: "",
       options: field.options.map((o) => ({
         value: o.value,
         label: o.label,
@@ -126,6 +133,8 @@ function toEventInputView(field: EventInputField): EventInputView {
     rows: field.kind === "textarea" ? (field.rows ?? 3) : 2,
     required: field.required === true,
     customInitiallyVisible: false,
+    filterByPrefixInput: "",
+    emptyOptionLabel: "",
     options: [],
   };
 }
@@ -143,6 +152,11 @@ async function formatEventHtml(raw: string, relativeTo?: Actor): Promise<string>
   }
   return escapeHtml(trimmed).replace(/\r?\n/g, "<br/>");
 }
+
+const FULL_SELECT_OPTIONS = new WeakMap<
+  HTMLSelectElement,
+  ReadonlyArray<{ readonly value: string; readonly label: string }>
+>();
 
 /**
  * Floating modal/window presenting queued Level-Up draws, Clock completion events,
@@ -488,6 +502,54 @@ export class EventWindow extends HandlebarsApplicationMixin(ApplicationV2) {
         if (isCustom) custom.focus();
       });
     });
+
+    this.element
+      .querySelectorAll<HTMLSelectElement>("select[data-filter-by-prefix-input]")
+      .forEach((dependentSelect) => {
+        const controllerName = dependentSelect.dataset.filterByPrefixInput?.trim() ?? "";
+        if (!controllerName) return;
+        const card = dependentSelect.closest<HTMLElement>(".event-card");
+        const controller = card?.querySelector<HTMLSelectElement>(
+          `select[data-card-input-name="${controllerName}"]`,
+        );
+        if (!controller) return;
+
+        let allOptions = FULL_SELECT_OPTIONS.get(dependentSelect);
+        if (!allOptions) {
+          allOptions = Array.from(dependentSelect.options).map((opt) => ({
+            value: opt.value,
+            label: opt.textContent?.trim() || opt.value,
+          }));
+          FULL_SELECT_OPTIONS.set(dependentSelect, allOptions);
+        }
+
+        const emptyLabel = dependentSelect.dataset.emptyOptionLabel?.trim() || "None";
+        const sync = (): void => {
+          const filtered = filterForcePipActionsForAttribute(
+            allOptions,
+            controller.value,
+            emptyLabel,
+          );
+          const previous = dependentSelect.value;
+          dependentSelect.replaceChildren(
+            ...filtered.map((opt) => {
+              const optionEl = document.createElement("option");
+              optionEl.value = opt.value;
+              optionEl.textContent = opt.label;
+              return optionEl;
+            }),
+          );
+          dependentSelect.value = filtered.some((opt) => opt.value === previous)
+            ? previous
+            : (filtered[0]?.value ?? "");
+        };
+
+        if (dependentSelect.dataset.filterBound !== "true") {
+          dependentSelect.dataset.filterBound = "true";
+          controller.addEventListener("change", sync);
+        }
+        sync();
+      });
   }
 
   async _onSelectEventTab(_event: Event, target: HTMLElement): Promise<void> {

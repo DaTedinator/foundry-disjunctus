@@ -69,7 +69,6 @@ export interface NpcStatusCardLayout {
 export interface CrewStatusCardData {
   readonly name: string;
   readonly portraitSrc: string | null;
-  readonly tier: number;
   readonly infamy: number;
   readonly infamyMax: number;
   readonly coin: number;
@@ -84,7 +83,6 @@ export interface CrewStatusCardLayout {
   readonly nameY: number;
   readonly nameFontSize: number;
   readonly nameMaxWidth: number;
-  readonly tierText: StatusCardTextSlot;
   readonly activeZoneText: StatusCardTextSlot | null;
   readonly infamyRow: StatusCardPipRowLayout;
   readonly metaText: StatusCardTextSlot | null;
@@ -512,7 +510,6 @@ export function buildCrewStatusCardSnapshot(
     readonly name?: string;
     readonly img?: string;
     readonly system?: {
-      readonly tier?: number;
       readonly reputation?: string;
       readonly infamyModifier?: number;
       readonly coin?: number;
@@ -525,8 +522,6 @@ export function buildCrewStatusCardSnapshot(
   tokenTextureSrc?: string | null,
 ): CrewStatusCardData {
   const sys = actor.system ?? {};
-  const tierRaw = Number(sys.tier ?? 0);
-  const tier = Number.isFinite(tierRaw) ? Math.max(0, Math.min(5, Math.trunc(tierRaw))) : 0;
   const worldZones = world.zones ?? [];
   const linkedZoneRefs = Array.isArray(sys.zones) ? sys.zones : [];
   let knownCount = 0;
@@ -545,7 +540,6 @@ export function buildCrewStatusCardSnapshot(
   return {
     name: (actor.name ?? "Crew").trim() || "Crew",
     portraitSrc: resolveStatusCardPortraitSrc(tokenTextureSrc, actor.img),
-    tier,
     infamy,
     infamyMax: CREW_MAX_INFAMY,
     coin: Math.max(0, Math.trunc(Number(sys.coin ?? 0) || 0)),
@@ -573,19 +567,7 @@ export function computeCrewStatusCardLayout(
   const metaFont = Math.max(8, Math.round(frame.labelFontSize * 0.98));
   const gap = Math.max(5, frame.h * 0.09);
 
-  const tierMaxW = metaFont * 4.4;
-  const tierText: StatusCardTextSlot = {
-    text: `TIER ${toRomanNumeral(data.tier)}`,
-    x: rightEdge,
-    y: frame.topCenterY,
-    fontSize: metaFont,
-    maxWidth: tierMaxW,
-    color: STATUS_CARD_THEME.textMuted,
-    align: "right",
-    bold: true,
-    role: "label",
-  };
-  let nameRightLimit = rightEdge - tierMaxW - gap;
+  let nameRightLimit = rightEdge;
 
   let activeZoneText: StatusCardTextSlot | null = null;
   if (data.activeZoneName.length > 0) {
@@ -647,7 +629,6 @@ export function computeCrewStatusCardLayout(
     nameY: frame.topCenterY,
     nameFontSize: frame.nameFontSize,
     nameMaxWidth,
-    tierText,
     activeZoneText,
     infamyRow,
     metaText,

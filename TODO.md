@@ -1,136 +1,28 @@
-This list is NOT comprehensive, it's just my personal tracking of stuff I'm noticing. Do not implement/address these issues until specifically instructed.
+This list is NOT comprehensive, it's just my personal tracking of stuff I'm noticing. You can feel free to tackle stuff in the first section as you like.
 
 ## Stuff AI can probably handle alone
-- [x] Special GM-only button on roll dialogues, that is the default instead of making the roll, that sends that exact roll dialogue with those settings to the player who owns that PC.
-- [x] Similarly (but NOT identically), if a GM invokes a character's harm/trauma, rather than just doing it, it sends a chat message only visible to the GM and player with the prompt and two buttons - one to accept the invoke (which then sends a full message to the group), one to tough out the harm (likewise sending a chat message to the group).
-- [x] Change Work downtime action so that rather than two buttons, there's two tabs - default is project, second tab is coin, and it's basically just a brief description and "gain one coin"
-- [x] Vice Purveyor option/section for NPCs
-  - A PC's vice purveyor should be shown with their vice in the downtime section, but not in the header
-  - I think it should be possible for a PC to have multiple vice purveyors
-- [x] New NPC option - Medic
-  - Medics are zone upgrades like tutors and merchants
-  - This necessitates some changing of the Recover option
-- [x] I want to be able to add items and NPCs to supply clocks
-  - While the supply clock is attached to a PC, so is that item or NPC: an item is on their sheet (on the bottom of its section, with a different color, much like how PC items are highlit to differentiate them from crew items - purple?); an NPC can be used as if it was an upgrade they had access to (tutors can be trained with, merchants can be purchased from, cohorts show up on the crew sheet (again a different color somehow), medics can be used when recovering)
-    - Maybe complicated, but important - if the NPC is associated with a zone too, they are only usable in that zone, even if attached to the clock.
-  - Ideally, using it - marking the item as carried, buying one item from a merchant, recovering with a medic, training with a tutor - automatically ticks the clock. Don't need to force it, though; I'd rather not have a useful automatic tick than have an automatic tick that fires when not necessary. Maybe it just prompts (in private chat message, not a popup) to tick the clock?
-- [x] Severe transgressions (all five boxes checked) just triggers tempted, doesn't change stress.
-- [x] Add fields to NPCs for each of the shit our NPC generator generates - species, skin color, eye color, hair/thing (this field might be complicated on the backend but I want the front end to just be, like, "Red, over shoulders" even if it's describing like lekku instead of hair - the field name is just "lekku" instead of "hair"), etc.
-  - The end goal is that everything that currently goes in "Description" instead goes into set fields. These can be hidden by a toggle in the options but otherwise it's in the Description section.
-    - Characters with shit in Description should cleanly migrate that info into these fields and then delete that text. Any parsing errors mean that the info stays in Description, no worries.
-  - The real end goal is that instead of the portrait prompt being saved in a flag, it can be easily built from NPC fields on-the-fly. This is important to me because I have edited many of the NPCs that got generated and I'm gonna keep doing that.
-  - Give the GM a button in the titlebar they can press that copies the prompt text for them to paste elsewhere. Eventually we may add support for some AI gen module that lets us click a button to generate a portrait but we'll just leave it like this for now.
-- [ ] We're storing a lot of shit about other actors on our actors; we should do a sweep and figure out what stuff makes sense to instead save as flags. Talk to me about tradeoffs before implementing.
+- [x] The Downtime macro should also clear Edge.
+- [x] Chat logs are only visible to the GM and the relevant player(s).
+  - [x] This necessitates adding additional, fuller logs to the main chat in the following circumstances. These logs are not like our existing logs which are designed to be tidy; these are nicely formatted for display - character name, a log "title", neat lists of effects, etc. They DO NOT REPLACE the little tidy logs just for the player or GM, and are automatically deleted if the normal event log is Undone.
+    - Entering Temptation
+    - Breaking temptation
+      - Includes all effects - new tenet, new Attribute, new Force pip shoud all be noted
+    - Trauma
+      - Lsits the new trauma gained and the new total number of traumas
+    - Harm
+      - Lists the new harm and its level
+    - Leveling Up
+      - Includes card(s) chosen and their effects
+    - Clocks with effects on finish getting finished
+
+Do not implement/address the following issues until specifically instructed.
 
 ## Stuff I need to do work on to enable AI to fix
-- [ ] Chat logs are only visible to the GM and the relevant player(s).
-  - [ ] This necessitates adding additional, fuller logs to the main chat in the following circumstances:
-    - ???
-- [ ] Add ReX explainer text when Tempted
-  - `?` flag on heritage section? Hovertext?
+- [ ] 
 
 ## Stuff that's just on me to fix
 - [ ] More tutors
 - [ ] Rules for healing ticks when recovering!!!
 
 ## Ideas
-- [x] Token Status Menu revamp
-  - Multiple display options for some actor types.
-  - Important note - icon buttons are fine where that icon exists elsewhere, but text buttons are preferred otherwise
-  - ##### PCs
-    - ###### Compact (4x1?)
-      - Displays
-        - Name
-        - Stress
-        - Tempted flag
-        - Trauma pips
-        - Harm tallies
-        - Edge (if not 0)
-      - Buttons
-        - Clickable Stress
-        - Clickable tempted flag (this means it needs to be visible while the token options are up, but it should be obviously not active if it's not active, and it should not be visible if it's not active and the token options aren't up)
-        - Threat roll button
-        - Push roll button
-        - Use the Force button
-    - ###### Full (6x2?)
-      - Displays
-        - Name
-        - Stress
-        - Tempted flag
-        - Harm (text)
-        - Trauma (text)
-        - Edge (even if 0)
-        - Load (Discreet/Conspicuous, #/max, hidden if neither is checked)
-        - Current items (NOT skills, but yes load 0 items)
-      - Buttons
-        - Clickable Stress
-        - Clickable tempted flag (this means it needs to be visible while the token options are up, but it should be obviously not active if it's not active, and it should not be visible if it's not active and the token options aren't up)
-        - Click harm/trauma to invoke it
-        - Threat roll button
-        - Push roll button
-        - Use the Force button
-    - ###### Downtime (4x2?)
-      - Displays
-        - Name
-        - Stress
-        - Tempted flag
-        - Harm tallies
-        - Downtime action pips (blue, start full; if coin gets spent to take extra, add empty yellow pips for each)
-        - Current tutor ("No tutor" if none selected, no text at all if there are none active in this zone)
-      - Buttons
-        - Click tutor to cycle through options
-        - Indulge Vice
-        - One button for each downtime action
-  - ##### NPCs (5x1)
-    - Displays
-      - Name
-      - Slug
-      - Faction (Faction Role)
-      - Merchant flag (Star wars credit symbol? Is that doable?)
-        - Different color if active
-      - Tutor flag (A graduation cap?)
-        - Different color if active
-      - Standing flag (for contacts)
-      - Vice purveyor flag (pills icon?)
-      - If cohort:
-        - Harm
-        - Armor
-    - Buttons
-      - If cohort:
-        - Clickable Harm and Armor
-  - ##### Crews (4x1)
-    - Displays
-      - Crew name
-      - Current zone (only if we can't get it on zones)
-      - Infamy
-      - ???
-  - ##### Factions
-    - Displays
-      - ###### Default (4x1)
-        - Name
-        - Tier (roman numerals)
-        - Crew standing
-        - Ally flag (a literal flag?)
-        - At War flag (Crossed lightsabers?)
-      - ###### Subfaction (This is a mode only available to factions with parents) (4x1)
-        - almost exactly as Default, but it's indented slightly, and the name is slightly smaller.
-          - This is for use stacked beneath the parent faction on the tabletop, you get it
-  - ##### Zones (5x1)
-    - Displays
-      - Zone name
-      - Zone heat
-      - Known flag (Exactly as on crew sheet.)
-      - Zone rep
-      - Current zone flag (Exactly as on crew sheet. ¡I know this might be hard since zone is saved on the crew atm but I want it!)
-    - Buttons
-      - Clickable heat
-      - Toggleable known flag
-      - Clickable rep
-      - Clickable current zone flag (requires a special button to appear where the flag goes if not the current zone!)
-  - ##### Clocks
-    - I want to make clocks... like, okay, right now the names aren't "in" the clock, right? And it's kind of annoying to arrange them in a grid because if they're close then the text of one clock overlaps the clock below it. I dunno, I'm chewing on this, stay tuned - and give ideas if you have a *particularly* good one.
-    - Buttons
-      - Increment
-      - Decrement
-      - Number input to set to this number
-- slight sidebar tweaks - some simple rearranging
+- None right now

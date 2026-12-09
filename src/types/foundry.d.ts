@@ -422,6 +422,7 @@ interface Scene {
 interface ChatMessageDocument {
   id: string;
   content: string;
+  whisper?: string[];
   author?: { id: string } | null;
   speaker?: { actor?: string | null };
   flags: Record<string, unknown>;
@@ -539,6 +540,7 @@ declare const game: {
     deleteEverything: () => Promise<void>;
     runMigrations?: () => Promise<void>;
     syncLinkedTokens?: () => Promise<number>;
+    pruneOrphanLinks?: () => Promise<number>;
     syncAllTokens?: () => Promise<number>;
     adjustSelectedClocks?: (delta: number) => Promise<number>;
     toggleStatusCardTokens?: () => Promise<number>;

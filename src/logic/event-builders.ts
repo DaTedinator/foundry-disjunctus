@@ -4,6 +4,7 @@ import {
   TRADITION_ATTRIBUTES,
   type Alignment,
   type AttributeKey,
+  type TenetStatus,
 } from "../data/constants.js";
 import type { EventBlueprint, EventInputField, EventOption, EventReward } from "./events.js";
 import { capitalizeLabel, escapeHtml } from "./text.js";
@@ -20,13 +21,61 @@ function buildRemainingTraumaOptions(
   }));
 }
 
-function getTraditionActionVerb(alignment: Alignment): {
+/**
+ * Map a Force Tradition alignment to its ReX Tenet action verb, past-tense verb,
+ * and canonical `TenetStatus`.
+ *
+ * @param alignment - Tradition alignment (`"light" | "dark" | "gray"`).
+ * @returns `{ verb, pastVerb, status }` metadata for the tradition.
+ */
+export function getTraditionActionVerb(alignment: Alignment): {
   readonly verb: string;
   readonly pastVerb: string;
+  readonly status: Exclude<TenetStatus, "intact">;
 } {
-  if (alignment === "light") return { verb: "Reinterpret", pastVerb: "Reinterpreted" };
-  if (alignment === "dark") return { verb: "Reject", pastVerb: "Rejected" };
-  return { verb: "Replace", pastVerb: "Replaced" };
+  if (alignment === "light") {
+    return { verb: "Reinterpret", pastVerb: "Reinterpreted", status: "reinterpreted" };
+  }
+  if (alignment === "dark") {
+    return { verb: "Reject", pastVerb: "Rejected", status: "rejected" };
+  }
+  return { verb: "Reforge", pastVerb: "Reforged", status: "reforged" };
+}
+
+/**
+ * Return the alignment-specific HTML rules explainer for Breaking Temptation
+ * (ReX-ing a Heritage Tenet and reclaiming an Attribute with +1 Force pip).
+ *
+ * @param alignment - Heritage Tradition alignment (`"light" | "dark" | "gray"`).
+ * @returns Formatted `<p>...</p>` explainer HTML.
+ */
+export function getReXExplainerHtml(alignment: Alignment): string {
+  switch (alignment) {
+    case "dark":
+      return (
+        "<p><strong>Reject</strong> a tenet to <strong>break temptation.</strong> " +
+        "To reject a tenet, replace it with a new tenet that negates it in some form, " +
+        "and find a dramatic moment of gameplay to put that rejection into practice. " +
+        "Then replace one of your attributes with Insight, Prowess, or Resolve, " +
+        "and gain 1 Force pip to an action in that attribute.</p>"
+      );
+    case "light":
+      return (
+        "<p><strong>Reinterpret</strong> a tenet to <strong>break temptation.</strong> " +
+        "To reinterpret a tenet, replace it with a new tenet that keeps the spirit but " +
+        "makes more sense to your character, and find a dramatic moment of gameplay to " +
+        "put that interpretation into practice. Then replace one of your attributes " +
+        "with Insight, Prowess, or Resolve, and gain 1 Force pip to an action in that attribute.</p>"
+      );
+    case "gray":
+      return (
+        "<p><strong>Reforge</strong> a tenet to <strong>break temptation.</strong> " +
+        "To reforge a tenet, replace it with a new tenet that is based on it in some form, " +
+        "and find a dramatic moment of gameplay to put that reforging into practice. " +
+        "Then replace one of your attributes with Insight, Prowess, or Resolve, " +
+        "and gain 1 Force pip to an action in that attribute.</p>"
+      );
+  }
 }
 
 /**
@@ -86,9 +135,19 @@ export function buildTraumaEventBlueprint(params: {
  * first enters Temptation by hitting max Stress.
  *
  * @param actorName - Character name.
+ * @param alignment - Optional Heritage alignment used to embed the tradition's ReX explainer.
  * @returns Normalized `EventBlueprint`.
  */
-export function buildEnterTemptationEventBlueprint(actorName: string): EventBlueprint {
+export function buildEnterTemptationEventBlueprint(
+  actorName: string,
+  alignment?: Alignment | null,
+): EventBlueprint {
+  const baseIntro =
+    "While Tempted, Stress gains move toward 0 instead of up. You may Break Temptation to ReX an intact Heritage Tenet or exit with a Trauma condition.";
+  const cardDescription = alignment
+    ? `<p>${baseIntro}</p>${getReXExplainerHtml(alignment)}`
+    : baseIntro;
+
   return {
     title: "Entered Temptation",
     sourceLabel: "Max Stress",
@@ -103,12 +162,60 @@ export function buildEnterTemptationEventBlueprint(actorName: string): EventBlue
         subtitle: "Stress Reversal Active",
         badge: "Tempted",
         buttonLabel: "Acknowledge",
-        description:
-          "While Tempted, Stress gains move toward 0 instead of up. You may Break Temptation to ReX an intact Heritage Tenet or exit with a Trauma condition.",
+        description: cardDescription,
         rewards: [{ kind: "noop", logMessage: "Entered Temptation" }],
       },
     ],
   };
+}
+
+const EMPTY_FORCE_PIP_LABEL = "No Action Under Force Pip Cap";
+
+/**
+ * Filter `+1 Force Pip` select options to actions belonging to `reclaimAttr`.
+ *
+ * When `reclaimAttr` is `"none"` or empty (e.g. all Attributes are already reclaimed),
+ * all non-`"none"` candidate actions are kept so the player still has a fallback choice.
+ *
+ * @param forcePipActions - Candidate `{ value, label }` entries (with `"<attr>::<action>"` values).
+ * @param reclaimAttr - Selected `reclaimAttr` value (`"insight" | "prowess" | "resolve" | "none"`).
+ * @param emptyLabel - Label used for the `"none"` fallback entry when no candidate matches.
+ * @returns Filtered select options (or a single `"none"` fallback option).
+ */
+export function filterForcePipActionsForAttribute(
+  forcePipActions: ReadonlyArray<{ readonly value: string; readonly label: string }>,
+  reclaimAttr: string,
+  emptyLabel = EMPTY_FORCE_PIP_LABEL,
+): Array<{ readonly value: string; readonly label: string }> {
+  const realOptions = forcePipActions.filter((opt) => opt.value !== "none");
+  const isSpecificAttr = ATTRIBUTE_KEYS.includes(reclaimAttr as AttributeKey);
+  const filtered = isSpecificAttr
+    ? realOptions.filter((opt) => opt.value.startsWith(`${reclaimAttr}::`))
+    : realOptions;
+  return filtered.length > 0 ? [...filtered] : [{ value: "none", label: emptyLabel }];
+}
+
+/**
+ * Check whether a selected `+1 Force Pip` action (`"<attr>::<action>"` or `"none"`) is valid
+ * for the selected reclaimed Attribute (`reclaimAttr`).
+ *
+ * Enforces the rule that when reclaiming an Attribute, the Force pip must go to an action
+ * belonging to that reclaimed Attribute. When `forcePipValue` is empty/`"none"` or all
+ * Attributes are already reclaimed (`reclaimAttr` is `"none"` or empty), returns `true`.
+ *
+ * @param forcePipValue - Selected `forcePipAction` value.
+ * @param reclaimAttr - Selected `reclaimAttr` value.
+ * @returns `true` if the pairing obeys the Break Temptation Force pip rule.
+ */
+export function isForcePipActionValidForReclaim(
+  forcePipValue: string,
+  reclaimAttr: string,
+): boolean {
+  const trimmedForce = forcePipValue.trim();
+  if (!trimmedForce || trimmedForce === "none") return true;
+  const trimmedReclaim = reclaimAttr.trim();
+  if (!ATTRIBUTE_KEYS.includes(trimmedReclaim as AttributeKey)) return true;
+  return trimmedForce.startsWith(`${trimmedReclaim}::`);
 }
 
 function buildTenetOptionInputs(params: {
@@ -131,7 +238,12 @@ function buildTenetOptionInputs(params: {
   const forcePipOptions =
     params.forcePipActions.length > 0
       ? params.forcePipActions
-      : [{ value: "none", label: "No Action Under Force Pip Cap" }];
+      : [{ value: "none", label: EMPTY_FORCE_PIP_LABEL }];
+
+  const defaultReclaimAttr = attrOptions[0]?.value ?? "none";
+  const initialForcePipDefault =
+    filterForcePipActionsForAttribute(forcePipOptions, defaultReclaimAttr, EMPTY_FORCE_PIP_LABEL)[0]
+      ?.value ?? "none";
 
   const { verb } = getTraditionActionVerb(params.alignment);
   return [
@@ -148,14 +260,16 @@ function buildTenetOptionInputs(params: {
       name: "reclaimAttr",
       label: "Reclaim Attribute",
       options: attrOptions,
-      defaultValue: attrOptions[0]?.value ?? "none",
+      defaultValue: defaultReclaimAttr,
     },
     {
       kind: "select",
       name: "forcePipAction",
       label: "+1 Force Pip",
       options: forcePipOptions,
-      defaultValue: forcePipOptions[0]?.value ?? "none",
+      defaultValue: initialForcePipDefault,
+      filterByPrefixInput: "reclaimAttr",
+      emptyOptionLabel: EMPTY_FORCE_PIP_LABEL,
     },
   ];
 }
@@ -217,7 +331,7 @@ export function buildBreakTemptationEventBlueprint(params: {
       tone: "warning",
       layout: "form",
       dismissible: true,
-      description: `Update your Heritage Tenet, reclaim one of ${Object.values(TRADITION_ATTRIBUTES[params.alignment]).join(" / ")}, and mark +1 Force pip.`,
+      description: `Update your Heritage Tenet, reclaim one of ${Object.values(TRADITION_ATTRIBUTES[params.alignment]).join(" / ")}, and mark +1 Force pip to an action in that attribute.`,
       options: tenetOptions,
     };
   }
@@ -257,7 +371,7 @@ export function buildBreakTemptationEventBlueprint(params: {
     tone: "warning",
     layout: "cards",
     dismissible: true,
-    description: `${params.actorName} broke Temptation. ${verb} an intact Heritage Tenet (reclaiming an Attribute and gaining +1 Force pip) or take a Trauma condition.`,
+    description: `${params.actorName} broke Temptation. ${verb} an intact Heritage Tenet (reclaiming an Attribute and gaining +1 Force pip to an action in that attribute) or take a Trauma condition.`,
     options: [...tenetOptions, traumaCard],
   };
 }

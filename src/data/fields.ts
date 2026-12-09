@@ -63,7 +63,7 @@ export function createTenetField(): foundry.data.fields.SchemaField<Record<strin
     status: new fields.StringField({
       required: true,
       initial: "intact",
-      choices: ["intact", "reinterpreted", "rejected", "replaced"],
+      choices: ["intact", "reinterpreted", "rejected", "reforged"],
     }),
   });
 }

@@ -1,11 +1,35 @@
 import { openGenerateNpcDialog } from "../documents/npc-generator.js";
 import { ClocksSidebarTab } from "./clocks-tab.js";
-import { createNativeDirectoryTab } from "./tabbed-directory.js";
+import { createNativeDirectoryTab, type SubtabDefinition } from "./tabbed-directory.js";
 
 function hasTag(doc: Actor | Item, tag: string): boolean {
   const itemTags = Array.isArray(doc.system.itemTags) ? doc.system.itemTags : [];
   return itemTags.some((t) => typeof t === "string" && t.trim().toLowerCase() === tag);
 }
+
+/**
+ * Subtab definitions for the **Factions** sidebar tab (`Crews` before `Factions`).
+ */
+export const FACTIONS_SUBTABS: readonly SubtabDefinition[] = [
+  { key: "crews", label: "Crews", allowedTypes: ["crew"], matches: (doc) => doc.type === "crew" },
+  { key: "factions", label: "Factions", allowedTypes: ["faction"], matches: (doc) => doc.type === "faction" },
+];
+
+/**
+ * Subtab definitions for the **Gear** sidebar tab.
+ */
+export const GEAR_SUBTABS: readonly SubtabDefinition[] = [
+  { key: "weapons", label: "Weapons", matches: (doc) => hasTag(doc, "weapon") },
+  { key: "armor", label: "Armor", matches: (doc) => hasTag(doc, "armor") },
+  { key: "tools", label: "Tools", matches: (doc) => hasTag(doc, "tool") },
+  {
+    key: "other",
+    label: "Other",
+    matches: (doc) => !hasTag(doc, "weapon") && !hasTag(doc, "armor") && !hasTag(doc, "tool"),
+  },
+  { key: "special", label: "Special", matches: (doc) => doc.system.rarity === "special" },
+  { key: "all", label: "All", icon: "fa-solid fa-infinity", matches: () => true },
+];
 
 /**
  * Allowed document creation types per sidebar tab.
@@ -50,10 +74,7 @@ const FactionsTab = createNativeDirectoryTab({
   documentType: "Actor",
   allowedCreateTypes: TAB_ALLOWED_TYPES.factions ?? [],
   baseFilter: (doc) => doc.type === "faction" || doc.type === "crew",
-  getSubtabs: () => [
-    { key: "factions", label: "Factions", allowedTypes: ["faction"], matches: (doc) => doc.type === "faction" },
-    { key: "crews", label: "Crews", allowedTypes: ["crew"], matches: (doc) => doc.type === "crew" },
-  ],
+  getSubtabs: () => [...FACTIONS_SUBTABS],
 });
 
 const ZonesTab = createNativeDirectoryTab({
@@ -148,13 +169,7 @@ const GearTab = createNativeDirectoryTab({
   documentType: "Item",
   allowedCreateTypes: TAB_ALLOWED_TYPES.gear ?? [],
   baseFilter: (doc) => doc.type === "gear",
-  getSubtabs: () => [
-    { key: "weapons", label: "Weapons", matches: (doc) => hasTag(doc, "weapon") },
-    { key: "armor", label: "Armor", matches: (doc) => hasTag(doc, "armor") },
-    { key: "tools", label: "Tools", matches: (doc) => hasTag(doc, "tool") },
-    { key: "special", label: "Special", matches: (doc) => doc.system.rarity === "special" },
-    { key: "all", label: "All", icon: "fa-solid fa-infinity", matches: () => true },
-  ],
+  getSubtabs: () => [...GEAR_SUBTABS],
 });
 
 /**

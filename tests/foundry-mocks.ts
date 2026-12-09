@@ -325,7 +325,10 @@ g.Folder = {
 };
 
 g.Item = { createDocuments: async () => [], updateDocuments: async () => [], deleteDocuments: async () => [] };
-g.ChatMessage = { create: async (data: Record<string, unknown>) => data };
+g.ChatMessage = {
+  getSpeaker: (opts?: { actor?: { id?: string } }) => ({ actor: opts?.actor?.id ?? null }),
+  create: async (data: Record<string, unknown>) => data,
+};
 g.ui = {
   notifications: {
     info: () => {},

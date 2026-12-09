@@ -7,9 +7,15 @@ import {
   matchesActorRef,
   type AttributeKey,
 } from "../data/constants.js";
-import { recordLogNote, recordSheetChange } from "../logging/change-log.js";
+import {
+  postPublicDisplayLog,
+  recordCompoundSheetChange,
+  recordLogNote,
+  recordSheetChange,
+} from "../logging/change-log.js";
 import { getGmPendingEvents, setGmPendingEvents, type LogCategory } from "../logging/settings.js";
-import { getActionCaps } from "../logic/attributes.js";
+import { getActionCaps, getAttributeDisplayName } from "../logic/attributes.js";
+import { type ChangeLogPatchOp } from "../logic/change-log.js";
 import { getTotalClockCapacity } from "../logic/clocks.js";
 import {
   DEEP_CUTS_OVERINDULGE_CHOICES,
@@ -19,6 +25,8 @@ import {
   buildOverindulgeEventBlueprint,
   buildTraumaEventBlueprint,
   buildUpgradeOptionsEventBlueprint,
+  getTraditionActionVerb,
+  isForcePipActionValidForReclaim,
 } from "../logic/event-builders.js";
 import {
   appendPendingEvent,
@@ -39,6 +47,7 @@ import {
   type PendingEventKind,
 } from "../logic/events.js";
 import { upsertFactionRelation } from "../logic/relations.js";
+import type { PublicLogCardChoice, PublicLogPayload } from "../logic/public-logs.js";
 import { capitalizeLabel, escapeHtml } from "../logic/text.js";
 import {
   generateCategoryDrawEvent,
@@ -332,7 +341,9 @@ export async function queueEnterTemptationEvent(
   actor: DisjunctusActor,
 ): Promise<PendingEvent | null> {
   if (actor.type !== "character") return null;
-  const blueprint = buildEnterTemptationEventBlueprint(actor.name);
+  const heritage = actor.items.contents.find((i) => i.type === "heritage") ?? null;
+  const alignment = heritage ? getHeritageSystem(heritage).alignment : null;
+  const blueprint = buildEnterTemptationEventBlueprint(actor.name, alignment);
   return queueBlueprintEventToActor(actor, blueprint, "ad-hoc", {
     idPrefix: "tempt",
     openWindow: true,
@@ -756,19 +767,36 @@ function resolveLinkedCrewAndZone(actor: DisjunctusActor): {
   return { crewDoc, zoneDoc };
 }
 
+interface RewardExecutionResult {
+  readonly summary: string;
+  readonly ops: readonly ChangeLogPatchOp[];
+  readonly reversible: boolean;
+  readonly breakTemptation?: Omit<Extract<PublicLogPayload, { kind: "breakTemptation" }>, "kind">;
+  readonly trauma?: Omit<Extract<PublicLogPayload, { kind: "trauma" }>, "kind">;
+  readonly actualize?: Omit<Extract<PublicLogPayload, { kind: "actualize" }>, "kind">;
+}
+
+function simpleResult(
+  summary: string,
+  ops: readonly ChangeLogPatchOp[] = [],
+  reversible = true,
+): RewardExecutionResult {
+  return { summary, ops, reversible };
+}
+
 async function executeSingleReward(
   actor: DisjunctusActor,
   reward: EventReward,
   inputValues: Readonly<Record<string, string>>,
   followUpsOut: EventBlueprint[],
-): Promise<string> {
+): Promise<RewardExecutionResult> {
   const chosenActionKey = inputValues.actionKey || undefined;
   switch (reward.kind) {
     case "addAbility": {
       const worldDoc = await resolveWorldItemByUuidOrName(reward.itemUuid, reward.itemName, "ability");
       const isCrewAbility =
         reward.crewAbility === true || (worldDoc ? getAbilitySystem(worldDoc).crewAbility : false);
-      const data = worldDoc
+      const data: Record<string, unknown> = worldDoc
         ? worldDoc.toObject()
         : {
             name: reward.itemName,
@@ -793,31 +821,45 @@ async function executeSingleReward(
           );
         }
         if (crew.isOwner || game.user?.isGM === true) {
-          await crew.createEmbeddedDocuments("Item", [data]);
-        } else {
-          const ok = await requestGrantCrewAbility(actor, crew, {
-            itemUuid: reward.itemUuid,
-            itemName: reward.itemName,
-            category: reward.category || "Crew",
-            rarity: reward.rarity,
-            ...(reward.summary ? { summary: reward.summary } : {}),
-          });
-          if (!ok) {
-            throw new Error(
-              `Cannot add Crew Ability "${reward.itemName}" to ${crew.name}: active GM required.`,
-            );
-          }
+          const created = await crew.createEmbeddedDocuments("Item", [data]);
+          const createdId = created?.[0]?.id;
+          return simpleResult(
+            `Gained Crew Ability for ${crew.name}: ${reward.itemName}`,
+            createdId
+              ? [{ kind: "createEmbeddedItem", actorUuid: crew.uuid, itemId: createdId, itemData: data }]
+              : [],
+            Boolean(createdId),
+          );
         }
-        return `Gained Crew Ability for ${crew.name}: ${reward.itemName}`;
+        const ok = await requestGrantCrewAbility(actor, crew, {
+          itemUuid: reward.itemUuid,
+          itemName: reward.itemName,
+          category: reward.category || "Crew",
+          rarity: reward.rarity,
+          ...(reward.summary ? { summary: reward.summary } : {}),
+        });
+        if (!ok) {
+          throw new Error(
+            `Cannot add Crew Ability "${reward.itemName}" to ${crew.name}: active GM required.`,
+          );
+        }
+        return simpleResult(`Gained Crew Ability for ${crew.name}: ${reward.itemName}`, [], false);
       }
 
-      await actor.createEmbeddedDocuments("Item", [data]);
-      return `Gained ${isCrewAbility ? "Crew Ability" : reward.forcePower ? "Force Power" : "Ability"}: ${reward.itemName}`;
+      const created = await actor.createEmbeddedDocuments("Item", [data]);
+      const createdId = created?.[0]?.id;
+      return simpleResult(
+        `Gained ${isCrewAbility ? "Crew Ability" : reward.forcePower ? "Force Power" : "Ability"}: ${reward.itemName}`,
+        createdId
+          ? [{ kind: "createEmbeddedItem", actorUuid: actor.uuid, itemId: createdId, itemData: data }]
+          : [],
+        Boolean(createdId),
+      );
     }
 
     case "addSkill": {
       const worldDoc = await resolveWorldItemByUuidOrName(reward.itemUuid, reward.itemName, "skill");
-      const data = worldDoc
+      const data: Record<string, unknown> = worldDoc
         ? worldDoc.toObject()
         : {
             name: reward.itemName,
@@ -827,8 +869,15 @@ async function executeSingleReward(
               summary: reward.summary ?? "",
             },
           };
-      await actor.createEmbeddedDocuments("Item", [data]);
-      return `Gained ${reward.forceSkill ? "Force Talent" : "Skill"}: ${reward.itemName}`;
+      const created = await actor.createEmbeddedDocuments("Item", [data]);
+      const createdId = created?.[0]?.id;
+      return simpleResult(
+        `Gained ${reward.forceSkill ? "Force Talent" : "Skill"}: ${reward.itemName}`,
+        createdId
+          ? [{ kind: "createEmbeddedItem", actorUuid: actor.uuid, itemId: createdId, itemData: data }]
+          : [],
+        Boolean(createdId),
+      );
     }
 
     case "addGear": {
@@ -850,8 +899,15 @@ async function executeSingleReward(
             : { fine: true };
         data.system = sysObj;
       }
-      await actor.createEmbeddedDocuments("Item", [data]);
-      return `Gained Gear: ${reward.itemName}${reward.fine ? " (Fine)" : ""}`;
+      const created = await actor.createEmbeddedDocuments("Item", [data]);
+      const createdId = created?.[0]?.id;
+      return simpleResult(
+        `Gained Gear: ${reward.itemName}${reward.fine ? " (Fine)" : ""}`,
+        createdId
+          ? [{ kind: "createEmbeddedItem", actorUuid: actor.uuid, itemId: createdId, itemData: data }]
+          : [],
+        Boolean(createdId),
+      );
     }
 
     case "unlockEnhancement": {
@@ -877,7 +933,21 @@ async function executeSingleReward(
           if (targetDoc.isOwner || game.user?.isGM === true) {
             const updated = enhs.map((e, i) => (i === idx ? { ...e, unlocked: true } : e));
             await targetItem.update({ "system.enhancements": updated });
-          } else if (targetDoc.type === "zone") {
+            return simpleResult(
+              `Unlocked enhancement on ${reward.itemName}: ${reward.enhancementLabel}`,
+              [
+                {
+                  kind: "updateField",
+                  actorUuid: targetDoc.uuid,
+                  itemId: targetItem.id,
+                  path: "system.enhancements",
+                  before: enhs,
+                  after: updated,
+                },
+              ],
+            );
+          }
+          if (targetDoc.type === "zone") {
             const crewOwner = resolveCrewOwnerForZone(actor, targetDoc);
             if (
               !crewOwner ||
@@ -891,10 +961,15 @@ async function executeSingleReward(
             ) {
               throw new Error(`Active GM required to unlock enhancement on ${targetDoc.name}.`);
             }
+            return simpleResult(
+              `Unlocked enhancement on ${reward.itemName}: ${reward.enhancementLabel}`,
+              [],
+              false,
+            );
           }
         }
       }
-      return `Unlocked enhancement on ${reward.itemName}: ${reward.enhancementLabel}`;
+      return simpleResult(`Unlocked enhancement on ${reward.itemName}: ${reward.enhancementLabel}`);
     }
 
     case "chooseAbilityEnhancement": {
@@ -906,6 +981,7 @@ async function executeSingleReward(
         );
 
       if (rawChoice === "__new__" || (reward.candidates.length === 0 && !rawChoice)) {
+        const ops: ChangeLogPatchOp[] = [];
         if (targetItem && targetItem.type === "ability") {
           const enhs = getAbilitySystem(targetItem).enhancements;
           const placeholder = {
@@ -913,7 +989,16 @@ async function executeSingleReward(
             effect: "<p>Effect TBD</p>",
             unlocked: true,
           };
-          await targetItem.update({ "system.enhancements": [...enhs, placeholder] });
+          const nextEnhs = [...enhs, placeholder];
+          await targetItem.update({ "system.enhancements": nextEnhs });
+          ops.push({
+            kind: "updateField",
+            actorUuid: actor.uuid,
+            itemId: targetItem.id,
+            path: "system.enhancements",
+            before: enhs,
+            after: nextEnhs,
+          });
         }
         await ChatMessage.create({
           content: `<div class="disjunctus-chat-card"><strong>Custom Enhancement Requested:</strong> <strong>${escapeHtml(actor.name)}</strong> added a placeholder <em>New Enhancement (Effect TBD)</em> on <strong>${escapeHtml(reward.itemName)}</strong> — player &amp; GM should work together to define its final effect.</div>`,
@@ -921,7 +1006,10 @@ async function executeSingleReward(
         ui.notifications.info(
           `Added "New Enhancement" placeholder on ${reward.itemName} — work out details with the GM.`,
         );
-        return `Added "New Enhancement" placeholder on ${reward.itemName} (GM follow-up)`;
+        return simpleResult(
+          `Added "New Enhancement" placeholder on ${reward.itemName} (GM follow-up)`,
+          ops,
+        );
       }
 
       const chosenIdx = Number.parseInt(rawChoice, 10);
@@ -929,85 +1017,179 @@ async function executeSingleReward(
         reward.candidates.find((c) => c.enhancementIndex === chosenIdx) ?? reward.candidates[0];
       const idx = cand ? cand.enhancementIndex : Math.max(0, chosenIdx);
       const label = cand?.label || `Enhancement ${idx + 1}`;
+      const ops: ChangeLogPatchOp[] = [];
       if (targetItem && targetItem.type === "ability") {
         const enhs = getAbilitySystem(targetItem).enhancements;
         if (enhs[idx]) {
           const updated = enhs.map((e, i) => (i === idx ? { ...e, unlocked: true } : e));
           await targetItem.update({ "system.enhancements": updated });
+          ops.push({
+            kind: "updateField",
+            actorUuid: actor.uuid,
+            itemId: targetItem.id,
+            path: "system.enhancements",
+            before: enhs,
+            after: updated,
+          });
         }
       }
-      return `Unlocked enhancement on ${reward.itemName}: ${label}`;
+      return simpleResult(`Unlocked enhancement on ${reward.itemName}: ${label}`, ops);
     }
 
     case "addActionPip": {
-      if (actor.type !== "character") return describeEventReward(reward);
+      if (actor.type !== "character") return simpleResult(describeEventReward(reward));
       const sys = getCharacterSystem(actor);
       const { maxNormalPips } = getActionCaps(sys.forceSensitive, sys.actualized);
       const currentAction = sys.attributes[reward.attribute].actions[reward.action];
-      const nextPips = Math.min(maxNormalPips, (currentAction?.pips ?? 0) + 1);
+      const prevPips = currentAction?.pips ?? 0;
+      const prevVisible = currentAction?.visible === true;
+      const nextPips = Math.min(maxNormalPips, prevPips + 1);
       const payload: Record<string, unknown> = {
         [`system.attributes.${reward.attribute}.actions.${reward.action}.pips`]: nextPips,
       };
+      const ops: ChangeLogPatchOp[] = [
+        {
+          kind: "updateField",
+          actorUuid: actor.uuid,
+          path: `system.attributes.${reward.attribute}.actions.${reward.action}.pips`,
+          before: prevPips,
+          after: nextPips,
+        },
+      ];
       if (reward.setVisible !== false) {
         payload[`system.attributes.${reward.attribute}.actions.${reward.action}.visible`] = true;
+        ops.push({
+          kind: "updateField",
+          actorUuid: actor.uuid,
+          path: `system.attributes.${reward.attribute}.actions.${reward.action}.visible`,
+          before: prevVisible,
+          after: true,
+        });
       }
       await actor.update(payload);
-      return `+1 pip in ${reward.actionLabel} (now ${nextPips})`;
+      return simpleResult(`+1 pip in ${reward.actionLabel} (now ${nextPips})`, ops);
     }
 
     case "chooseFirstActionPip": {
-      if (actor.type !== "character") return describeEventReward(reward);
+      if (actor.type !== "character") return simpleResult(describeEventReward(reward));
       const pickedAction =
         (chosenActionKey && reward.candidates.find((c) => c.action === chosenActionKey)) ??
         reward.candidates[0];
-      if (!pickedAction) return describeEventReward(reward);
+      if (!pickedAction) return simpleResult(describeEventReward(reward));
       const sys = getCharacterSystem(actor);
       const { maxNormalPips } = getActionCaps(sys.forceSensitive, sys.actualized);
       const current = sys.attributes[reward.attribute].actions[pickedAction.action];
-      const nextPips = Math.min(maxNormalPips, (current?.pips ?? 0) + 1);
+      const prevPips = current?.pips ?? 0;
+      const prevVisible = current?.visible === true;
+      const nextPips = Math.min(maxNormalPips, prevPips + 1);
       await actor.update({
         [`system.attributes.${reward.attribute}.actions.${pickedAction.action}.pips`]: nextPips,
         [`system.attributes.${reward.attribute}.actions.${pickedAction.action}.visible`]: true,
       });
-      return `+1 pip in ${pickedAction.label} (${reward.attributeLabel})`;
+      return simpleResult(`+1 pip in ${pickedAction.label} (${reward.attributeLabel})`, [
+        {
+          kind: "updateField",
+          actorUuid: actor.uuid,
+          path: `system.attributes.${reward.attribute}.actions.${pickedAction.action}.pips`,
+          before: prevPips,
+          after: nextPips,
+        },
+        {
+          kind: "updateField",
+          actorUuid: actor.uuid,
+          path: `system.attributes.${reward.attribute}.actions.${pickedAction.action}.visible`,
+          before: prevVisible,
+          after: true,
+        },
+      ]);
     }
 
     case "addAttributeBonus": {
-      if (actor.type !== "character") return describeEventReward(reward);
+      if (actor.type !== "character") return simpleResult(describeEventReward(reward));
       const current = getCharacterSystem(actor).attributes[reward.attribute].bonus ?? 0;
       const nextBonus = Math.min(2, current + reward.amount);
       await actor.update({
         [`system.attributes.${reward.attribute}.bonus`]: nextBonus,
       });
-      return `+${reward.amount} bonus to ${reward.attributeLabel} rolls`;
+      return simpleResult(`+${reward.amount} bonus to ${reward.attributeLabel} rolls`, [
+        {
+          kind: "updateField",
+          actorUuid: actor.uuid,
+          path: `system.attributes.${reward.attribute}.bonus`,
+          before: current,
+          after: nextBonus,
+        },
+      ]);
     }
 
     case "replaceAttributeBonus": {
-      if (actor.type !== "character") return describeEventReward(reward);
+      if (actor.type !== "character") return simpleResult(describeEventReward(reward));
       const sys = getCharacterSystem(actor);
       const { maxNormalPips } = getActionCaps(sys.forceSensitive, sys.actualized);
       const attr = sys.attributes[reward.attribute];
-      const nextBonus = Math.max(0, (attr.bonus ?? 0) - 1);
+      const prevBonus = attr.bonus ?? 0;
+      const nextBonus = Math.max(0, prevBonus - 1);
       const currentPips = attr.actions[reward.action]?.pips ?? 0;
+      const prevVisible = attr.actions[reward.action]?.visible === true;
       const nextPips = Math.min(maxNormalPips, currentPips + 1);
       await actor.update({
         [`system.attributes.${reward.attribute}.bonus`]: nextBonus,
         [`system.attributes.${reward.attribute}.actions.${reward.action}.pips`]: nextPips,
         [`system.attributes.${reward.attribute}.actions.${reward.action}.visible`]: true,
       });
-      return `Replaced +1 ${reward.attributeLabel} bonus with 1 pip in ${reward.actionLabel}`;
+      return simpleResult(
+        `Replaced +1 ${reward.attributeLabel} bonus with 1 pip in ${reward.actionLabel}`,
+        [
+          {
+            kind: "updateField",
+            actorUuid: actor.uuid,
+            path: `system.attributes.${reward.attribute}.bonus`,
+            before: prevBonus,
+            after: nextBonus,
+          },
+          {
+            kind: "updateField",
+            actorUuid: actor.uuid,
+            path: `system.attributes.${reward.attribute}.actions.${reward.action}.pips`,
+            before: currentPips,
+            after: nextPips,
+          },
+          {
+            kind: "updateField",
+            actorUuid: actor.uuid,
+            path: `system.attributes.${reward.attribute}.actions.${reward.action}.visible`,
+            before: prevVisible,
+            after: true,
+          },
+        ],
+      );
     }
 
     case "revealAction": {
-      if (actor.type !== "character") return describeEventReward(reward);
+      if (actor.type !== "character") return simpleResult(describeEventReward(reward));
+      const prevVisible =
+        getCharacterSystem(actor).attributes[reward.attribute].actions[reward.action]?.visible === true;
       await actor.update({
         [`system.attributes.${reward.attribute}.actions.${reward.action}.visible`]: true,
       });
-      return `Unlocked action ${reward.actionLabel} (${reward.attributeLabel}) at 0 pips`;
+      return simpleResult(
+        `Unlocked action ${reward.actionLabel} (${reward.attributeLabel}) at 0 pips`,
+        [
+          {
+            kind: "updateField",
+            actorUuid: actor.uuid,
+            path: `system.attributes.${reward.attribute}.actions.${reward.action}.visible`,
+            before: prevVisible,
+            after: true,
+          },
+        ],
+      );
     }
 
     case "contactStanding": {
-      if (actor.type !== "character" && actor.type !== "crew") return describeEventReward(reward);
+      if (actor.type !== "character" && actor.type !== "crew") {
+        return simpleResult(describeEventReward(reward));
+      }
       const contacts =
         actor.type === "character"
           ? getCharacterSystem(actor).contacts
@@ -1018,45 +1200,92 @@ async function executeSingleReward(
         return { ...c, standing: next };
       });
       await actor.update({ "system.contacts": updated });
-      return `Contact standing with ${reward.actorName}: +${reward.delta}`;
+      return simpleResult(`Contact standing with ${reward.actorName}: +${reward.delta}`, [
+        {
+          kind: "updateField",
+          actorUuid: actor.uuid,
+          path: "system.contacts",
+          before: contacts,
+          after: updated,
+        },
+      ]);
     }
 
     case "addXp": {
       const adv = getAdvancementSystem(actor);
-      await actor.update({ "system.levelUp.xp": adv.xp + reward.amount });
-      return `+${reward.amount} XP`;
+      const nextXp = adv.xp + reward.amount;
+      await actor.update({ "system.levelUp.xp": nextXp });
+      return simpleResult(`+${reward.amount} XP`, [
+        {
+          kind: "updateField",
+          actorUuid: actor.uuid,
+          path: "system.levelUp.xp",
+          before: adv.xp,
+          after: nextXp,
+        },
+      ]);
     }
 
     case "addStash": {
-      if (actor.type !== "character") return describeEventReward(reward);
+      if (actor.type !== "character") return simpleResult(describeEventReward(reward));
       const stash = getCharacterSystem(actor).stash;
-      await actor.update({ "system.stash": stash + reward.amount });
-      return `+${reward.amount} Stash`;
+      const nextStash = stash + reward.amount;
+      await actor.update({ "system.stash": nextStash });
+      return simpleResult(`+${reward.amount} Stash`, [
+        {
+          kind: "updateField",
+          actorUuid: actor.uuid,
+          path: "system.stash",
+          before: stash,
+          after: nextStash,
+        },
+      ]);
     }
 
     case "addCoin": {
       if (actor.type === "character") {
         const coin = getCharacterSystem(actor).coin;
-        await actor.update({ "system.coin": coin + reward.amount });
-      } else if (actor.type === "crew") {
-        const coin = getCrewSystem(actor).coin;
-        await actor.update({ "system.coin": Math.min(4, coin + reward.amount) });
+        const nextCoin = coin + reward.amount;
+        await actor.update({ "system.coin": nextCoin });
+        return simpleResult(`+${reward.amount} Coin`, [
+          {
+            kind: "updateField",
+            actorUuid: actor.uuid,
+            path: "system.coin",
+            before: coin,
+            after: nextCoin,
+          },
+        ]);
       }
-      return `+${reward.amount} Coin`;
+      if (actor.type === "crew") {
+        const coin = getCrewSystem(actor).coin;
+        const nextCoin = Math.min(4, coin + reward.amount);
+        await actor.update({ "system.coin": nextCoin });
+        return simpleResult(`+${reward.amount} Coin`, [
+          {
+            kind: "updateField",
+            actorUuid: actor.uuid,
+            path: "system.coin",
+            before: coin,
+            after: nextCoin,
+          },
+        ]);
+      }
+      return simpleResult(`+${reward.amount} Coin`);
     }
 
     case "addCrewMembersStash": {
-      if (actor.type !== "crew") return describeEventReward(reward);
+      if (actor.type !== "crew") return simpleResult(describeEventReward(reward), [], false);
       const members = game.actors.contents.filter(
         (a) => a.type === "character" && matchesActorRef(getCharacterSystem(a).crewUuid, actor),
       );
-      if (members.length === 0) return "No crewmembers linked (+0 Stash)";
+      if (members.length === 0) return simpleResult("No crewmembers linked (+0 Stash)", [], false);
       if (game.user?.isGM !== true && members.some((pc) => !pc.isOwner)) {
         const updatedCount = await requestGrantCrewMembersResource(actor, "stash", reward.amount);
         if (updatedCount <= 0) {
           throw new Error("Active GM required to grant Stash to all crewmembers.");
         }
-        return `+${reward.amount} Stash for ${updatedCount} crewmember(s)`;
+        return simpleResult(`+${reward.amount} Stash for ${updatedCount} crewmember(s)`, [], false);
       }
       for (const pc of members) {
         const prev = getCharacterSystem(pc).stash;
@@ -1064,21 +1293,21 @@ async function executeSingleReward(
         await pc.update({ "system.stash": next });
         await recordSheetChange("coinStash", pc, `Stash: ${prev} → ${next}`, "system.stash", prev, next);
       }
-      return `+${reward.amount} Stash for ${members.length} crewmember(s)`;
+      return simpleResult(`+${reward.amount} Stash for ${members.length} crewmember(s)`, [], false);
     }
 
     case "addCrewMembersXp": {
-      if (actor.type !== "crew") return describeEventReward(reward);
+      if (actor.type !== "crew") return simpleResult(describeEventReward(reward), [], false);
       const members = game.actors.contents.filter(
         (a) => a.type === "character" && matchesActorRef(getCharacterSystem(a).crewUuid, actor),
       );
-      if (members.length === 0) return "No crewmembers linked (+0 XP)";
+      if (members.length === 0) return simpleResult("No crewmembers linked (+0 XP)", [], false);
       if (game.user?.isGM !== true && members.some((pc) => !pc.isOwner)) {
         const updatedCount = await requestGrantCrewMembersResource(actor, "xp", reward.amount);
         if (updatedCount <= 0) {
           throw new Error("Active GM required to grant XP to all crewmembers.");
         }
-        return `+${reward.amount} XP for ${updatedCount} crewmember(s)`;
+        return simpleResult(`+${reward.amount} XP for ${updatedCount} crewmember(s)`, [], false);
       }
       for (const pc of members) {
         const prev = getAdvancementSystem(pc).xp;
@@ -1086,40 +1315,53 @@ async function executeSingleReward(
         await pc.update({ "system.levelUp.xp": next });
         await recordSheetChange("xp", pc, `XP: ${prev} → ${next}`, "system.levelUp.xp", prev, next);
       }
-      return `+${reward.amount} XP for ${members.length} crewmember(s)`;
+      return simpleResult(`+${reward.amount} XP for ${members.length} crewmember(s)`, [], false);
     }
 
     case "clearTempted": {
-      if (actor.type !== "character") return describeEventReward(reward);
+      if (actor.type !== "character") return simpleResult(describeEventReward(reward));
       const prev = getCharacterSystem(actor).tempted;
       if (prev) {
         await actor.update({ "system.tempted": false });
-        await recordSheetChange("stress", actor, "Tempted: Yes → No", "system.tempted", true, false);
-        return "Cleared Tempted";
+        return simpleResult("Cleared Tempted", [
+          {
+            kind: "updateField",
+            actorUuid: actor.uuid,
+            path: "system.tempted",
+            before: true,
+            after: false,
+          },
+        ]);
       }
-      return "Tempted already clear";
+      return simpleResult("Tempted already clear");
     }
 
     case "startProject": {
-      await createCategorizedClock("project", actor, reward.clockName, {
+      const created = await createCategorizedClock("project", actor, reward.clockName, {
         max: reward.max,
         completionEvent: reward.completionEvent,
         bypassPlayerRestriction: true,
       });
-      return `Started ${reward.max}-clock project: ${reward.clockName}`;
+      return simpleResult(
+        `Started ${reward.max}-clock project: ${reward.clockName}`,
+        created?.uuid
+          ? [{ kind: "createClock", actorUuid: actor.uuid, clockUuid: created.uuid }]
+          : [],
+        Boolean(created?.uuid),
+      );
     }
 
     case "customText":
-      return reward.text;
+      return simpleResult(reward.text);
 
     case "noop": {
       const note = reward.noteInputName ? inputValues[reward.noteInputName]?.trim() : "";
       const base = reward.logMessage ?? "Confirmed";
-      return note ? `${base}: ${note}` : base;
+      return simpleResult(note ? `${base}: ${note}` : base);
     }
 
     case "takeTrauma": {
-      if (actor.type !== "character") return describeEventReward(reward);
+      if (actor.type !== "character") return simpleResult(describeEventReward(reward));
       const condition =
         (reward.inputName ? inputValues[reward.inputName] : undefined)?.trim() ||
         reward.condition?.trim() ||
@@ -1127,22 +1369,61 @@ async function executeSingleReward(
       if (!condition) {
         throw new Error("Please select or enter a Trauma condition.");
       }
-      const current = getCharacterSystem(actor).trauma.conditions;
+      const charSys = getCharacterSystem(actor);
+      const current = charSys.trauma.conditions;
+      const prevStress = charSys.stress.value;
+      const prevTempted = charSys.tempted;
       const alreadyHas = current.some((c) => c.toLowerCase() === condition.toLowerCase());
       const nextConditions = alreadyHas ? [...current] : [...current, condition];
       const updates: Record<string, unknown> = {
         "system.trauma.conditions": nextConditions,
         "system.stress.value": 0,
       };
+      const ops: ChangeLogPatchOp[] = [
+        {
+          kind: "updateField",
+          actorUuid: actor.uuid,
+          path: "system.trauma.conditions",
+          before: current,
+          after: nextConditions,
+        },
+        {
+          kind: "updateField",
+          actorUuid: actor.uuid,
+          path: "system.stress.value",
+          before: prevStress,
+          after: 0,
+        },
+      ];
       if (reward.exitTemptation) {
         updates["system.tempted"] = false;
+        ops.push({
+          kind: "updateField",
+          actorUuid: actor.uuid,
+          path: "system.tempted",
+          before: prevTempted,
+          after: false,
+        });
       }
       await actor.update(updates);
-      return `Gained Trauma: ${condition}`;
+      return {
+        summary: `Gained Trauma: ${condition}`,
+        ops,
+        reversible: true,
+        trauma: {
+          actorName: actor.name,
+          condition,
+          totalTraumas: nextConditions.length,
+          maxTrauma: charSys.trauma.max,
+          allConditions: nextConditions,
+          clearedStress: prevStress > 0,
+          exitedTemptation: Boolean(reward.exitTemptation && prevTempted),
+        },
+      };
     }
 
     case "rexTenet": {
-      if (actor.type !== "character") return describeEventReward(reward);
+      if (actor.type !== "character") return simpleResult(describeEventReward(reward));
       const heritage =
         actor.items.get(reward.heritageItemId) ??
         actor.items.contents.find((i) => i.type === "heritage");
@@ -1157,53 +1438,124 @@ async function executeSingleReward(
 
       const rawText = reward.textInputName ? inputValues[reward.textInputName]?.trim() : "";
       const nextText = rawText || tenet.current;
-      const nextStatus =
-        heritageSys.alignment === "light"
-          ? "reinterpreted"
-          : heritageSys.alignment === "dark"
-            ? "rejected"
-            : "replaced";
+      const reclaimRaw = (reward.reclaimInputName ? inputValues[reward.reclaimInputName] : "") ?? "";
+      const forcePipRaw = (reward.forcePipInputName ? inputValues[reward.forcePipInputName] : "") ?? "";
+      if (!isForcePipActionValidForReclaim(forcePipRaw, reclaimRaw)) {
+        throw new Error("+1 Force pip must be placed on an action in the reclaimed attribute.");
+      }
+
+      const charSys = getCharacterSystem(actor);
+      const prevTempted = charSys.tempted;
+      const prevStress = charSys.stress.value;
+      const { pastVerb, status: nextStatus } = getTraditionActionVerb(heritageSys.alignment);
       const nextTenets = heritageSys.tenets.map((t, i) =>
         i === reward.tenetIndex ? { ...t, current: nextText, status: nextStatus } : t,
       );
       await heritage.update({ "system.tenets": nextTenets });
 
+      const ops: ChangeLogPatchOp[] = [
+        {
+          kind: "updateField",
+          actorUuid: actor.uuid,
+          itemId: heritage.id,
+          path: "system.tenets",
+          before: heritageSys.tenets,
+          after: nextTenets,
+        },
+        {
+          kind: "updateField",
+          actorUuid: actor.uuid,
+          path: "system.tempted",
+          before: prevTempted,
+          after: false,
+        },
+        {
+          kind: "updateField",
+          actorUuid: actor.uuid,
+          path: "system.stress.value",
+          before: prevStress,
+          after: 0,
+        },
+      ];
+
       const actorUpdates: Record<string, unknown> = {
         "system.tempted": false,
         "system.stress.value": 0,
       };
-      const reclaimRaw = reward.reclaimInputName ? inputValues[reward.reclaimInputName] : "";
-      if (
-        reclaimRaw &&
-        ATTRIBUTE_KEYS.includes(reclaimRaw as AttributeKey)
-      ) {
-        actorUpdates[`system.attributes.${reclaimRaw}.reclaimed`] = true;
+
+      let reclaimedAttribute: { readonly before: string; readonly after: string } | null = null;
+      if (reclaimRaw && ATTRIBUTE_KEYS.includes(reclaimRaw as AttributeKey)) {
+        const reclaimKey = reclaimRaw as AttributeKey;
+        const prevAttrState = charSys.attributes[reclaimKey];
+        const beforeLabel = getAttributeDisplayName(prevAttrState);
+        const afterLabel = capitalizeLabel(reclaimKey);
+        reclaimedAttribute = { before: beforeLabel, after: afterLabel };
+        actorUpdates[`system.attributes.${reclaimKey}.reclaimed`] = true;
+        ops.push({
+          kind: "updateField",
+          actorUuid: actor.uuid,
+          path: `system.attributes.${reclaimKey}.reclaimed`,
+          before: prevAttrState.reclaimed,
+          after: true,
+        });
       }
 
-      const charSys = getCharacterSystem(actor);
-      const forcePipRaw = reward.forcePipInputName ? inputValues[reward.forcePipInputName] : "";
+      let forcePip: {
+        readonly actionLabel: string;
+        readonly attributeLabel: string;
+        readonly before: number;
+        readonly after: number;
+      } | null = null;
       if (forcePipRaw && forcePipRaw !== "none" && forcePipRaw.includes("::")) {
         const [attrPart, actPart] = forcePipRaw.split("::");
         if (attrPart && actPart && ATTRIBUTE_KEYS.includes(attrPart as AttributeKey)) {
           const attrKey = attrPart as AttributeKey;
-          const curForce = charSys.attributes[attrKey].actions[actPart]?.forcePips ?? 0;
+          const curAct = charSys.attributes[attrKey].actions[actPart];
+          const curForce = curAct?.forcePips ?? 0;
+          const prevVisible = curAct?.visible === true;
           const cap = actor.derived?.actionCaps.maxForcePips ?? (charSys.actualized ? 2 : 1);
           if (curForce < cap) {
-            actorUpdates[`system.attributes.${attrKey}.actions.${actPart}.forcePips`] =
-              curForce + 1;
+            const nextForce = curForce + 1;
+            actorUpdates[`system.attributes.${attrKey}.actions.${actPart}.forcePips`] = nextForce;
             actorUpdates[`system.attributes.${attrKey}.actions.${actPart}.visible`] = true;
+            ops.push(
+              {
+                kind: "updateField",
+                actorUuid: actor.uuid,
+                path: `system.attributes.${attrKey}.actions.${actPart}.forcePips`,
+                before: curForce,
+                after: nextForce,
+              },
+              {
+                kind: "updateField",
+                actorUuid: actor.uuid,
+                path: `system.attributes.${attrKey}.actions.${actPart}.visible`,
+                before: prevVisible,
+                after: true,
+              },
+            );
+            const attrDisplay =
+              reclaimRaw === attrKey && reclaimedAttribute
+                ? reclaimedAttribute.after
+                : (actor.derived?.attributes[attrKey]?.displayName ?? capitalizeLabel(attrKey));
+            forcePip = {
+              actionLabel: capitalizeLabel(actPart),
+              attributeLabel: attrDisplay,
+              before: curForce,
+              after: nextForce,
+            };
           }
         }
       }
 
       await actor.update(actorUpdates);
 
-      // Check if all 3 Tenets are now actualized (non-intact) -> chain Final Actualization Event!
-      if (
+      const unlockedActualization =
         nextTenets.length >= 3 &&
         nextTenets.every((t) => t.status !== "intact") &&
-        !charSys.actualized
-      ) {
+        !charSys.actualized;
+
+      if (unlockedActualization) {
         const fulfilmentRef = heritageSys.fulfilmentAbility.trim();
         const fulfilmentDoc = fulfilmentRef ? await resolveWorldAnyItem(fulfilmentRef, "ability") : null;
         followUpsOut.push(
@@ -1218,20 +1570,60 @@ async function executeSingleReward(
         );
       }
 
-      return `ReX'd Tenet #${reward.tenetIndex + 1}`;
+      return {
+        summary: `ReX'd Tenet #${reward.tenetIndex + 1}`,
+        ops,
+        reversible: true,
+        breakTemptation: {
+          actorName: actor.name,
+          pastVerb,
+          tenetNumber: reward.tenetIndex + 1,
+          newTenetText: nextText,
+          originalTenetText: tenet.original,
+          reclaimedAttribute,
+          forcePip,
+          clearedTemptation: prevTempted || prevStress > 0,
+          unlockedActualization,
+        },
+      };
     }
 
     case "actualize": {
-      if (actor.type !== "character") return describeEventReward(reward);
+      if (actor.type !== "character") return simpleResult(describeEventReward(reward));
       const charSys = getCharacterSystem(actor);
+      const prevMaxStress = charSys.stress.max;
       const nextMaxStress = charSys.actualized
-        ? charSys.stress.max
-        : charSys.stress.max + ACTUALIZED_STRESS_BONUS;
+        ? prevMaxStress
+        : prevMaxStress + ACTUALIZED_STRESS_BONUS;
       await actor.update({
         "system.actualized": true,
         "system.tempted": false,
         "system.stress.max": nextMaxStress,
       });
+
+      const ops: ChangeLogPatchOp[] = [
+        {
+          kind: "updateField",
+          actorUuid: actor.uuid,
+          path: "system.actualized",
+          before: charSys.actualized,
+          after: true,
+        },
+        {
+          kind: "updateField",
+          actorUuid: actor.uuid,
+          path: "system.tempted",
+          before: charSys.tempted,
+          after: false,
+        },
+        {
+          kind: "updateField",
+          actorUuid: actor.uuid,
+          path: "system.stress.max",
+          before: prevMaxStress,
+          after: nextMaxStress,
+        },
+      ];
 
       const heritage =
         (reward.heritageItemId ? actor.items.get(reward.heritageItemId) : undefined) ??
@@ -1239,18 +1631,38 @@ async function executeSingleReward(
       const ref =
         reward.fulfilmentAbilityRef?.trim() ||
         (heritage ? getHeritageSystem(heritage).fulfilmentAbility.trim() : "");
+      let targetName: string | undefined;
       if (ref) {
         const abDoc = await resolveWorldAnyItem(ref, "ability");
-        const targetName = abDoc?.name ?? (reward.fulfilmentAbilityName?.trim() || ref);
+        targetName = abDoc?.name ?? (reward.fulfilmentAbilityName?.trim() || ref);
         const alreadyOwned = actor.items.contents.some(
-          (i) => i.type === "ability" && i.name.trim().toLowerCase() === targetName.toLowerCase(),
+          (i) => i.type === "ability" && i.name.trim().toLowerCase() === targetName!.toLowerCase(),
         );
         if (abDoc && !alreadyOwned) {
-          await actor.createEmbeddedDocuments("Item", [abDoc.toObject()]);
+          const abData = abDoc.toObject();
+          const created = await actor.createEmbeddedDocuments("Item", [abData]);
+          const createdId = created?.[0]?.id;
+          if (createdId) {
+            ops.push({
+              kind: "createEmbeddedItem",
+              actorUuid: actor.uuid,
+              itemId: createdId,
+              itemData: abData,
+            });
+          }
         }
-        return `Fully Actualized (+${targetName})`;
       }
-      return "Fully Actualized";
+      return {
+        summary: targetName ? `Fully Actualized (+${targetName})` : "Fully Actualized",
+        ops,
+        reversible: true,
+        actualize: {
+          actorName: actor.name,
+          ...(heritage ? { heritageName: heritage.name } : {}),
+          ...(targetName ? { fulfilmentAbilityName: targetName } : {}),
+          ...(!charSys.actualized ? { stressBonus: ACTUALIZED_STRESS_BONUS } : {}),
+        },
+      };
     }
 
     case "unlockUpgrade": {
@@ -1263,8 +1675,19 @@ async function executeSingleReward(
       if (!item || item.type !== "upgrade") {
         throw new Error(`Upgrade "${reward.itemName}" not found on ${targetDoc.name}.`);
       }
+      const ops: ChangeLogPatchOp[] = [];
+      let reversible = true;
       if (targetDoc.isOwner || game.user?.isGM === true) {
+        const prevUnlocked = getUpgradeSystem(item).unlocked;
         await item.update({ "system.unlocked": true });
+        ops.push({
+          kind: "updateField",
+          actorUuid: targetDoc.uuid,
+          itemId: item.id,
+          path: "system.unlocked",
+          before: prevUnlocked,
+          after: true,
+        });
       } else if (targetDoc.type === "zone") {
         const crewOwner = resolveCrewOwnerForZone(actor, targetDoc);
         if (
@@ -1277,6 +1700,7 @@ async function executeSingleReward(
         ) {
           throw new Error(`Active GM required to unlock Zone Upgrade on ${targetDoc.name}.`);
         }
+        reversible = false;
       }
       const upgSys = getUpgradeSystem(item);
       if (
@@ -1293,7 +1717,7 @@ async function executeSingleReward(
           }),
         );
       }
-      return `Unlocked Upgrade: ${item.name}`;
+      return simpleResult(`Unlocked Upgrade: ${item.name}`, ops, reversible);
     }
 
     case "selectUpgradeOption": {
@@ -1302,11 +1726,32 @@ async function executeSingleReward(
       if (!item || item.type !== "upgrade") {
         throw new Error(`Upgrade "${reward.itemName}" not found on ${targetDoc.name}.`);
       }
+      const ops: ChangeLogPatchOp[] = [];
+      let reversible = true;
       if (targetDoc.isOwner || game.user?.isGM === true) {
+        const prevSys = getUpgradeSystem(item);
         await item.update({
           "system.unlocked": true,
           "system.selectedOption": reward.optionIndex,
         });
+        ops.push(
+          {
+            kind: "updateField",
+            actorUuid: targetDoc.uuid,
+            itemId: item.id,
+            path: "system.unlocked",
+            before: prevSys.unlocked,
+            after: true,
+          },
+          {
+            kind: "updateField",
+            actorUuid: targetDoc.uuid,
+            itemId: item.id,
+            path: "system.selectedOption",
+            before: prevSys.selectedOption,
+            after: reward.optionIndex,
+          },
+        );
       } else if (targetDoc.type === "zone") {
         const crewOwner = resolveCrewOwnerForZone(actor, targetDoc);
         if (
@@ -1320,8 +1765,9 @@ async function executeSingleReward(
         ) {
           throw new Error(`Active GM required to select Zone Upgrade option on ${targetDoc.name}.`);
         }
+        reversible = false;
       }
-      return `${item.name}: selected ${reward.optionLabel}`;
+      return simpleResult(`${item.name}: selected ${reward.optionLabel}`, ops, reversible);
     }
 
     case "unlockUpgradeImprovement": {
@@ -1341,6 +1787,8 @@ async function executeSingleReward(
           : tier.options.length === 1 && tier.selectedOption < 0
             ? 0
             : undefined;
+      const ops: ChangeLogPatchOp[] = [];
+      let reversible = true;
       if (targetDoc.isOwner || game.user?.isGM === true) {
         const updated = improvements.map((t, idx) =>
           idx === reward.tierIndex
@@ -1352,6 +1800,14 @@ async function executeSingleReward(
             : t,
         );
         await item.update({ "system.improvements": updated });
+        ops.push({
+          kind: "updateField",
+          actorUuid: targetDoc.uuid,
+          itemId: item.id,
+          path: "system.improvements",
+          before: improvements,
+          after: updated,
+        });
       } else if (targetDoc.type === "zone") {
         const crewOwner = resolveCrewOwnerForZone(actor, targetDoc);
         if (
@@ -1366,6 +1822,7 @@ async function executeSingleReward(
         ) {
           throw new Error(`Active GM required to unlock Zone Improvement on ${targetDoc.name}.`);
         }
+        reversible = false;
       }
       if (
         reward.selectedOption === undefined &&
@@ -1382,11 +1839,11 @@ async function executeSingleReward(
           }),
         );
       }
-      return `Unlocked Tier ${reward.tierIndex + 1} on ${item.name}`;
+      return simpleResult(`Unlocked Tier ${reward.tierIndex + 1} on ${item.name}`, ops, reversible);
     }
 
     case "applyClassSetup": {
-      if (actor.type !== "character") return describeEventReward(reward);
+      if (actor.type !== "character") return simpleResult(describeEventReward(reward), [], false);
       const classDoc = await resolveWorldAnyItem(reward.classItemUuid, "class");
       if (!classDoc) {
         throw new Error(`Class "${reward.classItemName}" could not be found.`);
@@ -1395,23 +1852,23 @@ async function executeSingleReward(
         ? (inputValues[reward.abilityInputName]?.trim() || null)
         : null;
       await completeClassDropSetup(actor, classDoc, reward.kitIndex, abilityRef);
-      return `Completed Class Setup: ${classDoc.name}`;
+      return simpleResult(`Completed Class Setup: ${classDoc.name}`, [], false);
     }
 
     case "applyHeritageSetup": {
-      if (actor.type !== "character") return describeEventReward(reward);
+      if (actor.type !== "character") return simpleResult(describeEventReward(reward), [], false);
       const heritageDoc = await resolveWorldAnyItem(reward.heritageItemUuid, "heritage");
       if (!heritageDoc) {
         throw new Error(`Heritage "${reward.heritageItemName}" could not be found.`);
       }
       await completeHeritageDropSetup(actor, heritageDoc, reward.powerRef || null);
-      return `Completed Heritage Setup: ${heritageDoc.name}`;
+      return simpleResult(`Completed Heritage Setup: ${heritageDoc.name}`, [], false);
     }
 
     case "adjustZoneHeat": {
       const { crewDoc, zoneDoc } = resolveLinkedCrewAndZone(actor);
       if (!zoneDoc || !crewDoc) {
-        return `No active Zone linked (+${reward.delta} Heat pending)`;
+        return simpleResult(`No active Zone linked (+${reward.delta} Heat pending)`, [], false);
       }
       const prev = getZoneSystem(zoneDoc).heat;
       const next = Math.max(0, Math.min(ZONE_MAX_HEAT, prev + reward.delta));
@@ -1427,7 +1884,7 @@ async function executeSingleReward(
           throw new Error(`Active GM required to adjust Heat on ${zoneDoc.name}.`);
         }
       }
-      return `${zoneDoc.name} Heat: ${prev} → ${next}`;
+      return simpleResult(`${zoneDoc.name} Heat: ${prev} → ${next}`, [], false);
     }
 
     case "bigSpender": {
@@ -1437,7 +1894,7 @@ async function executeSingleReward(
           const nextCoin = prevCoin - 1;
           await actor.update({ "system.coin": nextCoin });
           await recordSheetChange("coinStash", actor, `Coin: ${prevCoin} → ${nextCoin}`, "system.coin", prevCoin, nextCoin);
-          return `Spent 1 Coin (${prevCoin} → ${nextCoin})`;
+          return simpleResult(`Spent 1 Coin (${prevCoin} → ${nextCoin})`, [], false);
         }
       }
       const clockRefs =
@@ -1461,18 +1918,29 @@ async function executeSingleReward(
           })) ?? undefined;
       }
       if (!debtClock) {
-        return "Big Spender: start an 8-clock 'In Debt' at +2 ticks";
+        return simpleResult("Big Spender: start an 8-clock 'In Debt' at +2 ticks", [], false);
       }
       await requestAdvanceClock(debtClock, 2);
-      return `No Coin — ${debtClock.name}: +2 ticks`;
+      return simpleResult(`No Coin — ${debtClock.name}: +2 ticks`, [], false);
     }
 
     case "loseDowntimeAction": {
-      if (actor.type !== "character") return describeEventReward(reward);
+      if (actor.type !== "character") return simpleResult(describeEventReward(reward));
       const prev = getCharacterSystem(actor).downtime.actionsTaken;
       const next = Math.max(0, prev + reward.amount);
       await actor.update({ "system.downtime.actionsTaken": next });
-      return `Lost ${reward.amount} Downtime action${reward.amount === 1 ? "" : "s"} (${prev} → ${next} taken)`;
+      return simpleResult(
+        `Lost ${reward.amount} Downtime action${reward.amount === 1 ? "" : "s"} (${prev} → ${next} taken)`,
+        [
+          {
+            kind: "updateField",
+            actorUuid: actor.uuid,
+            path: "system.downtime.actionsTaken",
+            before: prev,
+            after: next,
+          },
+        ],
+      );
     }
 
     case "adjustFactionStatus": {
@@ -1485,7 +1953,11 @@ async function executeSingleReward(
         : undefined;
       const { crewDoc } = resolveLinkedCrewAndZone(actor);
       if (!factionDoc || !crewDoc) {
-        return `Faction status ${reward.delta >= 0 ? "+" : ""}${reward.delta} (choose Faction manually)`;
+        return simpleResult(
+          `Faction status ${reward.delta >= 0 ? "+" : ""}${reward.delta} (choose Faction manually)`,
+          [],
+          false,
+        );
       }
       const existing = getCrewSystem(crewDoc).relations.find((r) =>
         matchesActorRef(r.actorUuid, factionDoc),
@@ -1500,16 +1972,16 @@ async function executeSingleReward(
       } else {
         await setSymmetricFactionRelation(crewDoc, factionDoc, nextStatus);
       }
-      return `${factionDoc.name} Status: ${prevStatus} → ${nextStatus}`;
+      return simpleResult(`${factionDoc.name} Status: ${prevStatus} → ${nextStatus}`, [], false);
     }
 
     case "openEntanglements": {
       const { crewDoc, zoneDoc } = resolveLinkedCrewAndZone(actor);
       if (!crewDoc || !zoneDoc) {
-        return "Face an Entanglement (link Crew & active Zone first)";
+        return simpleResult("Face an Entanglement (link Crew & active Zone first)", [], false);
       }
       await openEntanglementsForCrewZone(crewDoc as DisjunctusActor, zoneDoc as DisjunctusActor);
-      return `Opened Entanglements (${crewDoc.name} in ${zoneDoc.name})`;
+      return simpleResult(`Opened Entanglements (${crewDoc.name} in ${zoneDoc.name})`, [], false);
     }
 
     case "randomOverindulge": {
@@ -1519,12 +1991,12 @@ async function executeSingleReward(
         picked.reward.kind === "adjustFactionStatus" && reward.factionInputName
           ? { ...picked.reward, factionInputName: reward.factionInputName }
           : picked.reward;
-      const outcomeDetail = await executeSingleReward(actor, resolvedReward, inputValues, followUpsOut);
+      const outcome = await executeSingleReward(actor, resolvedReward, inputValues, followUpsOut);
       await ChatMessage.create({
         speaker: ChatMessage.getSpeaker({ actor }),
-        content: `<p><strong>${escapeHtml(actor.name)} Overindulged (Random → ${escapeHtml(picked.title)}):</strong> ${escapeHtml(picked.desc)} <em>(${escapeHtml(outcomeDetail)})</em></p>`,
+        content: `<p><strong>${escapeHtml(actor.name)} Overindulged (Random → ${escapeHtml(picked.title)}):</strong> ${escapeHtml(picked.desc)} <em>(${escapeHtml(outcome.summary)})</em></p>`,
       });
-      return `Random → ${picked.title}: ${outcomeDetail}`;
+      return simpleResult(`Random → ${picked.title}: ${outcome.summary}`, [], false);
     }
   }
 }
@@ -1626,9 +2098,17 @@ export async function applyEventOptions(
   const bonusGrants: EventReward[] = [...(event.bonusGrants ?? [])];
 
   if (target === "gm") {
+    const bonusEffects = bonusGrants.map(describeEventReward);
+    const cards: PublicLogCardChoice[] = optionsToApply.map((opt) => ({
+      title: opt.title,
+      ...(opt.subtitle ? { subtitle: opt.subtitle } : {}),
+      ...(opt.badge ? { badge: opt.badge } : {}),
+      ...(opt.alwaysSelected ? { isBonus: true } : {}),
+      effects: opt.rewards.map(describeEventReward),
+    }));
     const summaries: string[] = [
-      ...bonusGrants.map(describeEventReward),
-      ...optionsToApply.flatMap((o) => o.rewards.map(describeEventReward)),
+      ...bonusEffects,
+      ...cards.flatMap((c) => c.effects),
     ];
     let nextGmQueue = removePendingEvent(queue, eventId);
     const followUps: EventBlueprint[] = [];
@@ -1648,9 +2128,20 @@ export async function applyEventOptions(
     if (event.deleteSourceClock && event.sourceClockUuid) {
       await cleanupTriggeringClock(event.sourceClockUuid, null);
     }
+    if (event.kind === "clock-complete") {
+      await postPublicDisplayLog(null, {
+        kind: "clockComplete",
+        actorName: "GM",
+        clockName: event.sourceLabel?.trim() || event.title,
+        eventTitle: event.title,
+        cards,
+        ...(bonusEffects.length > 0 ? { bonusEffects } : {}),
+      });
+      return true;
+    }
     const chosenTitles = optionsToApply.map((o) => o.title).join(", ");
     await ChatMessage.create({
-      content: `<p><strong>GM Event (${event.title}):</strong> ${chosenTitles}${summaries.length > 0 ? ` — ${summaries.join("; ")}` : ""}</p>`,
+      content: `<p><strong>GM Event (${escapeHtml(event.title)}):</strong> ${escapeHtml(chosenTitles)}${summaries.length > 0 ? ` — ${escapeHtml(summaries.join("; "))}` : ""}</p>`,
     });
     return true;
   }
@@ -1660,8 +2151,18 @@ export async function applyEventOptions(
     ...optionsToApply.flatMap((o) => o.rewards),
   ];
 
+  const prevPendingEvents = foundry.utils.duplicate(getActorPendingEvents(target));
+  const prevPendingDraws = getAdvancementSystem(target).pendingDraws;
   const followUpBlueprints: EventBlueprint[] = [];
   const summaries: string[] = [];
+  const bonusEffects: string[] = [];
+  const cards: PublicLogCardChoice[] = [];
+  const allOps: ChangeLogPatchOp[] = [];
+  let allReversible = true;
+  let breakTemptationMeta: RewardExecutionResult["breakTemptation"];
+  let traumaMeta: RewardExecutionResult["trauma"];
+  let actualizeMeta: RewardExecutionResult["actualize"];
+
   try {
     // Pre-validate cross-actor permissions & GM delegation availability before mutating anything.
     for (const reward of allRewards) {
@@ -1729,14 +2230,34 @@ export async function applyEventOptions(
       }
     }
 
+    const recordRewardOutcome = (res: RewardExecutionResult, sink: string[]): void => {
+      summaries.push(res.summary);
+      sink.push(res.summary);
+      allOps.push(...res.ops);
+      if (!res.reversible) allReversible = false;
+      if (res.breakTemptation) breakTemptationMeta = res.breakTemptation;
+      if (res.trauma) traumaMeta = res.trauma;
+      if (res.actualize) actualizeMeta = res.actualize;
+    };
+
     for (const reward of bonusGrants) {
-      summaries.push(await executeSingleReward(target, reward, {}, followUpBlueprints));
+      const res = await executeSingleReward(target, reward, {}, followUpBlueprints);
+      recordRewardOutcome(res, bonusEffects);
     }
     for (const opt of optionsToApply) {
       const optInputs = inputMap.get(opt.id) ?? {};
+      const cardEffects: string[] = [];
       for (const reward of opt.rewards) {
-        summaries.push(await executeSingleReward(target, reward, optInputs, followUpBlueprints));
+        const res = await executeSingleReward(target, reward, optInputs, followUpBlueprints);
+        recordRewardOutcome(res, cardEffects);
       }
+      cards.push({
+        title: opt.title,
+        ...(opt.subtitle ? { subtitle: opt.subtitle } : {}),
+        ...(opt.badge ? { badge: opt.badge } : {}),
+        ...(opt.alwaysSelected ? { isBonus: true } : {}),
+        effects: cardEffects,
+      });
       if (opt.followUpEvent) {
         followUpBlueprints.push(opt.followUpEvent);
       }
@@ -1764,10 +2285,24 @@ export async function applyEventOptions(
   const updates: Record<string, unknown> = {
     "system.pendingEvents": nextQueue,
   };
+  allOps.push({
+    kind: "updateField",
+    actorUuid: target.uuid,
+    path: "system.pendingEvents",
+    before: prevPendingEvents,
+    after: nextQueue,
+  });
   if (event.kind === "level-up") {
-    const pendingDraws = getAdvancementSystem(target).pendingDraws;
-    if (pendingDraws > 0) {
-      updates["system.levelUp.pendingDraws"] = pendingDraws - 1;
+    if (prevPendingDraws > 0) {
+      const nextDraws = prevPendingDraws - 1;
+      updates["system.levelUp.pendingDraws"] = nextDraws;
+      allOps.push({
+        kind: "updateField",
+        actorUuid: target.uuid,
+        path: "system.levelUp.pendingDraws",
+        before: prevPendingDraws,
+        after: nextDraws,
+      });
     }
   }
   await target.update(updates);
@@ -1776,9 +2311,42 @@ export async function applyEventOptions(
     await cleanupTriggeringClock(event.sourceClockUuid, target);
   }
 
+  let publicLog: PublicLogPayload | undefined;
+  if (event.kind === "clock-complete") {
+    publicLog = {
+      kind: "clockComplete",
+      actorName: target.name,
+      clockName: event.sourceLabel?.trim() || event.title,
+      eventTitle: event.title,
+      cards,
+      ...(bonusEffects.length > 0 ? { bonusEffects } : {}),
+    };
+  } else if (event.kind === "level-up") {
+    publicLog = {
+      kind: "levelUp",
+      actorName: target.name,
+      title: event.title,
+      isCrew: target.type === "crew",
+      cards,
+      ...(bonusEffects.length > 0 ? { bonusEffects } : {}),
+    };
+  } else if (breakTemptationMeta) {
+    publicLog = { kind: "breakTemptation", ...breakTemptationMeta };
+  } else if (traumaMeta) {
+    publicLog = { kind: "trauma", ...traumaMeta };
+  } else if (actualizeMeta) {
+    publicLog = { kind: "actualize", ...actualizeMeta };
+  }
+
   const chosenTitles = optionsToApply.map((o) => o.title).join(", ");
   const note = `${event.title} → ${chosenTitles}${summaries.length > 0 ? ` (${summaries.join("; ")})` : ""}`;
-  await recordLogNote(resolveEventLogCategory(target, event, allRewards), target, note);
+  const logCategory = resolveEventLogCategory(target, event, allRewards);
+  const logOpts = publicLog ? { publicLog } : undefined;
+  if (allReversible && allOps.length > 0) {
+    await recordCompoundSheetChange(logCategory, target, note, allOps, logOpts);
+  } else {
+    await recordLogNote(logCategory, target, note, logOpts);
+  }
   return true;
 }
 
@@ -1993,6 +2561,7 @@ export async function handleClockCompleted(
   if (event) {
     await pushPendingEventToActor(targetActor as DisjunctusActor, {
       ...event,
+      sourceLabel: blueprint.sourceLabel?.trim() || clockActor.name,
       sourceClockUuid: clockActor.uuid,
       ...(shouldDeleteClock ? { deleteSourceClock: true } : {}),
     });

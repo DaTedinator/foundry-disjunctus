@@ -797,7 +797,6 @@ function drawCrewStatusCard(
   container.addChild(gfx);
 
   addCardTitleText(container, name, layout);
-  addScaledCanvasText(container, layout.tierText);
   if (layout.activeZoneText) {
     addScaledCanvasText(container, layout.activeZoneText);
   }

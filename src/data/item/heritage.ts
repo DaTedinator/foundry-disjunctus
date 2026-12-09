@@ -25,6 +25,13 @@ export class HeritageData extends foundry.abstract.TypeDataModel {
     if ("startingItems" in source) {
       source.startingItems = migrateStartingItemsList(source.startingItems);
     }
+    if (Array.isArray(source.tenets)) {
+      source.tenets = source.tenets.map((entry) => {
+        if (typeof entry !== "object" || entry === null) return entry;
+        const rec = entry as Record<string, unknown>;
+        return rec.status === "replaced" ? { ...rec, status: "reforged" } : rec;
+      });
+    }
     return super.migrateData(source);
   }
 }

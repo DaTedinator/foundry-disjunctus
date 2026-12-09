@@ -18,14 +18,13 @@ function clampInt(raw: unknown, min: number, max?: number): number {
 
 /**
  * TypeDataModel for Player Crew (`crew`) Actors.
- * Tracks Tier, Ship identity, Reputation, Coin/Vault, Cred/Bank, active & unlocked Zones,
+ * Tracks Ship identity, Reputation, Coin/Vault, Cred/Bank, active & unlocked Zones,
  * Contacts/Cohorts, linked Clocks, symmetric Faction relations, and 16-XP Advancement.
  */
 export class CrewData extends foundry.abstract.TypeDataModel {
   static override defineSchema(): Record<string, foundry.data.fields.DataField<unknown>> {
     return {
       slug: new fields.StringField({ required: true, blank: true, initial: "" }),
-      tier: new fields.NumberField({ required: true, integer: true, min: 0, max: 5, initial: 0 }),
       shipName: new fields.StringField({ required: true, blank: true, initial: "" }),
       shipClass: new fields.StringField({ required: true, blank: true, initial: "" }),
       reputation: new fields.StringField({ required: true, blank: true, initial: "" }),
@@ -94,7 +93,6 @@ export class CrewData extends foundry.abstract.TypeDataModel {
   }
 
   static override migrateData(source: Record<string, unknown>): Record<string, unknown> {
-    if (source.tier !== undefined) source.tier = clampInt(source.tier, 0, 5);
     if (source.infamyModifier !== undefined) {
       source.infamyModifier = clampInt(source.infamyModifier, CREW_MIN_INFAMY_MOD, CREW_MAX_INFAMY_MOD);
     }

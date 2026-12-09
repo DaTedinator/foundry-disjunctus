@@ -15,13 +15,14 @@ import { pushPendingEventToActor, triggerBreakTemptationEvent } from "../documen
 import { resolveAutoContactFolder } from "../documents/folders.js";
 import { ensureNpcObserverOwnership } from "../documents/gm-queries.js";
 import { openGenerateNpcDialog } from "../documents/npc-generator.js";
-import { recordSheetChange } from "../logging/change-log.js";
+import { buildEnterTemptationPublicLog, recordSheetChange } from "../logging/change-log.js";
 import {
   getWorldBooleanSetting,
   getWorldNumberSetting,
   getWorldStringSetting,
 } from "../logging/settings.js";
 import { resolveCharacterXpTriggers, willOverindulge } from "../logic/downtime.js";
+import { getReXExplainerHtml } from "../logic/event-builders.js";
 import { partitionCharacterGear } from "../logic/gear.js";
 import { collectAvailableTutorUuids } from "../logic/relations.js";
 import { computeCarriedLoad } from "../logic/rolls.js";
@@ -39,6 +40,7 @@ import {
   getClassSystem,
   getCrewSystem,
   getGearSystem,
+  getHeritageSystem,
   getNpcSystem,
   getSkillSystem,
   getZoneSystem,
@@ -584,6 +586,10 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       enrichRichTextField(sys.biography, actor, this.isEditable),
       enrichRichTextField(sys.notes, actor, this.isEditable),
     ]);
+    const embeddedHeritage = actor.items.contents.find((i) => i.type === "heritage") ?? null;
+    const heritageRexExplainerHtml = embeddedHeritage
+      ? getReXExplainerHtml(getHeritageSystem(embeddedHeritage).alignment)
+      : "";
 
     return {
       actor,
@@ -634,7 +640,8 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
       conspicuousPersonalGear: gearPartition.conspicuousPersonal,
       conspicuousSupplyGear: gearPartition.conspicuousSupply,
       embeddedClass: actor.items.contents.find((i) => i.type === "class") ?? null,
-      embeddedHeritage: actor.items.contents.find((i) => i.type === "heritage") ?? null,
+      embeddedHeritage,
+      heritageRexExplainerHtml,
       linkedCrew,
       availableTutors,
       supplyMerchants,
@@ -768,6 +775,8 @@ export class CharacterSheet extends BaseDisjunctusActorSheet {
         "system.tempted",
         wasTempted,
         nextTempted,
+        undefined,
+        nextTempted ? { publicLog: buildEnterTemptationPublicLog(this.actor) } : undefined,
       );
     }
 

@@ -64,6 +64,8 @@ export type EventInputField =
       readonly label: string;
       readonly options: ReadonlyArray<{ readonly value: string; readonly label: string }>;
       readonly defaultValue?: string;
+      readonly filterByPrefixInput?: string;
+      readonly emptyOptionLabel?: string;
     }
   | {
       readonly kind: "combobox";
@@ -764,6 +766,12 @@ function normalizeEventInputField(raw: unknown): EventInputField | null {
         label: label || name,
         options,
         ...(typeof raw.defaultValue === "string" ? { defaultValue: raw.defaultValue } : {}),
+        ...(typeof raw.filterByPrefixInput === "string" && raw.filterByPrefixInput.trim()
+          ? { filterByPrefixInput: raw.filterByPrefixInput.trim() }
+          : {}),
+        ...(typeof raw.emptyOptionLabel === "string" && raw.emptyOptionLabel.trim()
+          ? { emptyOptionLabel: raw.emptyOptionLabel.trim() }
+          : {}),
       };
     }
     return {

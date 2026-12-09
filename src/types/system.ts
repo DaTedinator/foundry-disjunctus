@@ -32,6 +32,7 @@ import {
 } from "../data/constants.js";
 import type { ChangeLogFlag } from "../logging/change-log.js";
 import type { ContactLinkEntry } from "../logic/actor-links.js";
+import type { PublicLogKind } from "../logic/public-logs.js";
 import type {
   ActionState,
   AttributeLabelMode,
@@ -405,7 +406,6 @@ export interface ZoneSystem {
  */
 export interface CrewSystem {
   readonly slug: string;
-  readonly tier: number;
   readonly shipName: string;
   readonly shipClass: string;
   readonly reputation: string;
@@ -565,6 +565,11 @@ export interface DisjunctusChatSupplyTickPromptFlag {
   readonly ticked: boolean;
 }
 
+export interface DisjunctusChatPublicLogFlag {
+  readonly kind: PublicLogKind;
+  readonly actorUuid?: string;
+}
+
 export interface DisjunctusChatFlags {
   readonly changeLog?: ChangeLogFlag;
   readonly desperateXpClaimed?: boolean;
@@ -573,6 +578,7 @@ export interface DisjunctusChatFlags {
   readonly sentRoll?: DisjunctusChatSentRollFlag;
   readonly invokePrompt?: DisjunctusChatInvokePromptFlag;
   readonly supplyTickPrompt?: DisjunctusChatSupplyTickPromptFlag;
+  readonly publicLog?: DisjunctusChatPublicLogFlag;
 }
 
 /**
@@ -606,7 +612,7 @@ const TENET_STATUSES: readonly TenetStatus[] = [
   "intact",
   "reinterpreted",
   "rejected",
-  "replaced",
+  "reforged",
 ] as const;
 const ATTRIBUTE_LABEL_MODES: readonly AttributeLabelMode[] = [
   "heritage",
@@ -1048,7 +1054,6 @@ export function getCrewSystem(actor: SystemCarrier | null | undefined): CrewSyst
   const sys = readRawSystem(actor);
   return {
     slug: asString(sys.slug),
-    tier: asInt(sys.tier, 0, 5, 0),
     shipName: asString(sys.shipName),
     shipClass: asString(sys.shipClass),
     reputation: asString(sys.reputation),
@@ -1122,11 +1127,14 @@ export function getHeritageSystem(item: SystemCarrier | null | undefined): Herit
   const tenets: HeritageTenet[] = Array.isArray(sys.tenets)
     ? sys.tenets
         .filter((t): t is Record<string, unknown> => isRecord(t))
-        .map((t) => ({
-          original: asString(t.original),
-          current: asString(t.current),
-          status: normalizeChoice(t.status, TENET_STATUSES, "intact"),
-        }))
+        .map((t) => {
+          const rawStatus = t.status === "replaced" ? "reforged" : t.status;
+          return {
+            original: asString(t.original),
+            current: asString(t.current),
+            status: normalizeChoice(rawStatus, TENET_STATUSES, "intact"),
+          };
+        })
     : [];
 
   return {
