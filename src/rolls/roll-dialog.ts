@@ -173,6 +173,7 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
   #threatText = "";
   #extraThreats = 0;
   #extraThreatTexts: string[] = [];
+  #submitting = false;
 
   static DEFAULT_OPTIONS = {
     classes: ["disjunctus", "roll-dialog"],
@@ -180,7 +181,6 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
     window: { title: "Disjunctus — Roll", resizable: true },
     actions: {
       switchTab: DisjunctusRollDialog.prototype._onSwitchTab,
-      sendToPlayer: DisjunctusRollDialog.prototype._onSendToPlayer,
       executeRoll: DisjunctusRollDialog.prototype._onExecuteRoll,
       cancel: DisjunctusRollDialog.prototype._onCancel,
     },
@@ -349,10 +349,15 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
   }
 
   async _onSendToPlayer(): Promise<void> {
-    if (game.user?.isGM !== true) return;
-    this.#captureFormState();
-    const sent = await sendRollDialogToOwner(this.#actor, this.#buildConfigSnapshot());
-    if (sent) await this.close();
+    if (game.user?.isGM !== true || this.#submitting) return;
+    this.#submitting = true;
+    try {
+      this.#captureFormState();
+      const sent = await sendRollDialogToOwner(this.#actor, this.#buildConfigSnapshot());
+      if (sent) await this.close();
+    } finally {
+      this.#submitting = false;
+    }
   }
 
   async _onSwitchTab(_event: Event, target: HTMLElement): Promise<void> {
@@ -368,25 +373,31 @@ export class DisjunctusRollDialog extends HandlebarsApplicationMixin(Application
   }
 
   async _onExecuteRoll(): Promise<void> {
-    this.#captureFormState();
-    const statOptions = this.#buildStatOptions();
-    const opt = statOptions.find((o) => o.value === this.#selectedStat) ?? statOptions[0];
-    if (!opt) return;
+    if (this.#submitting) return;
+    this.#submitting = true;
+    try {
+      this.#captureFormState();
+      const statOptions = this.#buildStatOptions();
+      const opt = statOptions.find((o) => o.value === this.#selectedStat) ?? statOptions[0];
+      if (!opt) return;
 
-    if (this.#activeTab === "fortune") {
-      await this.#runFortuneRoll();
-      await this.close();
-      return;
+      if (this.#activeTab === "fortune") {
+        await this.#runFortuneRoll();
+        await this.close();
+        return;
+      }
+
+      if (this.#activeTab === "push") {
+        await this.#runPushRoll(opt);
+        await this.close();
+        return;
+      }
+
+      const didRun = await this.#runThreatRoll(opt);
+      if (didRun) await this.close();
+    } finally {
+      this.#submitting = false;
     }
-
-    if (this.#activeTab === "push") {
-      await this.#runPushRoll(opt);
-      await this.close();
-      return;
-    }
-
-    const didRun = await this.#runThreatRoll(opt);
-    if (didRun) await this.close();
   }
 
   async #evaluateAndFormatDice(

@@ -9689,3 +9689,172 @@ test("TODO batch 4: private change-log whispers, linked public logs, Undo/Redo, 
     }
   }
 });
+
+test("v0.1.11: submit buttons never combine type=submit with data-action and dialog submissions guard concurrent calls", async () => {
+  // 1. Template invariant: no <button> has both type="submit" and data-action="..."
+  for (const tplPath of collectHbsTemplates("disjunctus/templates")) {
+    const src = fs.readFileSync(tplPath, "utf8");
+    const buttons = src.match(/<button\b[^>]*>/gi) ?? [];
+    for (const btnTag of buttons) {
+      const isSubmit = /\btype\s*=\s*(?:"submit"|'submit')/i.test(btnTag);
+      const hasAction = /\bdata-action\s*=\s*(?:"[^"]+"|'[^']+')/i.test(btnTag);
+      assert.equal(
+        isSubmit && hasAction,
+        false,
+        `${tplPath} must not combine type="submit" and data-action on the same button: ${btnTag}`,
+      );
+    }
+  }
+
+  // 2. Concurrent / re-entrant submission guards on Roll, Use the Force, and Work dialogs
+  const g = globalThis as unknown as {
+    Roll?: unknown;
+    ChatMessage: { create: (data: Record<string, unknown>) => Promise<unknown> };
+    game: { user: unknown };
+  };
+  const prevRoll = g.Roll;
+  const prevChatCreate = g.ChatMessage.create;
+  const prevConfirm = foundry.applications.api.DialogV2.confirm;
+  const prevUser = g.game.user;
+
+  const chatPayloads: Record<string, unknown>[] = [];
+  let confirmResult = false;
+  let confirmCalls = 0;
+
+  class MockRoll {
+    readonly formula: string;
+    terms: Array<{ results: Array<{ result: number }> }> = [];
+    constructor(formula: string) {
+      this.formula = formula;
+    }
+    async evaluate(): Promise<this> {
+      await Promise.resolve();
+      this.terms = [{ results: [{ result: 6 }, { result: 4 }] }];
+      return this;
+    }
+  }
+
+  g.Roll = MockRoll;
+  g.ChatMessage.create = async (data: Record<string, unknown>) => {
+    await Promise.resolve();
+    chatPayloads.push(data);
+    return data;
+  };
+  foundry.applications.api.DialogV2.confirm = async () => {
+    confirmCalls++;
+    await Promise.resolve();
+    return confirmResult;
+  };
+  g.game.user = { id: "player-1", isGM: false, isActiveGM: false };
+
+  try {
+    const makePc = () => {
+      const pc = {
+        id: "pc-submit",
+        uuid: "Actor.pc-submit",
+        name: "Kael",
+        type: "character",
+        isOwner: true,
+        ownership: { "player-1": 3 },
+        derived: {
+          lifestyle: 1,
+          attributes: {
+            insight: { rating: 2, displayName: "Insight" },
+            prowess: { rating: 1, displayName: "Prowess" },
+            resolve: { rating: 2, displayName: "Resolve" },
+          },
+        },
+        system: {
+          forceSensitive: true,
+          tempted: true,
+          edge: { value: 2, max: 3 },
+          coin: 1,
+          stash: 0,
+          downtime: { actionsTaken: 0, maxActions: 2, extraCoinActions: 0, spendCoin: false },
+          attributes: {
+            insight: { actions: { study: { pips: 2, forcePips: 0, visible: true } } },
+            prowess: { actions: { skirmish: { pips: 1, forcePips: 0, visible: true } } },
+            resolve: { actions: { attune: { pips: 1, forcePips: 1, visible: true } } },
+          },
+        },
+        updateCalls: 0,
+        async update(patch: Record<string, unknown>): Promise<unknown> {
+          this.updateCalls++;
+          await Promise.resolve();
+          if (typeof patch["system.coin"] === "number") this.system.coin = patch["system.coin"];
+          if (typeof patch["system.stash"] === "number") this.system.stash = patch["system.stash"];
+          if (typeof patch["system.downtime.actionsTaken"] === "number") {
+            this.system.downtime.actionsTaken = patch["system.downtime.actionsTaken"];
+          }
+          return this;
+        },
+        async updateLogged(
+          _cat: string,
+          _label: string,
+          path: string,
+          nextVal: unknown,
+        ): Promise<void> {
+          this.updateCalls++;
+          await Promise.resolve();
+          if (path === "system.edge.value" && typeof nextVal === "number") {
+            this.system.edge.value = nextVal;
+          }
+        },
+      };
+      return pc;
+    };
+
+    // DisjunctusRollDialog: concurrent _onExecuteRoll() calls post only once
+    const stubEl = { querySelector: () => null } as unknown as HTMLElement;
+    const rollPc = makePc();
+    const rollDlg = new DisjunctusRollDialog(rollPc as unknown as never, "threat", "action:insight:study");
+    rollDlg.element = stubEl;
+    await Promise.all([rollDlg._onExecuteRoll(), rollDlg._onExecuteRoll()]);
+    assert.equal(chatPayloads.length, 1);
+
+    // DisjunctusRollDialog: cancelling Temptation warning resets #submitting so retry succeeds
+    chatPayloads.length = 0;
+    confirmResult = false;
+    const forceRollDlg = new DisjunctusRollDialog(
+      rollPc as unknown as never,
+      "threat",
+      "action:resolve:attune",
+    );
+    forceRollDlg.element = stubEl;
+    await forceRollDlg._onExecuteRoll();
+    assert.equal(confirmCalls, 1);
+    assert.equal(chatPayloads.length, 0);
+
+    confirmResult = true;
+    await forceRollDlg._onExecuteRoll();
+    assert.equal(confirmCalls, 2);
+    assert.equal(chatPayloads.length, 1);
+
+    // UseTheForceDialog: concurrent _onSpendEdge() calls deduct Edge and post only once
+    chatPayloads.length = 0;
+    const edgePc = makePc();
+    const forceDlg = new UseTheForceDialog(edgePc as unknown as never, "edge");
+    forceDlg.element = stubEl;
+    await Promise.all([forceDlg._onSpendEdge(), forceDlg._onSpendEdge()]);
+    assert.equal(edgePc.system.edge.value, 1);
+    assert.equal(edgePc.updateCalls, 1);
+    assert.equal(chatPayloads.length, 1);
+
+    // WorkDowntimeDialog: concurrent _onWorkCoin() calls grant Coin and consume action only once
+    const workPc = makePc();
+    const workDlg = new WorkDowntimeDialog(workPc as unknown as never, [], "coin");
+    workDlg.element = stubEl;
+    await Promise.all([workDlg._onWorkCoin(), workDlg._onWorkCoin()]);
+    assert.equal(workPc.system.coin, 2);
+    assert.equal(workPc.system.downtime.actionsTaken, 1);
+  } finally {
+    if (prevRoll === undefined) {
+      delete g.Roll;
+    } else {
+      g.Roll = prevRoll;
+    }
+    g.ChatMessage.create = prevChatCreate;
+    foundry.applications.api.DialogV2.confirm = prevConfirm;
+    g.game.user = prevUser;
+  }
+});

@@ -17,6 +17,7 @@ export class UseTheForceDialog extends HandlebarsApplicationMixin(ApplicationV2)
   #activeTab: UseForceTab = "push";
   #selectedStat = "attr:resolve";
   #extraDice = 0;
+  #submitting = false;
 
   static DEFAULT_OPTIONS = {
     classes: ["disjunctus", "roll-dialog", "use-force-dialog"],
@@ -24,7 +25,6 @@ export class UseTheForceDialog extends HandlebarsApplicationMixin(ApplicationV2)
     window: { title: "Use the Force", resizable: true },
     actions: {
       switchTab: UseTheForceDialog.prototype._onSwitchTab,
-      sendToPlayer: UseTheForceDialog.prototype._onSendToPlayer,
       executePush: UseTheForceDialog.prototype._onExecutePush,
       spendEdge: UseTheForceDialog.prototype._onSpendEdge,
       cancel: UseTheForceDialog.prototype._onCancel,
@@ -114,14 +114,19 @@ export class UseTheForceDialog extends HandlebarsApplicationMixin(ApplicationV2)
   }
 
   async _onSendToPlayer(): Promise<void> {
-    if (game.user?.isGM !== true) return;
-    this.#captureFormState();
-    const sent = await sendUseForceDialogToOwner(this.#actor, {
-      tab: this.#activeTab,
-      selectedStat: this.#selectedStat,
-      extraDice: this.#extraDice,
-    });
-    if (sent) await this.close();
+    if (game.user?.isGM !== true || this.#submitting) return;
+    this.#submitting = true;
+    try {
+      this.#captureFormState();
+      const sent = await sendUseForceDialogToOwner(this.#actor, {
+        tab: this.#activeTab,
+        selectedStat: this.#selectedStat,
+        extraDice: this.#extraDice,
+      });
+      if (sent) await this.close();
+    } finally {
+      this.#submitting = false;
+    }
   }
 
   async _onSwitchTab(_event: Event, target: HTMLElement): Promise<void> {
@@ -133,37 +138,49 @@ export class UseTheForceDialog extends HandlebarsApplicationMixin(ApplicationV2)
   }
 
   async _onExecutePush(): Promise<void> {
-    this.#captureFormState();
-    const statOptions = buildActorRollStatOptions(this.#actor);
-    const opt = statOptions.find((o) => o.value === this.#selectedStat) ?? statOptions[0];
-    if (!opt) return;
-    await executeAndPostPushRoll(this.#actor, opt, this.#extraDice, true);
-    await this.close();
+    if (this.#submitting) return;
+    this.#submitting = true;
+    try {
+      this.#captureFormState();
+      const statOptions = buildActorRollStatOptions(this.#actor);
+      const opt = statOptions.find((o) => o.value === this.#selectedStat) ?? statOptions[0];
+      if (!opt) return;
+      await executeAndPostPushRoll(this.#actor, opt, this.#extraDice, true);
+      await this.close();
+    } finally {
+      this.#submitting = false;
+    }
   }
 
   async _onSpendEdge(): Promise<void> {
-    const currentEdge = getCharacterSystem(this.#actor).edge.value;
-    if (currentEdge < 1) {
-      ui.notifications.warn("No Edge remaining to spend.");
-      return;
-    }
-    const nextEdge = currentEdge - 1;
-    await this.#actor.updateLogged(
-      "edge",
-      `Use the Force (Edge: ${currentEdge} → ${nextEdge})`,
-      "system.edge.value",
-      nextEdge,
-    );
-    await ChatMessage.create({
-      speaker: ChatMessage.getSpeaker({ actor: this.#actor }),
-      content: `
+    if (this.#submitting) return;
+    this.#submitting = true;
+    try {
+      const currentEdge = getCharacterSystem(this.#actor).edge.value;
+      if (currentEdge < 1) {
+        ui.notifications.warn("No Edge remaining to spend.");
+        return;
+      }
+      const nextEdge = currentEdge - 1;
+      await this.#actor.updateLogged(
+        "edge",
+        `Use the Force (Edge: ${currentEdge} → ${nextEdge})`,
+        "system.edge.value",
+        nextEdge,
+      );
+      await ChatMessage.create({
+        speaker: ChatMessage.getSpeaker({ actor: this.#actor }),
+        content: `
         <div class="disjunctus-chat-card is-force-roll">
           <h3><span class="force-serif force-roll-action">Use the Force</span></h3>
           <p class="disjunctus-outcome"><strong>Spent 1 Edge</strong> (${currentEdge} → ${nextEdge})</p>
         </div>
       `,
-    });
-    await this.close();
+      });
+      await this.close();
+    } finally {
+      this.#submitting = false;
+    }
   }
 
   async _onCancel(): Promise<void> {

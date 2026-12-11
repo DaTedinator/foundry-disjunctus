@@ -455,6 +455,7 @@ export class WorkDowntimeDialog extends HandlebarsApplicationMixin(ApplicationV2
   #newProjectName = "";
   #selectedStatKey: string;
   #bonusTicks = 0;
+  #submitting = false;
 
   static DEFAULT_OPTIONS = {
     classes: ["disjunctus", "roll-dialog", "work-dialog"],
@@ -462,8 +463,6 @@ export class WorkDowntimeDialog extends HandlebarsApplicationMixin(ApplicationV2
     window: { title: "Work (Downtime)", resizable: true },
     actions: {
       switchTab: WorkDowntimeDialog.prototype._onSwitchTab,
-      workProject: WorkDowntimeDialog.prototype._onWorkProject,
-      workCoin: WorkDowntimeDialog.prototype._onWorkCoin,
       cancel: WorkDowntimeDialog.prototype._onCancel,
     },
   };
@@ -580,23 +579,35 @@ export class WorkDowntimeDialog extends HandlebarsApplicationMixin(ApplicationV2
   }
 
   async _onWorkProject(): Promise<void> {
-    this.#captureFormState();
-    const statOptions = buildWorkStatOptions(this.#actor);
-    const chosenStat =
-      statOptions.find((s) => s.key === this.#selectedStatKey) ?? statOptions[0];
-    const ok = await applyWorkOnProject(this.#actor, {
-      clockUuid: this.#selectedClockUuid,
-      newName: this.#newProjectName.trim() || "New Project",
-      statPips: chosenStat?.pips ?? 0,
-      statLabel: chosenStat?.label ?? "Action",
-      bonus: this.#bonusTicks,
-    });
-    if (ok) await this.close();
+    if (this.#submitting) return;
+    this.#submitting = true;
+    try {
+      this.#captureFormState();
+      const statOptions = buildWorkStatOptions(this.#actor);
+      const chosenStat =
+        statOptions.find((s) => s.key === this.#selectedStatKey) ?? statOptions[0];
+      const ok = await applyWorkOnProject(this.#actor, {
+        clockUuid: this.#selectedClockUuid,
+        newName: this.#newProjectName.trim() || "New Project",
+        statPips: chosenStat?.pips ?? 0,
+        statLabel: chosenStat?.label ?? "Action",
+        bonus: this.#bonusTicks,
+      });
+      if (ok) await this.close();
+    } finally {
+      this.#submitting = false;
+    }
   }
 
   async _onWorkCoin(): Promise<void> {
-    const ok = await applyWorkForCoin(this.#actor);
-    if (ok) await this.close();
+    if (this.#submitting) return;
+    this.#submitting = true;
+    try {
+      const ok = await applyWorkForCoin(this.#actor);
+      if (ok) await this.close();
+    } finally {
+      this.#submitting = false;
+    }
   }
 
   async _onCancel(): Promise<void> {

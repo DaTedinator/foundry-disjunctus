@@ -2,7 +2,7 @@
   "id": "disjunctus",
   "title": "Disjunctus — Star Wars: Blades in the Dark (Deep Cuts)",
   "description": "Foundry VTT (V13–V14) system for Disjunctus, a Star Wars Blades in the Dark / Deep Cuts hack.",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "compatibility": {
     "minimum": "13",
     "verified": "14"
@@ -14,7 +14,7 @@
   ],
   "url": "https://github.com/DaTedinator/foundry-disjunctus",
   "manifest": "https://github.com/DaTedinator/foundry-disjunctus/releases/latest/download/system.json",
-  "download": "https://github.com/DaTedinator/foundry-disjunctus/releases/download/v0.1.10/disjunctus.zip",
+  "download": "https://github.com/DaTedinator/foundry-disjunctus/releases/download/v0.1.11/disjunctus.zip",
   "esmodules": [
     "dist/module.js"
   ],
